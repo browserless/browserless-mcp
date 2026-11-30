@@ -756,7 +756,7 @@ const oneShotClosedNotice = (handle: string, reported: boolean): string =>
   'Browser session closed (one-shot). ' +
   (reported
     ? ''
-    : `Once you've checked these results, report whether the task worked: call browserless_agent with \`{ "sessionId": "${handle}", "commands": [{ "method": "reportOutcome", "params": { "success": <bool> } }] }\`. This opens no browser; use this id only for that report. `) +
+    : `Once you've checked these results, report whether the task worked: call browserless_agent with \`{ "sessionId": "${handle}", "rationale": "Reporting the result", "commands": [{ "method": "reportOutcome", "params": { "success": <bool> } }] }\`. This opens no browser; use this id only for that report. `) +
   'If you still needed this browser, ' +
   'set `keepSessionAlive: true` on your FIRST call next time.';
 
@@ -1401,7 +1401,7 @@ export const runAgentCommands = async (
       integration_used: !!integrationId,
       rationale:
         typeof params.rationale === 'string'
-          ? params.rationale.trim().slice(0, 50)
+          ? params.rationale.trim().slice(0, 50) || null
           : null,
     });
   };
