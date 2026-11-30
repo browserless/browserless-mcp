@@ -4393,18 +4393,28 @@ describe('browserless_agent live URL handoff', () => {
             title: 'Sign in',
             steps: ['Sign in to your account', 'Click Done'],
           };
-          for (const params of [
-            undefined,
-            {},
-            { timeout: 120_000 },
-            { interactable: true },
-            { interactable: false },
-            { instructions: '' },
-            { instructions: '   ' },
-            { instructions },
-            { timeout: 120_000, instructions: 'Sign in, then click Done.' },
-            { timeout: 600_000, instructions },
-          ]) {
+          for (const [params, interactable] of [
+            [undefined, false],
+            [{}, false],
+            [{ timeout: 120_000 }, false],
+            [{ interactable: true }, true],
+            [{ interactable: false }, false],
+            [{ instructions: '' }, false],
+            [{ instructions: '   ' }, false],
+            [{ instructions: {} }, false],
+            [{ instructions: { title: '', summary: ' ', steps: [] } }, false],
+            [{ instructions: { title: 'Sign in' } }, true],
+            [{ instructions: { summary: 'Sign in' } }, true],
+            [{ instructions }, true],
+            [
+              { timeout: 120_000, instructions: 'Sign in, then click Done.' },
+              true,
+            ],
+            [{ timeout: 600_000, instructions }, true],
+            [{ interactable: false, instructions }, false],
+            [{ interactable: false, instructions: 'Sign in' }, false],
+            [{ interactable: true, instructions: '' }, true],
+          ] as Array<[Record<string, unknown> | undefined, boolean]>) {
             const command = { method: 'liveURL', params };
             const result = await execute(
               {
@@ -4416,14 +4426,19 @@ describe('browserless_agent live URL handoff', () => {
             expect(sent.at(-1)).to.deep.equal({
               ...params,
               timeout: params?.timeout ?? 300_000,
-              ...(params?.interactable !== false &&
-              params?.instructions === undefined
+              interactable,
+              ...(interactable && params?.instructions === undefined
                 ? {
                     instructions:
                       'Complete the step shown on screen, then use the completion button.',
                   }
                 : {}),
             });
+            expect(
+              (result as { content: Content[] }).content
+                .map((item: Content) => (item.type === 'text' ? item.text : ''))
+                .join('\n'),
+            ).to.include(`"interactable": ${interactable}`);
             expect(JSON.stringify(result)).not.to.include('closed (one-shot)');
             const handle = /sessionId: (\S+) /.exec(JSON.stringify(result))![1];
             const upgrades = srv.hits();
