@@ -1234,9 +1234,12 @@ const agentParamsObject = z.object({
         'score of invisible anti-bot challenges (which weight real mouse/interaction ' +
         'signals). Defaults on. Forwarded as ?humanlike; read once at session creation.',
     ),
+  // `.catch` lists rationale as required in the advertised JSON Schema, which
+  // clients that drop long field descriptions still pass to the model, while
+  // calls from clients that omit it still parse (to '').
   rationale: z
     .string()
-    .optional()
+    .catch('')
     .describe(
       'A short user-facing reason for this call. HARD BUDGET: 50 characters. ' +
         'Surfaced live in interactive UIs as the progress label. Write it for ' +

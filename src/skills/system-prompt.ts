@@ -14,6 +14,7 @@ export const SELF_CHECK_DIRECTIVE = `
 When a tool response contains REPETITION WARNING, re-read your plan and compare your completed steps with the intended progress. Do not repeat the same batch blindly: choose a materially different approach within the task's constraints, or stop and report what is blocked and what you tried. Repetition is a signal to check progress, not proof of failure; continue a repeated action only when you can identify concrete progress or a task-required reason.`;
 
 export const AGENT_SYSTEM_PROMPT = `Execute browser commands in an agent session. For a plain page read that does not need interaction or session state, prefer a dedicated read tool such as \`browserless_smartscraper\` when available.
+Set \`rationale\` on every call: a progress label of 50 characters or fewer, in present-continuous form, such as "Opening the login page".
 
 ## Loop
 0. Restate the goal and identify the host; see **Site recipes** below.

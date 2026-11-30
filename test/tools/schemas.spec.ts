@@ -657,6 +657,18 @@ describe('AgentParamsSchema persona', () => {
     expect(json.properties.deviceType.enum).to.deep.equal(['phone', 'tablet']);
   });
 
+  it('advertises rationale as required but still accepts calls without it', () => {
+    const json = z.toJSONSchema(AgentToolParamsSchema, { io: 'input' }) as {
+      required?: string[];
+    };
+    expect(json.required).to.deep.equal(['rationale']);
+    for (const schema of [AgentParamsSchema, AgentToolParamsSchema]) {
+      const parsed = schema.safeParse({ method: 'goto', params: {} });
+      expect(parsed.success).to.equal(true);
+      expect(parsed.data?.rationale).to.equal('');
+    }
+  });
+
   it('enforces iOS and device-kind persona relationships on both agent surfaces', () => {
     const cases: Array<[string, Record<string, unknown>, boolean, string?]> = [
       ['iOS device', { emulationOs: 'ios', emulatedDevice: 'iphone-16' }, true],

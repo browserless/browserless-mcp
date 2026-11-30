@@ -180,7 +180,7 @@ export function registerReadPageTool(
             {
               ...ctx,
               attachSessionId: undefined,
-              params: { commands, keepSessionAlive: false },
+              params: { commands, keepSessionAlive: false, rationale: '' },
             },
             config,
             READ_PAGE_RUN_OPTIONS,
