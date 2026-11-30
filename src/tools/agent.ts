@@ -1748,9 +1748,10 @@ export const runAgentCommands = async (
         outboundParams = {
           ...cmd.params,
           timeout: cmd.params.timeout ?? 300_000,
+          interactable: cmd.params.interactable ?? true,
         };
         if (
-          cmd.params.interactable !== false &&
+          outboundParams.interactable === true &&
           cmd.params.instructions === undefined
         ) {
           outboundParams.instructions = DEFAULT_LIVE_URL_INSTRUCTIONS;
@@ -2029,6 +2030,10 @@ export const runAgentCommands = async (
       }
 
       if (cmd.method === 'liveURL') {
+        resp.result = {
+          ...(resp.result as Record<string, unknown>),
+          interactable: outboundParams.interactable,
+        };
         const result = resp.result as { liveURLId?: unknown } | undefined;
         if (typeof result?.liveURLId === 'string') {
           liveUrlId = result.liveURLId;

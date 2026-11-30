@@ -504,7 +504,9 @@ const LiveURLCommandSchema = z.object({
       interactable: z
         .boolean()
         .optional()
-        .describe('Allow interaction via the live URL'),
+        .describe(
+          'Default true (interactive), matching the agent endpoint. Keep true whenever the person must type or click in the page, for example to sign in, pass MFA or solve a captcha. Set false for a view-only link.',
+        ),
       quality: z
         .number()
         .int()
