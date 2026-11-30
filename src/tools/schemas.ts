@@ -505,7 +505,7 @@ const LiveURLCommandSchema = z.object({
         .boolean()
         .optional()
         .describe(
-          'Default false (view-only), or true when non-empty instructions are supplied. Set true whenever the person must type or click in the page, for example to sign in, pass MFA or solve a captcha. Explicit false always stays view-only.',
+          'Default true (interactive), matching the agent endpoint. Keep true whenever the person must type or click in the page, for example to sign in, pass MFA or solve a captcha. Set false for a view-only link.',
         ),
       quality: z
         .number()

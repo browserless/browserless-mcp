@@ -83,7 +83,6 @@ import {
   TypedAgentCommandSchema,
   isTypedAgentMethod,
   DEFAULT_LIVE_URL_INSTRUCTIONS,
-  LiveURLInstructionsSchema,
 } from './schemas.js';
 import {
   isCompliant,
@@ -1746,20 +1745,10 @@ export const runAgentCommands = async (
 
       let outboundParams = cmd.params;
       if (cmd.method === 'liveURL') {
-        const instructions = cmd.params.instructions as
-          z.infer<typeof LiveURLInstructionsSchema> | undefined;
-        const hasInstructions =
-          typeof instructions === 'string'
-            ? !!instructions.trim()
-            : !!(
-                instructions?.title?.trim() ||
-                instructions?.summary?.trim() ||
-                instructions?.steps?.length
-              );
         outboundParams = {
           ...cmd.params,
           timeout: cmd.params.timeout ?? 300_000,
-          interactable: cmd.params.interactable ?? hasInstructions,
+          interactable: cmd.params.interactable ?? true,
         };
         if (
           outboundParams.interactable === true &&
