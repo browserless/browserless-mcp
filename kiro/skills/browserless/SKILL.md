@@ -7,11 +7,11 @@ description: Use Browserless MCP to extract JavaScript-rendered web content, map
 
 ## Connect and choose a tool
 
-Use the Browserless MCP server supplied by this plugin. Inspect the currently
+Use the Browserless MCP server configured in this client. Inspect the currently
 available tool schemas first: the client may prefix tool names and the server
 can expose different tool sets. If authentication is required, direct the user
 to the client's Browserless OAuth flow. Never ask for an API token or session
-secret in chat, and never write credentials into this plugin.
+secret in chat, and never write credentials into skill or configuration files.
 
 Select the smallest operation that meets the request:
 

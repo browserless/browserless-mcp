@@ -23,7 +23,9 @@ containers without access to that browser must use the creation recipe in
    Do not treat a generic failure as a reason to upgrade.
 
 3. **Resolve the token without exposing it.** In this order:
-   - Run `test -n "$BROWSERLESS_TOKEN"`; if successful, the CLI inherits it.
+   - Run `browserless auth status`. If the `token check:` line ends with the word
+     `valid`, skip the rest of this step. Otherwise, run
+     `test -n "$BROWSERLESS_TOKEN"`; if successful, the CLI inherits it.
    - Otherwise, if `jq` is available, read only this client's **Browserless**
      entry, project `.mcp.json` first, otherwise `~/.claude.json`. The only
      token-carrying form is a shell substitution inside the environment prefix
@@ -44,8 +46,9 @@ containers without access to that browser must use the creation recipe in
      separately assign the token. Disable shell tracing; do not run this with
      `set -x`. If no usable entry exists or `jq` is missing, skip this route.
    - Ask the user to export `BROWSERLESS_TOKEN` in their shell or run
-     `browserless auth login` themselves. Never invent a token or ask them to
-     paste one into chat. Stop until credentials are available.
+     `browserless auth login` themselves. Newer CLI versions open a browser to
+     sign in; older versions ask for a token. Never invent a token or ask them
+     to paste one into chat. Stop until credentials are available.
 
 4. **Pick the source profile.** Run `browserless profile sources list --json`.
    If more than one browser/profile candidate exists, ask the user which one.
