@@ -1141,6 +1141,11 @@ export const runAgentCommands = async (
   // Defense-in-depth: even if the schema were mis-built, compliant never
   // forwards a non-allowlisted method, auth-profile, or proxy arg to the backend.
   if (compliant) {
+    if (attachSessionId !== undefined) {
+      throw new UserError(
+        'Attaching to a browser session is not available on this endpoint.',
+      );
+    }
     for (const c of commands) {
       if (!COMPLIANT_AGENT_METHODS.has(c.method)) {
         throw new UserError(
