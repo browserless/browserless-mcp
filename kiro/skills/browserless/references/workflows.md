@@ -89,8 +89,9 @@ image/artifact. After the task is complete, use the same session ID with a
 
 ## Recover without losing context
 
-- Authentication error: use the client's OAuth connection controls. Do not
-  insert a token placeholder in the remote configuration.
+- Authentication error: follow the [main skill's connection guidance](../SKILL.md#connect-and-choose-a-tool)
+  for the client's configured authentication method. Do not insert a token
+  placeholder in the remote configuration.
 - Session expired: explain that state was lost, create a fresh session, and
   re-establish only the steps still authorized. Do not blindly repeat writes.
 - Element not found: obtain a fresh snapshot and select a current reference.
