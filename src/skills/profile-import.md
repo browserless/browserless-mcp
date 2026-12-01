@@ -29,8 +29,11 @@ containers without access to that browser must use the creation recipe in
      Browserless API key as this MCP connection. A valid check alone does not
      establish that they match. For OAuth, confirm that both use the same account
      and its default API key. Do not display either credential to compare them.
+     If they match, continue to Step 4; Step 5 consent is still required.
    - If this MCP entry uses `$BROWSERLESS_TOKEN` from the same shell, run
-     `test -n "$BROWSERLESS_TOKEN"`; if successful, the CLI inherits it.
+     `test -n "$BROWSERLESS_TOKEN"`. Proceed to Step 4 only if it is set and
+     the user confirms it matches the value loaded by the MCP client. If the
+     token changed, reconnect the client with the matching token first.
    - Otherwise, if `jq` is available, read only this client's **Browserless**
      entry, project `.mcp.json` first, otherwise `~/.claude.json`. The only
      token-carrying form is a shell substitution inside the environment prefix
@@ -51,10 +54,11 @@ containers without access to that browser must use the creation recipe in
      separately assign the token. Disable shell tracing; do not run this with
      `set -x`. If no usable entry exists or `jq` is missing, skip this route.
    - Ask the user to export the matching `BROWSERLESS_TOKEN` in their shell or
-     run `browserless auth login` themselves for the matching account. Newer CLI
-     versions open a browser to sign in; older versions ask for a token. Never
-     invent a token or ask them to paste one into chat. Stop until matching
-     credentials are available.
+     sign in themselves with `browserless auth login`. Use browser sign-in if
+     their installed CLI supports it; otherwise pass the matching token on stdin.
+     When using a stored CLI sign-in, remove any conflicting `BROWSERLESS_TOKEN`
+     override from the shell before checking status or uploading. Never invent a
+     token or ask for one in chat. Stop until matching credentials are available.
 
 4. **Pick the source profile.** Run `browserless profile sources list --json`.
    If more than one browser/profile candidate exists, ask the user which one.
