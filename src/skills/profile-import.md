@@ -35,7 +35,9 @@ containers without access to that browser must use the creation recipe in
      the user confirms it matches the value loaded by the MCP client. If the
      token changed, reconnect the client with the matching token first.
    - Otherwise, if `jq` is available, read only this client's **Browserless**
-     entry, project `.mcp.json` first, otherwise `~/.claude.json`. The only
+     entry, project `.mcp.json` first, otherwise `~/.claude.json`. Only use an
+     entry the user confirms is loaded by the active connection. If the entry
+     changed since the client connected, reconnect it before continuing. The only
      token-carrying form is a shell substitution inside the environment prefix
      of the same CLI command. For a literal Bearer header, use this prefix on
      the upload or refresh command from Step 6:
