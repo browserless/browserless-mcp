@@ -24,10 +24,11 @@ containers without access to that browser must use the creation recipe in
 
 3. **Resolve the token without exposing it.** Use the same credentials for the
    upload as for the MCP tools, so the MCP client can find the uploaded profile.
-   - Run `browserless auth status`. If the `token check:` line ends with the word
-     `valid`, use the CLI sign-in only when the user confirms it uses the same
-     Browserless API key as this MCP connection. A valid check alone does not
-     establish that they match. For OAuth, confirm that both use the same account
+   - Run `browserless auth status`. A stored sign-in requires `token source:`
+     to be `keychain` or `file` and `token check:` to be `valid`. A source of
+     `env` is a shell override; use the next bullet for that case. Use the stored
+     sign-in only when the user confirms it uses the same Browserless API key
+     as this MCP connection. For OAuth, confirm that both use the same account
      and its default API key. Do not display either credential to compare them.
      If they match, continue to Step 4; Step 5 consent is still required.
    - If this MCP entry uses `$BROWSERLESS_TOKEN` from the same shell, run

@@ -9,9 +9,11 @@ description: Use Browserless MCP to extract JavaScript-rendered web content, map
 
 Use the Browserless MCP server configured in this client. Inspect the currently
 available tool schemas first: the client may prefix tool names and the server
-can expose different tool sets. If authentication is required, direct the user
-to the client's Browserless OAuth flow. Never ask for an API token or session
-secret in chat, and never write credentials into skill or configuration files.
+can expose different tool sets. If authentication is required, use the method
+configured for this connection: direct the user to the client's Browserless OAuth
+flow, or ask them to set the environment variable referenced by their Bearer token
+configuration and reconnect. Never ask for an API token or session secret in
+chat, and never write credentials into skill or configuration files.
 
 Select the smallest operation that meets the request:
 
