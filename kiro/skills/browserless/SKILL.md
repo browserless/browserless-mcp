@@ -12,8 +12,10 @@ available tool schemas first: the client may prefix tool names and the server
 can expose different tool sets. If authentication is required, use the method
 configured for this connection: direct the user to the client's Browserless OAuth
 flow, or ask them to set the environment variable referenced by their Bearer token
-configuration and reconnect. Never ask for an API token or session secret in
-chat, and never write credentials into skill or configuration files.
+configuration and reconnect. For a legacy server URL with a `token` query
+parameter, have the user update the URL privately in their client and reconnect.
+Never ask for an API token, a token-bearing URL, or a session secret in chat, and
+never write credentials into skill or configuration files yourself.
 
 Select the smallest operation that meets the request:
 
