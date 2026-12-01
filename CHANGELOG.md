@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.53.0](https://github.com/browserless/browserless-mcp/compare/v1.52.0...v1.53.0) (2026-12-01)
+
+
+### Features
+
+* show map discovery coverage ([#603](https://github.com/browserless/browserless-mcp/issues/603)) ([e8747bf](https://github.com/browserless/browserless-mcp/commit/e8747bff33bd4da6fd2266c48d9c5832957b6a29))
+
+
+### Bug Fixes
+
+* bump cross-spawn and keep request containment working on mcp-proxy 6.11.3 ([#621](https://github.com/browserless/browserless-mcp/issues/621)) ([d330c19](https://github.com/browserless/browserless-mcp/commit/d330c197847c8091a4927d02f6f66ec8b9b0bca5))
+* handle uncertain Link checkout outcomes safely ([#555](https://github.com/browserless/browserless-mcp/issues/555)) ([1519dc3](https://github.com/browserless/browserless-mcp/commit/1519dc39855bca860155ec7eefb68b6f066d0e10))
+* make the agent live URL interactive default explicit ([#607](https://github.com/browserless/browserless-mcp/issues/607)) ([9ed9cff](https://github.com/browserless/browserless-mcp/commit/9ed9cffb10b467381990dffd1423b1c4936b20d6))
+* recognize claude-plugin as a skill telemetry source ([#605](https://github.com/browserless/browserless-mcp/issues/605)) ([9e6edfb](https://github.com/browserless/browserless-mcp/commit/9e6edfbe99284cb817e46d44ef2f3f84e06baea1))
+* report zero request outcome counters ([#608](https://github.com/browserless/browserless-mcp/issues/608)) ([14172f7](https://github.com/browserless/browserless-mcp/commit/14172f73314fda938bd2e4e253d6026d8ad639b1))
+* require progress rationale in agent tool schema ([#609](https://github.com/browserless/browserless-mcp/issues/609)) ([cc56d21](https://github.com/browserless/browserless-mcp/commit/cc56d21d7311ac18dd69a963e41a078ab2c91bca))
+
+## [1.52.0](https://github.com/browserless/browserless-mcp/compare/v1.51.0...v1.52.0) (2026-11-26)
+
+
+### Features
+
+* classify Devin as its own client family ([#586](https://github.com/browserless/browserless-mcp/issues/586)) ([0b3eb54](https://github.com/browserless/browserless-mcp/commit/0b3eb540558e2c84e01dd637a1f6eb50c6fa11a6))
+* let click wait for the navigation it triggers ([#600](https://github.com/browserless/browserless-mcp/issues/600)) ([0e4150e](https://github.com/browserless/browserless-mcp/commit/0e4150eaccb27e8ab945c9d51b122e418396cb50))
+
+
+### Bug Fixes
+
+* allow Replit's MCP connector OAuth redirect URI ([#602](https://github.com/browserless/browserless-mcp/issues/602)) ([d0bcb73](https://github.com/browserless/browserless-mcp/commit/d0bcb73c533b756d6e9f48d226da4755f0f922ce))
+* omit search limit unless the caller sets one ([#597](https://github.com/browserless/browserless-mcp/issues/597)) ([07fba47](https://github.com/browserless/browserless-mcp/commit/07fba47a35fa0f1b57986d57a86e085ec5a864ab))
+
 ## [1.51.0](https://github.com/browserless/browserless-mcp/compare/v1.50.0...v1.51.0) (2026-11-23)
 
 
