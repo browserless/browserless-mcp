@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
 const root = process.cwd();
@@ -371,6 +372,110 @@ describe('package integrity — installable by --omit=dev consumers', () => {
           rmSync(fixture, { recursive: true, force: true });
         }
       }
+    }
+  });
+
+  it('contains request rejections for async and sync request listeners', async () => {
+    // mcp-proxy 6.11.3 made its request listener synchronous, so a consumer
+    // resolving it must not have `.catch` called on the listener's undefined.
+    const fixture = mkdtempSync(join(tmpdir(), 'request-containment-'));
+    const consoleError = console.error;
+    try {
+      const scripts = join(fixture, 'scripts');
+      const fastmcp = join(fixture, 'node_modules/fastmcp/dist');
+      const proxy = join(fixture, 'node_modules/mcp-proxy/dist');
+      for (const dir of [scripts, fastmcp, proxy])
+        mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(fixture, 'package.json'),
+        JSON.stringify({ overrides: pkg.overrides }),
+      );
+      writeFileSync(
+        join(fastmcp, '../package.json'),
+        JSON.stringify({ main: 'dist/FastMCP.cjs' }),
+      );
+      writeFileSync(
+        join(fastmcp, 'FastMCP.cjs'),
+        'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+      );
+      writeFileSync(
+        join(proxy, '../package.json'),
+        JSON.stringify({ version: '99.0.0', main: 'dist/index.mjs' }),
+      );
+      const entry = join(proxy, 'index.mjs');
+      writeFileSync(
+        entry,
+        [
+          'const http = { createServer: (listener) => listener };',
+          'const https = { createServer: (_options, listener) => listener };',
+          'export const listeners = (requestListener, options) => [',
+          '  http.createServer(requestListener),',
+          '  https.createServer(options, requestListener),',
+          '];',
+        ].join('\n'),
+      );
+      const script = join(scripts, 'patch-fastmcp.mjs');
+      copyFileSync(join(root, 'scripts/patch-fastmcp.mjs'), script);
+      const run = () =>
+        execFileSync(process.execPath, [script], { stdio: 'pipe' });
+      run();
+      const patched = readFileSync(entry, 'utf8');
+      expect(patched).not.to.include('requestListener(req, res).catch(');
+      // npm keeps an unchanged dependency's files across upgrades, so an
+      // install carrying the previous wrapper is rewritten, not reported missing.
+      writeFileSync(
+        entry,
+        patched.replaceAll(
+          'Promise.resolve(requestListener(req, res))',
+          'requestListener(req, res)',
+        ),
+      );
+      run();
+      expect(readFileSync(entry, 'utf8')).to.equal(patched);
+
+      const response = () => ({
+        status: 0,
+        body: '',
+        headersSent: false,
+        writableEnded: false,
+        destroyed: false,
+        getHeaderNames: () => [],
+        removeHeader: () => {},
+        destroy() {
+          this.destroyed = true;
+        },
+        writeHead(status: number) {
+          this.status = status;
+          return this;
+        },
+        end(body = '') {
+          this.body = body;
+          this.writableEnded = true;
+          return this;
+        },
+      });
+      type Handler = (req: object, res: ReturnType<typeof response>) => void;
+      const { listeners } = (await import(pathToFileURL(entry).href)) as {
+        listeners: (listener: Handler, options: object) => Handler[];
+      };
+      console.error = () => {};
+      for (const handler of listeners((_req, res) => res.end('ok'), {})) {
+        const res = response();
+        expect(() => handler({}, res)).not.to.throw();
+        expect(res.body).to.equal('ok');
+      }
+      for (const handler of listeners(async () => {
+        throw new Error('local request failure');
+      }, {})) {
+        const res = response();
+        handler({}, res);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(res.status).to.equal(500);
+        expect(res.body).to.equal('Internal Server Error');
+      }
+    } finally {
+      console.error = consoleError;
+      rmSync(fixture, { recursive: true, force: true });
     }
   });
   it('disables legacy transport in both HTTP modes and Node formats', () => {
