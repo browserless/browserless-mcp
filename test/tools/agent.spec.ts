@@ -3449,6 +3449,30 @@ describe('browserless_agent OAuth session ownership', () => {
 describe('browserless_agent integration binding guard', () => {
   afterEach(() => sinon.restore());
 
+  it('rejects compliant attachments before capability discovery', async () => {
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('Unexpected request'));
+    const execute = getAgentExecute(
+      'http://127.0.0.1:1',
+      'httpStream',
+      undefined,
+      true,
+    );
+    try {
+      await execute(
+        { method: 'snapshot', requiredCapabilities: ['vision'] },
+        { ...mockContext, session: { attachSessionId: 'fixture-browser' } },
+      );
+      expect.fail('expected UserError');
+    } catch (error) {
+      expect((error as Error).message).to.include(
+        'Attaching to a browser session is not available',
+      );
+    }
+    expect(fetchStub.callCount).to.equal(0);
+  });
+
   it('fails a missing declared capability before opening a WebSocket', async () => {
     const fetchStub = sinon.stub(globalThis, 'fetch').resolves(
       new Response(

@@ -3499,6 +3499,68 @@ describe('agent-client library resume scope', () => {
   });
 });
 
+describe('agent-client session policy', () => {
+  it('keeps a handle bound to its policy throughout the socket lifecycle', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const open = (compliant: boolean) =>
+      getOrCreateSession(
+        undefined,
+        server.url,
+        'fixture-token',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        compliant,
+        undefined,
+        'policy-handle',
+      );
+    try {
+      const opening = open(true);
+      const alsoOpening = open(true);
+      await assert.rejects(open(false), /Session policy must match/);
+      const session = await opening;
+      assert.equal(await alsoOpening, session);
+      assert.equal(await open(true), session);
+      await assert.rejects(open(false), /Session policy must match/);
+
+      const closed = once(session.ws, 'close');
+      session.ws.close();
+      await closed;
+      await assert.rejects(open(false), /Session policy must match/);
+      assert.equal(server.hits(), 1);
+      assert.notEqual(await open(true), session);
+    } finally {
+      await closeSessionByHandle('policy-handle', 'fixture-token');
+      await server.close();
+    }
+  });
+
+  it('rejects profile creation before contacting the upstream service', async () => {
+    const fetch = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('Unexpected HTTP request'));
+    try {
+      await assert.rejects(
+        getOrCreateSession(
+          undefined,
+          'https://example.invalid',
+          'fixture-token',
+          undefined,
+          undefined,
+          { name: 'fixture-profile' },
+          undefined,
+          true,
+        ),
+        /not available in compliant mode/,
+      );
+      assert.equal(fetch.callCount, 0);
+    } finally {
+      fetch.restore();
+    }
+  });
+});
+
 describe('agent-client session diagnostics', () => {
   let server: Awaited<ReturnType<typeof makeRespondingServer>>;
   const handles: string[] = [];

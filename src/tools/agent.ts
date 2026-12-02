@@ -1141,6 +1141,11 @@ export const runAgentCommands = async (
   // Defense-in-depth: even if the schema were mis-built, compliant never
   // forwards a non-allowlisted method, auth-profile, or proxy arg to the backend.
   if (compliant) {
+    if (attachSessionId !== undefined) {
+      throw new UserError(
+        'Attaching to a browser session is not available on this endpoint.',
+      );
+    }
     for (const c of commands) {
       if (!COMPLIANT_AGENT_METHODS.has(c.method)) {
         throw new UserError(
@@ -1258,17 +1263,19 @@ export const runAgentCommands = async (
     typeof (params as { os?: unknown }).os === 'string'
       ? (params as { os: PersonaOptions['emulationOs'] }).os
       : undefined;
-  const emulationOs =
-    params.emulationOs ??
-    os ??
-    (params.sessionId || attachSessionId ? undefined : 'windows');
+  const emulationOs = compliant
+    ? undefined
+    : (params.emulationOs ??
+      os ??
+      (params.sessionId || attachSessionId ? undefined : 'windows'));
   // Human-like cursor movement + pacing. Improves the passive score of
   // invisible anti-bot challenges (e.g. Revolut's post-passcode hCaptcha),
   // which weight real mouse/interaction signals; a machine-timed agent with
   // no cursor motion scores as a bot. Defaults ON for the demo stack.
   // Forwarded as ?humanlike; enterprise's agent route reads it. Override with os/humanlike args.
-  const humanlike =
-    typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
+  const humanlike = compliant
+    ? undefined
+    : typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
       ? (params as { humanlike: boolean }).humanlike
       : true;
   const persona = {
