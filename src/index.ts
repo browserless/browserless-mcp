@@ -388,6 +388,14 @@ if (config.transport === 'httpStream') {
   // Out-of-band file staging for uploads (the LLM curls a file here and gets a
   // handle, instead of base64-ing it through the conversation). httpStream only.
   registerUploadRoute(server, config);
+  const imageDigest = process.env.MCP_IMAGE_DIGEST;
+  if (imageDigest && /^sha256:[0-9a-f]{64}$/.test(imageDigest)) {
+    server.getApp().get('/mcp/deployment-health', (c) =>
+      c.json({ digest: imageDigest, surface }, 200, {
+        'Cache-Control': 'no-store',
+      }),
+    );
+  }
   if (oauthProvider) {
     const limiter = createRegisterRateLimiter({
       redis: redisClient,
