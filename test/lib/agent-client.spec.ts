@@ -1,10 +1,12 @@
 import { expect } from 'chai';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import sinon from 'sinon';
 import http from 'node:http';
 import {
+  activeAgentSessionCount,
   buildAgentWsUrl,
   closeSession,
   closeSessionByHandle,
@@ -21,6 +23,7 @@ import {
   proxyFingerprint,
   sessionHandle,
   sweepSessions,
+  sweptSessionTotal,
   dropMcpSession,
   send,
   startHumanHandoff,
@@ -3975,6 +3978,824 @@ describe('agent-client createProfile with os and humanlike', () => {
       expect(attachUrl.searchParams.get('humanlike')).to.equal('false');
     } finally {
       await server.close();
+    }
+  });
+});
+
+describe('agent-client reconnection lifecycle', () => {
+  afterEach(() => sinon.restore());
+
+  const closeHandled = (mcpSessionId: string, token: string, handle: string) =>
+    closeSession(
+      mcpSessionId,
+      token,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      handle,
+    );
+
+  const createGatedReconnectServer = async (holdUpgrades: number[] = [2]) => {
+    const wss = new WebSocketServer({ noServer: true });
+    const httpServer = http.createServer();
+    let upgrades = 0;
+    const gates = new Map<
+      number,
+      {
+        reached: Promise<void>;
+        resolveReached: () => void;
+        gate: Promise<void>;
+        release: () => void;
+        closed: Promise<void>;
+        resolveClosed: () => void;
+      }
+    >();
+    for (const num of holdUpgrades) {
+      let resolveReached!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        resolveReached = resolve;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let resolveClosed!: () => void;
+      const closed = new Promise<void>((resolve) => {
+        resolveClosed = resolve;
+      });
+      gates.set(num, {
+        reached,
+        resolveReached,
+        gate,
+        release,
+        closed,
+        resolveClosed,
+      });
+    }
+
+    httpServer.on('upgrade', (req, socket, head) => {
+      upgrades++;
+      const upgradeNum = upgrades;
+      socket.on('error', () => {});
+      const gated = gates.get(upgradeNum);
+      const completeUpgrade = () => {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          if (gated) ws.on('close', () => gated.resolveClosed());
+          ws.on('message', (data: Buffer) => {
+            const msg = JSON.parse(data.toString('utf8')) as {
+              id: number;
+              method: string;
+            };
+            ws.send(
+              JSON.stringify({
+                id: msg.id,
+                result: { ok: true, method: msg.method, upgradeNum },
+              }),
+            );
+          });
+        });
+      };
+
+      if (gated) {
+        gated.resolveReached();
+        void gated.gate.then(completeUpgrade);
+      } else {
+        completeUpgrade();
+      }
+    });
+
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (httpServer.address() as { port: number }).port;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      upgrades: () => upgrades,
+      gate: (num: number) => gates.get(num)!,
+      close: async () => {
+        for (const g of gates.values()) g.release();
+        wss.clients.forEach((c) => c.terminate());
+        httpServer.closeAllConnections?.();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      },
+    };
+  };
+
+  it('A (incl. B): keeps the active session registered after reconnection for reuse and handle lookup', async () => {
+    const server = await makeRespondingServer(() => ({ ok: true }));
+    const token = 'reconn-reg-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+    try {
+      const session = await getOrCreateSession('reconn-reg', server.url, token);
+      handle = session.handle;
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+
+      const closed = once(session.ws, 'close');
+      session.ws.terminate();
+      await closed;
+
+      const res = await send(session, 'getCookies');
+      expect(res.result).to.deep.equal({ ok: true });
+      expect(session.ws.readyState).to.equal(WebSocket.OPEN);
+      expect(server.hits()).to.equal(2);
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+      expect(
+        getActiveSessionByHandle(session.handle, server.url, token),
+      ).to.equal(session);
+
+      const onSession = sinon.spy();
+      const reused = await getOrCreateSession(
+        'reconn-reg',
+        server.url,
+        token,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        session.handle,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        onSession,
+      );
+      expect(reused).to.equal(session);
+      expect(onSession.calledOnce).to.equal(true);
+      expect(onSession.firstCall.args[0]).to.equal(true);
+      expect(server.hits()).to.equal(2);
+    } finally {
+      if (handle) await closeHandled('reconn-reg', token, handle);
+      await server.close();
+    }
+  });
+
+  it('D: allows sweepSessions() to idle-evict and proper-close a reconnected session', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const token = 'reconn-sweep-token';
+    let handle: string | undefined;
+    try {
+      const session = await getOrCreateSession(
+        'reconn-sweep',
+        server.url,
+        token,
+      );
+      handle = session.handle;
+
+      const firstClosed = once(session.ws, 'close');
+      session.ws.terminate();
+      await firstClosed;
+
+      await send(session, 'getCookies');
+      const outbound = sinon.spy(session.ws, 'send');
+      const sweptBefore = sweptSessionTotal();
+      session.lastUsedAt = Date.now() - 16 * 60 * 1000;
+
+      const sweptClosed = once(session.ws, 'close');
+      sweepSessions();
+      await sweptClosed;
+
+      expect(outbound.calledOnce).to.equal(true);
+      expect(JSON.parse(String(outbound.firstCall.args[0]))).to.include({
+        method: 'close',
+      });
+      expect(sweptSessionTotal()).to.equal(sweptBefore + 1);
+      expect(() =>
+        getActiveSessionByHandle(handle!, server.url, token),
+      ).to.throw('unavailable');
+    } finally {
+      if (handle) {
+        destroySession(
+          'reconn-sweep',
+          token,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          handle,
+        );
+      }
+      await server.close();
+    }
+  });
+
+  it('E (incl. C): repeated reconnects do not duplicate entries or leak sockets, and closeSession() cleans up cleanly', async () => {
+    const server = await makeRespondingServer(() => ({ ok: true }));
+    const token = 'reconn-repeat-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+    try {
+      const session = await getOrCreateSession(
+        'reconn-repeat',
+        server.url,
+        token,
+      );
+      handle = session.handle;
+      const ws1 = session.ws;
+
+      const closed1 = once(ws1, 'close');
+      ws1.terminate();
+      await closed1;
+      await send(session, 'getCookies');
+      const ws2 = session.ws;
+      expect(ws2).to.not.equal(ws1);
+
+      const closed2 = once(ws2, 'close');
+      ws2.terminate();
+      await closed2;
+      await send(session, 'getCookies');
+      const ws3 = session.ws;
+      expect(ws3).to.not.equal(ws2);
+
+      expect(ws1.readyState).to.equal(WebSocket.CLOSED);
+      expect(ws2.readyState).to.equal(WebSocket.CLOSED);
+      expect(ws3.readyState).to.equal(WebSocket.OPEN);
+      expect(server.hits()).to.equal(3);
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+      expect(getActiveSessionByHandle(handle, server.url, token)).to.equal(
+        session,
+      );
+
+      const closed3 = once(ws3, 'close');
+      await closeHandled('reconn-repeat', token, handle);
+      await closed3;
+      expect(ws3.readyState).to.equal(WebSocket.CLOSED);
+      expect(activeAgentSessionCount()).to.equal(beforeCount);
+      expect(() =>
+        getActiveSessionByHandle(handle!, server.url, token),
+      ).to.throw('unavailable');
+    } finally {
+      if (handle) await closeHandled('reconn-repeat', token, handle);
+      await server.close();
+    }
+  });
+
+  it('F: a delayed close event from an old WebSocket cannot delete a newer valid connection', async () => {
+    const wss = new WebSocketServer({ noServer: true });
+    const httpServer = http.createServer();
+    let upgrades = 0;
+    let socket1: import('node:stream').Duplex | undefined;
+    httpServer.on('upgrade', (req, socket, head) => {
+      upgrades++;
+      socket.on('error', () => {});
+      if (upgrades === 1) socket1 = socket;
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('message', (data: Buffer) => {
+          const msg = JSON.parse(data.toString('utf8')) as { id: number };
+          ws.send(
+            JSON.stringify({ id: msg.id, result: { ok: true, upgrades } }),
+          );
+        });
+      });
+    });
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (httpServer.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}`;
+    const token = 'reconn-delayed-close-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+
+    try {
+      const session = await getOrCreateSession('reconn-delayed', url, token);
+      handle = session.handle;
+      const oldWs = session.ws;
+
+      // Pause the server-side socket for ws1 before oldWs.close(), holding
+      // ws1 in WebSocket.CLOSING until after send() connects ws2 and registers it.
+      socket1!.pause();
+      let oldClosedFired = false;
+      const oldClosed = once(oldWs, 'close').then(() => {
+        oldClosedFired = true;
+      });
+      oldWs.close();
+      expect(oldWs.readyState).to.equal(WebSocket.CLOSING);
+
+      const response = await send(session, 'getCookies');
+      expect(response.result).to.deep.equal({ ok: true, upgrades: 2 });
+      expect(oldClosedFired).to.equal(false);
+      expect(session.ws).to.not.equal(oldWs);
+      expect(session.ws.readyState).to.equal(WebSocket.OPEN);
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+      expect(getActiveSessionByHandle(handle, url, token)).to.equal(session);
+
+      socket1!.resume();
+      await oldClosed;
+      expect(oldClosedFired).to.equal(true);
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+      expect(getActiveSessionByHandle(handle, url, token)).to.equal(session);
+
+      const next = await send(session, 'getCookies');
+      expect(next.result).to.deep.equal({ ok: true, upgrades: 2 });
+      expect(upgrades).to.equal(2);
+    } finally {
+      socket1?.resume();
+      if (handle) await closeHandled('reconn-delayed', token, handle);
+      wss.clients.forEach((c) => c.terminate());
+      httpServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  });
+
+  it('G: refuses to overwrite a concurrent getOrCreateSession() that supersedes an in-flight reconnect and closes the orphan socket', async () => {
+    const server = await createGatedReconnectServer([2]);
+    const token = 'reconn-superseded-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+
+    try {
+      const session = await getOrCreateSession(
+        'reconn-superseded',
+        server.url,
+        token,
+      );
+      handle = session.handle;
+
+      const firstClosed = once(session.ws, 'close');
+      session.ws.terminate();
+      await firstClosed;
+
+      const sendPromise = send(session, 'getCookies');
+      await server.gate(2).reached;
+
+      const newerSession = await getOrCreateSession(
+        'reconn-superseded',
+        server.url,
+        token,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        handle,
+      );
+      expect(newerSession).to.not.equal(session);
+
+      server.gate(2).release();
+
+      let sendErr: unknown;
+      try {
+        await sendPromise;
+      } catch (err) {
+        sendErr = err;
+      }
+      expect(sendErr).to.be.an('error');
+      expect((sendErr as Error).message).to.match(/replaced|WebSocket closed/i);
+
+      await server.gate(2).closed;
+      expect(getActiveSessionByHandle(handle, server.url, token)).to.equal(
+        newerSession,
+      );
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+
+      const okRes = await send(newerSession, 'getCookies');
+      expect(okRes.result).to.deep.equal({
+        ok: true,
+        method: 'getCookies',
+        upgradeNum: 3,
+      });
+      expect(server.upgrades()).to.equal(3);
+    } finally {
+      if (handle) await closeHandled('reconn-superseded', token, handle);
+      expect(activeAgentSessionCount()).to.equal(beforeCount);
+      await server.close();
+    }
+  });
+
+  const runCloseDuringReconnect = async (
+    mcpSessionId: string,
+    token: string,
+    invokeClose: (
+      session: Awaited<ReturnType<typeof getOrCreateSession>>,
+      handle: string,
+    ) => unknown,
+    afterClose?: (
+      session: Awaited<ReturnType<typeof getOrCreateSession>>,
+      handle: string,
+      server: Awaited<ReturnType<typeof createGatedReconnectServer>>,
+      beforeCount: number,
+    ) => Promise<void>,
+  ) => {
+    const server = await createGatedReconnectServer([2]);
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+
+    try {
+      const session = await getOrCreateSession(mcpSessionId, server.url, token);
+      handle = session.handle;
+
+      const firstClosed = once(session.ws, 'close');
+      session.ws.terminate();
+      await firstClosed;
+
+      const sendPromise = send(session, 'getCookies');
+      await server.gate(2).reached;
+
+      await invokeClose(session, handle);
+      server.gate(2).release();
+
+      let err: unknown;
+      try {
+        await sendPromise;
+      } catch (e) {
+        err = e;
+      }
+      expect(err).to.be.an('error');
+      expect((err as Error).message).to.match(/replaced|WebSocket closed/i);
+
+      await server.gate(2).closed;
+      expect(activeAgentSessionCount()).to.equal(beforeCount);
+      expect(() =>
+        getActiveSessionByHandle(handle!, server.url, token),
+      ).to.throw('unavailable');
+
+      if (afterClose) await afterClose(session, handle, server, beforeCount);
+    } finally {
+      if (handle) await closeHandled(mcpSessionId, token, handle);
+      await server.close();
+    }
+  };
+
+  it('H: closeSession() called while send() is awaiting reconnection disposes the replacement socket without re-registering', () =>
+    runCloseDuringReconnect(
+      'reconn-close-inflight',
+      'reconn-close-inflight-token',
+      (_session, handle) =>
+        closeHandled(
+          'reconn-close-inflight',
+          'reconn-close-inflight-token',
+          handle,
+        ),
+      async (session, handle, server, beforeCount) => {
+        const fresh = await getOrCreateSession(
+          'reconn-close-inflight',
+          server.url,
+          'reconn-close-inflight-token',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          handle,
+        );
+        expect(fresh).to.not.equal(session);
+        expect(server.upgrades()).to.equal(3);
+        expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+      },
+    ));
+
+  it('I: closeSessionByHandle() called while send() is awaiting reconnection prevents re-registration and disposes the socket', () =>
+    runCloseDuringReconnect(
+      'reconn-close-handle-inflight',
+      'reconn-close-handle-inflight-token',
+      async (_session, handle) => {
+        const closed = await closeSessionByHandle(
+          handle,
+          'reconn-close-handle-inflight-token',
+        );
+        expect(closed).to.equal(true);
+      },
+    ));
+
+  it('J: destroySession() called while send() is awaiting reconnection disposes the replacement socket without re-registering', () =>
+    runCloseDuringReconnect(
+      'reconn-destroy-inflight',
+      'reconn-destroy-inflight-token',
+      (session, handle) =>
+        destroySession(
+          'reconn-destroy-inflight',
+          'reconn-destroy-inflight-token',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          handle,
+          undefined,
+          undefined,
+          undefined,
+          session,
+        ),
+    ));
+
+  it('K: send() rejects commands on a held session marked closed even while its WebSocket is still OPEN', async () => {
+    let releaseClose!: () => void;
+    let closeReached!: () => void;
+    const closeRequestReceived = new Promise<void>((resolve) => {
+      closeReached = resolve;
+    });
+    const receivedMethods: string[] = [];
+    const server = await makeRespondingServer((method) => {
+      receivedMethods.push(method);
+      if (method === 'close') {
+        closeReached();
+        return new Promise<Record<string, never>>((resolve) => {
+          releaseClose = () => resolve({});
+        });
+      }
+      return { ok: true };
+    });
+    const token = 'closed-open-ws-token';
+    let handle: string | undefined;
+
+    try {
+      const session = await getOrCreateSession(
+        'closed-open-ws',
+        server.url,
+        token,
+      );
+      handle = session.handle;
+      const ws = session.ws;
+
+      session.lastUsedAt = Date.now() - 16 * 60 * 1000;
+      sweepSessions();
+      await closeRequestReceived;
+      expect(ws.readyState).to.equal(WebSocket.OPEN);
+
+      let err: unknown;
+      try {
+        await send(session, 'getCookies');
+      } catch (e) {
+        err = e;
+      }
+      expect(err).to.be.an('error');
+      expect((err as Error).message).to.equal(
+        'Agent WebSocket closed before sending "getCookies" command',
+      );
+      expect(receivedMethods).to.deep.equal(['close']);
+
+      const wsClosed = once(ws, 'close');
+      releaseClose();
+      await wsClosed;
+    } finally {
+      releaseClose?.();
+      if (handle) {
+        destroySession(
+          'closed-open-ws',
+          token,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          handle,
+        );
+      }
+      await server.close();
+    }
+  });
+
+  it('L: repeated concurrent send() calls share a single reconnect and attach one close listener per socket', async () => {
+    const server = await createGatedReconnectServer([2, 3]);
+    const token = 'reconn-concurrent-send-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+
+    try {
+      const session = await getOrCreateSession(
+        'reconn-concurrent-send',
+        server.url,
+        token,
+      );
+      handle = session.handle;
+      let currentWs = session.ws;
+      const expectedCloseListeners = currentWs.listenerCount('close');
+
+      for (const upgradeNum of [2, 3]) {
+        const closed = once(currentWs, 'close');
+        currentWs.terminate();
+        await closed;
+
+        const p1 = send(session, 'getCookies');
+        const p2 = send(session, 'snapshot');
+        await server.gate(upgradeNum).reached;
+        server.gate(upgradeNum).release();
+
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect(r1.result).to.deep.equal({
+          ok: true,
+          method: 'getCookies',
+          upgradeNum,
+        });
+        expect(r2.result).to.deep.equal({
+          ok: true,
+          method: 'snapshot',
+          upgradeNum,
+        });
+        expect(session.ws).to.not.equal(currentWs);
+        expect(session.ws.listenerCount('close')).to.equal(
+          expectedCloseListeners,
+        );
+        expect(server.upgrades()).to.equal(upgradeNum);
+        expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+        currentWs = session.ws;
+      }
+
+      const finalClosed = once(currentWs, 'close');
+      await closeHandled('reconn-concurrent-send', token, handle);
+      await finalClosed;
+      expect(activeAgentSessionCount()).to.equal(beforeCount);
+    } finally {
+      if (handle) await closeHandled('reconn-concurrent-send', token, handle);
+      await server.close();
+    }
+  });
+
+  it('M: closeSession() scheduled in the reconnect-completion microtask turn still invalidates the session', async () => {
+    const server = await createGatedReconnectServer([2]);
+    const token = 'reconn-microtask-gap-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+    let emitStub: sinon.SinonStub | undefined;
+
+    try {
+      const session = await getOrCreateSession(
+        'reconn-microtask-gap',
+        server.url,
+        token,
+      );
+      handle = session.handle;
+
+      const firstClosed = once(session.ws, 'close');
+      session.ws.terminate();
+      await firstClosed;
+
+      const sendPromise = send(session, 'getCookies');
+      await server.gate(2).reached;
+
+      const origEmit = WebSocket.prototype.emit;
+      let closeDone: Promise<void> | undefined;
+      let resolveCloseScheduled!: () => void;
+      const closeScheduled = new Promise<void>((resolve) => {
+        resolveCloseScheduled = resolve;
+      });
+      // WebSocket shares EventEmitter.prototype.emit with ws server sockets;
+      // filtering by `this.url` isolates the client WebSocket open event so
+      // closeSession() runs in the same microtask turn right after handshake.
+      emitStub = sinon.stub(WebSocket.prototype, 'emit').callsFake(function (
+        this: WebSocket,
+        event: string | symbol,
+        ...args: unknown[]
+      ) {
+        if (
+          event === 'open' &&
+          typeof this.url === 'string' &&
+          this.url.startsWith('ws')
+        ) {
+          emitStub!.restore();
+          const result = origEmit.call(this, event, ...args);
+          queueMicrotask(() => {
+            closeDone = Promise.resolve(
+              closeHandled('reconn-microtask-gap', token, handle!),
+            );
+            resolveCloseScheduled();
+          });
+          return result;
+        }
+        return origEmit.call(this, event, ...args);
+      });
+
+      server.gate(2).release();
+
+      await closeScheduled;
+      await closeDone;
+      await sendPromise.catch(() => {});
+
+      expect(activeAgentSessionCount()).to.equal(beforeCount);
+      expect(() =>
+        getActiveSessionByHandle(handle!, server.url, token),
+      ).to.throw('unavailable');
+
+      await server.gate(2).closed;
+
+      let reuseErr: unknown;
+      try {
+        await send(session, 'getCookies');
+      } catch (e) {
+        reuseErr = e;
+      }
+      expect(reuseErr).to.be.an('error');
+      expect((reuseErr as Error).message).to.match(/WebSocket closed/i);
+
+      const fresh = await getOrCreateSession(
+        'reconn-microtask-gap',
+        server.url,
+        token,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        handle,
+      );
+      expect(fresh).to.not.equal(session);
+      expect(server.upgrades()).to.equal(3);
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+    } finally {
+      emitStub?.restore();
+      if (handle) await closeHandled('reconn-microtask-gap', token, handle);
+      await server.close();
+    }
+  });
+
+  it('N: rejects a replacement socket that transitions to CLOSING before send() resumes without registering or poisoning recovery', async () => {
+    const wss = new WebSocketServer({ noServer: true });
+    const httpServer = http.createServer();
+    let upgrades = 0;
+
+    httpServer.on('upgrade', (req, socket, head) => {
+      upgrades++;
+      const upgradeNum = upgrades;
+      socket.on('error', () => {});
+
+      if (upgradeNum === 2) {
+        const key = String(req.headers['sec-websocket-key'] ?? '');
+        const accept = createHash('sha1')
+          .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest('base64');
+        // Deliver HTTP 101 and a server Close frame (1000) in a single write
+        // so ws transitions the client socket to CLOSING via nextTick before
+        // connect()'s promise continuation executes.
+        const hdr = Buffer.from(
+          'HTTP/1.1 101 Switching Protocols\r\n' +
+            'Upgrade: websocket\r\n' +
+            'Connection: Upgrade\r\n' +
+            `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        );
+        const closeFrame = Buffer.from([0x88, 0x02, 0x03, 0xe8]);
+        socket.write(Buffer.concat([hdr, closeFrame]));
+        socket.once('data', () => socket.end());
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('message', (data: Buffer) => {
+          const msg = JSON.parse(data.toString('utf8')) as { id: number };
+          ws.send(
+            JSON.stringify({ id: msg.id, result: { ok: true, upgradeNum } }),
+          );
+        });
+      });
+    });
+
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (httpServer.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}`;
+    const token = 'reconn-closing-on-open-token';
+    const beforeCount = activeAgentSessionCount();
+    let handle: string | undefined;
+
+    try {
+      const session = await getOrCreateSession(
+        'reconn-closing-on-open',
+        url,
+        token,
+      );
+      handle = session.handle;
+      const ws1 = session.ws;
+
+      const closed1 = once(ws1, 'close');
+      ws1.terminate();
+      await closed1;
+
+      const onSession = sinon.spy();
+      let err: unknown;
+      try {
+        await send(session, 'getCookies', {}, undefined, onSession);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).to.be.an('error');
+      expect((err as Error).message).to.equal(
+        'Agent WebSocket closed before sending "getCookies" command',
+      );
+      expect(onSession.called).to.equal(false);
+      expect(session.ws).to.equal(ws1);
+      expect(session.msgId).to.equal(0);
+      expect(activeAgentSessionCount()).to.equal(beforeCount);
+      expect(() => getActiveSessionByHandle(handle!, url, token)).to.throw(
+        'unavailable',
+      );
+
+      const recovered = await send(session, 'getCookies');
+      expect(recovered.result).to.deep.equal({ ok: true, upgradeNum: 3 });
+      expect(upgrades).to.equal(3);
+      expect(activeAgentSessionCount()).to.equal(beforeCount + 1);
+      expect(getActiveSessionByHandle(handle!, url, token)).to.equal(session);
+    } finally {
+      if (handle) await closeHandled('reconn-closing-on-open', token, handle);
+      wss.clients.forEach((c) => c.terminate());
+      httpServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
   });
 });
