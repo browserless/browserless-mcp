@@ -422,6 +422,13 @@ export const isRetryableUpgradeError = (err: unknown): boolean => {
 };
 
 const sessions = new Map<string, ActiveSession>();
+// Explicitly closed, evicted, destroyed, or superseded sessions must not
+// re-register themselves into `sessions` if an in-flight send() reconnect settles.
+const closedSessions = new WeakSet<ActiveSession>();
+// Sessions whose previous WebSocket closed and are awaiting send() reconnection,
+// so concurrent closeSession / closeSessionByHandle / destroySession can find
+// and permanently close them before the replacement socket lands.
+const reconnectingSessions = new Map<string, ActiveSession>();
 const MAX_REPEAT_BATCHES = 1024;
 
 export const createRepeatState = (): Map<string, number> => new Map();
@@ -548,6 +555,7 @@ const properClose = (
         )
       : Promise.resolve();
   // Stop reuse and repeated eviction while the close response is in flight.
+  closedSessions.add(session);
   sessions.delete(key);
   const bornAt = createdAt.get(session);
   if (bornAt !== undefined) recordSessionLifetime('agent', Date.now() - bornAt);
@@ -1409,6 +1417,21 @@ const sendMessage = (
     }
   });
 
+const attachCloseCleanup = (ws: WebSocket): void => {
+  ws.on('close', (code: number, reason: Buffer) => {
+    if (code !== 1000) {
+      console.error(
+        `[agent-client] WebSocket closed unexpectedly: code=${code} reason=${reason?.length ? diagnosticString(reason.toString('utf8')) : 'none'}`,
+      );
+    }
+    // Delete by identity, not by the captured key: a newer socket or
+    // replacement session under the same key must never be evicted by an old ws.
+    for (const [k, s] of sessions) {
+      if (s.ws === ws) sessions.delete(k);
+    }
+  });
+};
+
 export const getOrCreateSession = async (
   mcpSessionId: string | undefined,
   apiUrl: string,
@@ -1642,12 +1665,18 @@ export const getOrCreateSession = async (
 
   // Clean up stale session if any
   if (existing) {
+    closedSessions.add(existing);
     try {
       existing.ws.close();
     } catch {
       /* ignore */
     }
     sessions.delete(key);
+  }
+  const reconnecting = reconnectingSessions.get(key);
+  if (reconnecting) {
+    closedSessions.add(reconnecting);
+    reconnectingSessions.delete(key);
   }
 
   const creation = (async (): Promise<ActiveSession> => {
@@ -1739,18 +1768,7 @@ export const getOrCreateSession = async (
     }
 
     // Auto-cleanup on close
-    ws.on('close', (code: number, reason: Buffer) => {
-      if (code !== 1000) {
-        console.error(
-          `[agent-client] WebSocket closed unexpectedly: code=${code} reason=${reason?.length ? diagnosticString(reason.toString('utf8')) : 'none'}`,
-        );
-      }
-      // Delete by identity, not by the captured key: adoption re-keys a live
-      // session, so the key this closure saw may no longer be the current one.
-      for (const [k, s] of sessions) {
-        if (s.ws === ws) sessions.delete(k);
-      }
-    });
+    attachCloseCleanup(ws);
 
     sessions.set(key, session);
     return session;
@@ -1778,16 +1796,43 @@ export const send = async (
   onSession?: (reused: boolean, ageMs: number) => void,
 ): Promise<AgentResponse> => {
   if (humanHandoffs.has(session)) throw new HumanHandoffActiveError();
+  if (closedSessions.has(session)) {
+    throw new Error(
+      `Agent WebSocket closed before sending "${method}" command`,
+    );
+  }
   // Mark the command in flight for the whole operation — including any reconnect
   // wait — so a sweep tick cannot evict the session mid-send (which would drop
   // the new socket's cleanup listener). Refresh the idle clock on completion.
   beginCommand(session);
   try {
     if (session.ws.readyState !== WebSocket.OPEN) {
-      if (!session.reconnecting) {
+      const key = sessionCacheKey(
+        session.handle,
+        session.token,
+        session.userId,
+      );
+      const isSuperseded = (): boolean => {
+        if (closedSessions.has(session)) return true;
+        const current = sessions.get(key);
+        const reconnecting = reconnectingSessions.get(key);
+        return (
+          (current !== undefined && current !== session) ||
+          (reconnecting !== undefined && reconnecting !== session) ||
+          pending.has(key)
+        );
+      };
+      if (isSuperseded()) {
+        throw new Error(
+          `Agent WebSocket closed before sending "${method}" command`,
+        );
+      }
+      let reconnectPromise = session.reconnecting;
+      if (!reconnectPromise) {
+        reconnectingSessions.set(key, session);
         // A creation session must re-attach to the same browser by id — a fresh
         // connect() would launch a new one and lose all auth progress.
-        session.reconnecting = connect(
+        reconnectPromise = connect(
           session.apiUrl,
           session.token,
           session.proxy,
@@ -1803,11 +1848,55 @@ export const send = async (
           session.creationSessionId ? undefined : session.persona,
           session.handle,
           session.mcpTool,
-        ).finally(() => {
-          session.reconnecting = undefined;
-        });
+        );
+        session.reconnecting = reconnectPromise;
       }
-      const ws = await session.reconnecting;
+      let ws: WebSocket;
+      try {
+        ws = await reconnectPromise;
+      } catch (err) {
+        if (session.reconnecting === reconnectPromise) {
+          session.reconnecting = undefined;
+          if (reconnectingSessions.get(key) === session) {
+            reconnectingSessions.delete(key);
+          }
+        }
+        throw err;
+      }
+
+      const settledCurrent = session.reconnecting === reconnectPromise;
+      if (settledCurrent) {
+        session.reconnecting = undefined;
+      }
+
+      if (isSuperseded()) {
+        closedSessions.add(session);
+        if (settledCurrent && reconnectingSessions.get(key) === session) {
+          reconnectingSessions.delete(key);
+        }
+        try {
+          ws.close();
+        } catch {
+          /* ignore */
+        }
+        throw new Error(
+          `Agent WebSocket closed: session was replaced before "${method}" could be sent`,
+        );
+      }
+
+      if (ws.readyState !== WebSocket.OPEN) {
+        if (settledCurrent && reconnectingSessions.get(key) === session) {
+          reconnectingSessions.delete(key);
+        }
+        try {
+          ws.close();
+        } catch {
+          /* ignore */
+        }
+        throw new Error(
+          `Agent WebSocket closed before sending "${method}" command`,
+        );
+      }
 
       if (session.ws !== ws) {
         session.ws = ws;
@@ -1815,15 +1904,11 @@ export const send = async (
         session.mediaPageUrl = undefined;
         createdAt.set(session, Date.now());
 
-        const key = [...sessions.entries()].find(([, s]) => s === session)?.[0];
-        if (key) {
-          ws.on('close', () => {
-            const current = sessions.get(key);
-            if (current?.ws === ws) {
-              sessions.delete(key);
-            }
-          });
-        }
+        attachCloseCleanup(ws);
+        sessions.set(key, session);
+      }
+      if (settledCurrent && reconnectingSessions.get(key) === session) {
+        reconnectingSessions.delete(key);
       }
       onSession?.(false, 0);
     }
@@ -1876,6 +1961,7 @@ export const closeSession = (
   const key = sessionCacheKey(handle, token, userId);
   const session =
     sessions.get(key) ??
+    reconnectingSessions.get(key) ??
     [...handoffHandles.values()].find((entry) => entry.key === key)?.session;
   if (session)
     assertSessionBinding(
@@ -1896,7 +1982,8 @@ const closeSessionByKey = (
   const handoff = [...handoffHandles.values()].find(
     (entry) => entry.key === key,
   );
-  const session = sessions.get(key) ?? handoff?.session;
+  const session =
+    sessions.get(key) ?? reconnectingSessions.get(key) ?? handoff?.session;
   if (session) {
     onSession?.(true, Math.max(0, Date.now() - createdAt.get(session)!));
     if (stripeLinkOperations.has(session)) {
@@ -1921,6 +2008,7 @@ const closeSessionByKey = (
   }
   const finish = () => {
     if (session) {
+      closedSessions.add(session);
       releaseHumanHandoff(session);
       try {
         session.ws.close();
@@ -1932,6 +2020,9 @@ const closeSessionByKey = (
       if (sessions.get(key) === session && bornAt !== undefined)
         recordSessionLifetime('agent', Date.now() - bornAt);
       sessions.delete(key);
+      if (reconnectingSessions.get(key) === session) {
+        reconnectingSessions.delete(key);
+      }
     }
     retainedPersonas.delete(key);
     retainedProxies.delete(key);
@@ -1957,6 +2048,8 @@ export const closeSessionByHandle = (
 ): boolean | Promise<boolean> => {
   handle = normalizeSessionHandle(handle) ?? '';
   const candidates = new Map(sessions);
+  for (const [k, s] of reconnectingSessions)
+    if (!candidates.has(k)) candidates.set(k, s);
   for (const entry of handoffHandles.values())
     if (!candidates.has(entry.key)) candidates.set(entry.key, entry.session);
   const matches = [...candidates].filter(
@@ -2001,7 +2094,7 @@ export const destroySession = (
         normalizeSessionHandle(echoedSessionId),
       );
   const key = sessionCacheKey(handle, token, userId);
-  const session = sessions.get(key);
+  const session = sessions.get(key) ?? reconnectingSessions.get(key);
   // A failed command may belong to a browser evicted before its reply arrived.
   if (expectedSession && session !== expectedSession) return;
   if (session)
@@ -2013,12 +2106,16 @@ export const destroySession = (
       createProfile,
     );
   if (session) {
+    closedSessions.add(session);
     try {
       session.ws.close();
     } catch {
       /* ignore */
     }
     sessions.delete(key);
+    if (reconnectingSessions.get(key) === session) {
+      reconnectingSessions.delete(key);
+    }
   }
   pending.delete(key);
 };
