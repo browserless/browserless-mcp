@@ -166,7 +166,7 @@ Commands with defined parameters (validated server-side). A loaded skill or site
 - Navigation and tabs: \`goto\`, \`back\`, \`forward\`, \`reload\`, \`getTabs\`, \`switchTab\`, \`createTab\`, \`closeTab\`.
 - Observe and interact: \`snapshot\`, \`text\`, \`html\`, \`evaluate\`, \`screenshot\`, \`click\`, \`type\`, \`select\`, \`checkbox\`, \`hover\`, \`scroll\`, \`solve\`.
 - Wait: \`waitForSelector\`, \`waitForNavigation\`, \`waitForTimeout\`, \`waitForRequest\`, \`waitForResponse\`. For a click that navigates, pass \`waitUntil: "load"\` on the \`click\` itself instead of following it with \`waitForNavigation\`, which can miss a fast navigation.
-- Files, capture and secrets: \`uploadFile\`, \`getDownloads\`, \`startRecording\`, \`stopRecording\`, \`liveURL\`, \`loadSecret\`, \`saveSecret\`, \`clearSecrets\`.
+- Files, capture and secrets: \`uploadFile\`, \`getDownloads\`, \`startRecording\`, \`stopRecording\`, \`liveURL\`, \`loadSecret\`, \`signInStatus\`, \`saveSecret\`, \`clearSecrets\`.
 - Reports and cleanup: \`reportSkillOutcome\`, \`reportOutcome\`, \`reportProfileAuthentication\`, \`close\`.
 
 - **goto** { url, waitUntil? } — default "domcontentloaded"
@@ -176,6 +176,7 @@ Commands with defined parameters (validated server-side). A loaded skill or site
 - **waitForResponse** { url?, statuses?, timeout? } — url is glob \`"*api/results*"\`
 - **createTab** { url?, activate?, waitUntil? } — default activate: true; false = background
 - **loadSecret** { ref, selector? } — fills a vault secret server-side (\`op://<vault>/<item>/<field>\`, or \`mail://<vault>/<inbox item>/otp\` for an emailed code); you never see the value; arms capture protection, including snapshots. Navigation alone does not unlock captures
+- **signInStatus** { timeout? } — after a loadSecret submit, returns { outcome, verification?, challenge? } while captures stay locked; outcomes: form_gone · credentials_rejected · verification_required · challenge · no_result.
 - **saveSecret** { title, username, password, website?, vault? } → \`{ ok, ref }\` or \`{ ok: false, error, vaults? }\` — needs \`integrationId\` on the FIRST call; omit \`vault\` unless the result lists several
 - **clearSecrets** {} — lowers capture protection; use only after the fill completes and secret-bearing content is gone from all tabs, including hidden fields, never just after clicking submit. Then request a fresh snapshot. \`waitForNavigation\`/\`waitForResponse\`/\`waitForSelector\` are allowed while armed but do not unlock snapshots
 - **liveURL** { timeout?, instructions? } — defaults to five minutes, capped at your plan maximum and remaining browser time. For a handoff, keep the session alive and say what to do and when to click Done. Omitted instructions give generic instructions; an empty string disables the card and Done button. The link does not extend the browser deadline.

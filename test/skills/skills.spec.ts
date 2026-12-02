@@ -217,6 +217,26 @@ describe('skills/registry', () => {
     }
   });
 
+  it('checks stalled vault submits before considering capture clearance', () => {
+    const submit = renderSkill('autonomous-login', false)
+      .split('## Submit')[1]
+      .split('\n## ')[0];
+    expect(submit).to.include(
+      'send `{ method: "signInStatus" }` as the first command of your next call',
+    );
+    expect(submit).to.include('treat it as `no_result`');
+    expect(submit).not.to.include(
+      'first use `waitForSelector` for a newly appeared post-submit marker',
+    );
+    expect(submit).to.include(
+      '`credentials_rejected` → do not clear; outcome `INVALID_CREDENTIALS`',
+    );
+    expect(submit).to.include(
+      '`signInStatus` never authorizes `clearSecrets` on its own.',
+    );
+    expect(submit).to.include('body:not(:has(<filled-field-selector>))');
+  });
+
   it('checks verification before success and keeps confirmation optional', () => {
     const body = renderSkill('autonomous-registration', false);
     const verify = body

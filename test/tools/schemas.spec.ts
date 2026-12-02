@@ -1064,6 +1064,44 @@ describe('loadSecret command', () => {
   });
 });
 
+describe('signInStatus command', () => {
+  it('defaults omitted params and accepts integer timeouts at both bounds', () => {
+    expect(
+      TypedAgentCommandSchema.parse({ method: 'signInStatus' }),
+    ).to.deep.equal({
+      method: 'signInStatus',
+      params: {},
+    });
+    for (const timeout of [0, 10000, 30000]) {
+      const command = { method: 'signInStatus', params: { timeout } };
+      expect(AgentCommandSchema.parse(command)).to.deep.equal(command);
+    }
+  });
+
+  it('rejects invalid params without falling back to generic dispatch', () => {
+    for (const params of [
+      { timeout: -1 },
+      { timeout: 30001 },
+      { timeout: 0.5 },
+      { timeout: '10000' },
+      { selector: 'input' },
+    ]) {
+      const command = { method: 'signInStatus', params };
+      expect(
+        AgentCommandSchema.safeParse(command).success,
+        JSON.stringify(params),
+      ).to.equal(false);
+    }
+  });
+
+  it('does not expose the vault sign-in check on the compliant surface', () => {
+    expect(COMPLIANT_AGENT_METHODS.has('signInStatus')).to.equal(false);
+    expect(
+      CompliantAgentCommandSchema.safeParse({ method: 'signInStatus' }).success,
+    ).to.equal(false);
+  });
+});
+
 describe('clearSecrets command', () => {
   it('accepts clearSecrets with params omitted or empty', () => {
     for (const command of [

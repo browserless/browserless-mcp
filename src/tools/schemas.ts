@@ -283,6 +283,23 @@ const LoadSecretCommandSchema = z.object({
   }),
 });
 
+const SignInStatusCommandSchema = z.object({
+  method: z
+    .literal('signInStatus')
+    .describe(
+      'After a loadSecret submit, report what the sign-in page shows without unlocking captures. ' +
+        'Returns { outcome, verification?, challenge?, time } with outcome form_gone | credentials_rejected | verification_required | challenge | no_result, ' +
+        'verification sms | totp | push | passkey | hardware_key | email | unknown, challenge captcha | identity_check. ' +
+        'No page content is returned. Waits up to timeout ms (default 10000, max 30000) for a settled answer. ' +
+        'form_gone does not authorize clearSecrets.',
+    ),
+  params: z
+    .object({ timeout: z.number().int().min(0).max(30000).optional() })
+    .strict()
+    .optional()
+    .default({}),
+});
+
 const ClearSecretsCommandSchema = z.object({
   method: z
     .literal('clearSecrets')
@@ -850,6 +867,7 @@ const specificCommandSchemas = [
   ClickCommandSchema,
   TypeCommandSchema,
   LoadSecretCommandSchema,
+  SignInStatusCommandSchema,
   ClearSecretsCommandSchema,
   SaveSecretCommandSchema,
   SelectCommandSchema,
