@@ -221,9 +221,15 @@ describe('skills/registry', () => {
     const login = renderSkill('autonomous-login', false);
     const submit = login.split('## Submit')[1].split('\n## ')[0];
     expect(submit).to.include(
-      'send `{ method: "signInStatus" }` as the first command of your next call',
+      'While capture protection is armed, send `{ method: "signInStatus" }` alone as your next call',
     );
-    expect(submit).to.include('treat it as `no_result`');
+    expect(submit).to.include('Treat a command error as `no_result`');
+    expect(submit).to.match(
+      /capture protection is not armed, take a fresh snapshot/,
+    );
+    expect(submit).to.match(
+      /After an MFA code submit, take a fresh snapshot and re-verify instead of starting MFA again/,
+    );
     expect(submit).not.to.include(
       'first use `waitForSelector` for a newly appeared post-submit marker',
     );
