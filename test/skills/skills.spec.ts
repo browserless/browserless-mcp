@@ -218,9 +218,8 @@ describe('skills/registry', () => {
   });
 
   it('checks stalled vault submits before considering capture clearance', () => {
-    const submit = renderSkill('autonomous-login', false)
-      .split('## Submit')[1]
-      .split('\n## ')[0];
+    const login = renderSkill('autonomous-login', false);
+    const submit = login.split('## Submit')[1].split('\n## ')[0];
     expect(submit).to.include(
       'send `{ method: "signInStatus" }` as the first command of your next call',
     );
@@ -235,6 +234,13 @@ describe('skills/registry', () => {
       '`signInStatus` never authorizes `clearSecrets` on its own.',
     );
     expect(submit).to.include('body:not(:has(<filled-field-selector>))');
+    expect(submit).to.match(
+      /`form_gone`[^\n]*require a newly visible signed-in control/,
+    );
+    expect(login).not.to.include('an in-place update requires a new marker');
+    expect(renderSkill('autonomous-registration', false)).to.include(
+      'for a newly appeared post-submit marker',
+    );
   });
 
   it('checks verification before success and keeps confirmation optional', () => {
