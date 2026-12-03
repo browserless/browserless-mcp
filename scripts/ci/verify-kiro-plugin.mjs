@@ -46,9 +46,16 @@ for (const client of clients) {
       },
     },
   });
+  // `browserless init` downloads SKILL.md and references/workflows.md from
+  // kiro/skills/browserless/ at the latest release tag. Keep these paths stable.
   const skill = read(`${client}/skills/browserless/SKILL.md`);
   assert.match(skill, /^---\nname: browserless\ndescription: .+\n---\n/);
   assert.match(skill, /\(references\/workflows\.md\)/);
+  assert.doesNotMatch(
+    skill,
+    /this plugin/i,
+    'Skill must not refer to the plugin',
+  );
   assert(
     read(`${client}/skills/browserless/references/workflows.md`).length > 0,
   );
