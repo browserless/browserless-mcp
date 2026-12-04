@@ -318,12 +318,17 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds stage_file and the handoff reader for exactly 24 tools', () => {
+  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 25 tools', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(24);
+    expect(http).to.have.length(25);
     expect(http).to.deep.equal(
-      [...stdio, 'browserless_stage_file', 'browserless_handoff_state'].sort(),
+      [
+        ...stdio,
+        'browserless_stage_file',
+        'browserless_handoff_state',
+        'browserless_create_live_url',
+      ].sort(),
     );
   });
 

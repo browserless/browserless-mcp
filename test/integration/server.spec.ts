@@ -180,13 +180,14 @@ describe('MCP Server Integration', () => {
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
         } else {
-          expect(names).to.have.length(24);
+          expect(names).to.have.length(25);
           expect(names).not.to.include('browserless_read_page');
           expect(names).to.include.members([
             ...connectorNames.filter(
               (name) => name !== 'browserless_read_page',
             ),
             'browserless_agent_runs',
+            'browserless_create_live_url',
             'browserless_stage_file',
             'browserless_show',
             'browserless_view_data',

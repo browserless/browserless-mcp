@@ -776,8 +776,11 @@ before treating these properties as available in production.
 ## Live URL instructions
 
 `browserless_live_url` creates viewer links over REST for an existing browser.
-On the full HTTP surface, `action: "create"` opens an inline live viewer for
-clients that advertise MCP Apps support. The original JSON result, including
+It returns JSON without opening a widget for any action, including handoff
+preparation, status, and close. On the full HTTP surface, use
+`browserless_create_live_url({ browserId, ...options })` to create an inline live
+viewer for clients that advertise MCP Apps support. This dedicated tool accepts
+the same creation options without an `action` parameter. The original JSON result, including
 the viewer URL, remains in `content` for clients that advertise Apps support
 but do not render widgets. The widget reads its viewer URL from `_meta`; IDs
 and lifetime metadata are available in `structuredContent`. Direct viewers do
@@ -785,7 +788,8 @@ not use the shared snapshot store. If a successful create cannot be embedded,
 its JSON result is still returned instead of failing the mutation or creating
 another link.
 
-Non-create actions render no widget content. The viewer's local disconnect timer
+Only the dedicated creation tool advertises the direct viewer widget, so lifecycle
+calls do not allocate empty app windows. The viewer's local disconnect timer
 uses the server-reported remaining duration, not the client's wall clock. The
 backend enforces the actual link lifetime, including for delayed or restored
 results; the local timer is not an authorization check.

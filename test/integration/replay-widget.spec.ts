@@ -124,7 +124,7 @@ describe('production replay tools over real MCP HTTP', () => {
       ).to.deep.equal([
         'browserless_show',
         'browserless_performance',
-        'browserless_live_url',
+        'browserless_create_live_url',
       ]);
       expect(
         tools.find((tool) => tool.name === 'browserless_sessions')!._meta,
