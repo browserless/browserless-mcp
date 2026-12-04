@@ -33,12 +33,14 @@ export const LogsParamsSchema = z.object({
     .max(20)
     .optional()
     .describe(
-      'Filter by lifecycle event name, e.g. `request.failed`, `bql.*.failed`.',
+      'Filter by exact lifecycle event name, e.g. `request.failed`, `request.completed`, `bql.operation.failed`. No wildcards. `["request.failed"]` returns every failed request, including refusals.',
     ),
   outcome: z
     .string()
     .optional()
-    .describe('Filter by request outcome, e.g. `failed` or `succeeded`.'),
+    .describe(
+      'Filter completed requests by outcome: `successful`, `error` or `timedout` (exact, case-sensitive). Failure entries (`request.failed`) carry no outcome, so this filter never returns them — to list everything that failed, including refused requests (HTTP 429), use `eventNames: ["request.failed"]` or filter by `category`.',
+    ),
   apiKeyId: z
     .string()
     .optional()
