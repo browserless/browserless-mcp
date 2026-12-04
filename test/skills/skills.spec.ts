@@ -217,6 +217,38 @@ describe('skills/registry', () => {
     }
   });
 
+  it('checks stalled vault submits before considering capture clearance', () => {
+    const login = renderSkill('autonomous-login', false);
+    const submit = login.split('## Submit')[1].split('\n## ')[0];
+    expect(submit).to.include(
+      'While capture protection is armed, send `{ method: "signInStatus" }` alone as your next call',
+    );
+    expect(submit).to.include('Treat a command error as `no_result`');
+    expect(submit).to.match(
+      /capture protection is not armed, take a fresh snapshot/,
+    );
+    expect(submit).to.match(
+      /After an MFA code submit, take a fresh snapshot and re-verify instead of starting MFA again/,
+    );
+    expect(submit).not.to.include(
+      'first use `waitForSelector` for a newly appeared post-submit marker',
+    );
+    expect(submit).to.include(
+      '`credentials_rejected` → do not clear; outcome `INVALID_CREDENTIALS`',
+    );
+    expect(submit).to.include(
+      '`signInStatus` never authorizes `clearSecrets` on its own.',
+    );
+    expect(submit).to.include('body:not(:has(<filled-field-selector>))');
+    expect(submit).to.match(
+      /`form_gone`[^\n]*require a newly visible signed-in control/,
+    );
+    expect(login).not.to.include('an in-place update requires a new marker');
+    expect(renderSkill('autonomous-registration', false)).to.include(
+      'for a newly appeared post-submit marker',
+    );
+  });
+
   it('checks verification before success and keeps confirmation optional', () => {
     const body = renderSkill('autonomous-registration', false);
     const verify = body

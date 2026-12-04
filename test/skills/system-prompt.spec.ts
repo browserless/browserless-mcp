@@ -34,6 +34,8 @@ describe('registration and credential guidance', () => {
       AGENT_SYSTEM_PROMPT.split('## Commands')[1].split('\n## ')[0];
     for (const text of [
       '**loadSecret** { ref, selector? }',
+      '**signInStatus** { timeout? } — after a loadSecret submit',
+      'while captures stay locked; outcomes: form_gone · credentials_rejected · verification_required · challenge · no_result',
       '**saveSecret** { title, username, password, website?, vault? }',
       '**clearSecrets** {}',
       'mail://<vault>/<inbox item>/otp',
@@ -231,6 +233,7 @@ describe('agent system prompt contextual snapshot guidance', () => {
     for (const text of [
       'autonomous-registration',
       'loadSecret',
+      'signInStatus',
       'saveSecret',
       'clearSecrets',
     ]) {
