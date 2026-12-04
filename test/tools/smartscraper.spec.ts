@@ -734,6 +734,62 @@ describe('browserless_smartscraper tool', () => {
     };
     expect(img.data).to.equal('iVBORw0KGgoAAAANSUhEUg==');
     expect(img.mimeType).to.equal('image/png');
+    expect(content[0]).to.equal(img);
+    expect(JSON.stringify(content)).to.include('# Hello World');
+  });
+
+  it('returns only the screenshot and metadata when only screenshot is requested', async () => {
+    fetchStub.resolves(
+      new Response(
+        JSON.stringify(
+          makeSuccessResponse({
+            markdown: null,
+            content: '<html>Page content</html>',
+            screenshot: 'iVBORw0KGgoAAAANSUhEUg==',
+          }),
+        ),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const execute = getToolExecute(
+      new FastMCP({ name: 'test', version: '0.1.0' }),
+    );
+
+    const result = await execute(
+      { url: 'https://example.com', formats: ['screenshot'] },
+      mockContext,
+    );
+
+    const content = (result as { content: Content[] }).content;
+    expect(content[0]).to.deep.equal({
+      type: 'image',
+      data: 'iVBORw0KGgoAAAANSUhEUg==',
+      mimeType: 'image/png',
+    });
+    expect(content).to.have.length(2);
+    expect(JSON.stringify(content)).not.to.include('<html>');
+  });
+
+  it('warns when a requested screenshot is missing', async () => {
+    fetchStub.resolves(
+      new Response(JSON.stringify(makeSuccessResponse({ screenshot: null })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const execute = getToolExecute(
+      new FastMCP({ name: 'test', version: '0.1.0' }),
+    );
+
+    const result = await execute(
+      { url: 'https://example.com', formats: ['screenshot'] },
+      mockContext,
+    );
+
+    expect((result as { content: Content[] }).content[0]).to.deep.equal({
+      type: 'text',
+      text: '## Warning\nNo result returned by the API for: screenshot.',
+    });
   });
 
   for (const transport of ['stdio', 'httpStream'] as const) {
