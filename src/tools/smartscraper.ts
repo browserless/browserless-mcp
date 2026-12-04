@@ -188,7 +188,7 @@ export function registerSmartScraperTool(
       'Scrape a SINGLE webpage and return HTML, markdown, raw DOM text, links, screenshots, or PDFs plus page metadata, or AI-extracted JSON (formats "json" + jsonOptions) and a short summary (format "summary"); the AI formats add extraction units. ' +
       'Handles JavaScript-heavy pages and anti-bot measures automatically. ' +
       'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, page metadata, saved attachments, and links. ' +
-      'Requesting only "screenshot" returns the image and page metadata, with no page text. ' +
+      'Requesting only "screenshot" omits page text: it returns the image and page metadata, or page metadata and a download reference when attachments are saved (toDisk). ' +
       'For content across MULTIPLE pages of a site, use browserless_crawl; ' +
       "to list a site's URLs, use browserless_map.",
     parameters: SmartScraperParamsSchema,
