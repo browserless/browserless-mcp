@@ -4,6 +4,7 @@ import { FastMCP, UserError } from 'fastmcp';
 import { z } from 'zod';
 import { assertHttpScheme, defineTool } from '../../src/lib/define-tool.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
+import { FEEDBACK_HINT } from '../../src/lib/feedback-hint.js';
 import type { McpConfig } from '../../src/@types/types.js';
 
 describe('assertHttpScheme', () => {
@@ -613,5 +614,79 @@ describe('defineTool analytics', () => {
     expect(skill.calledOnceWithExactly('test-token', { skill_id: 'forms' })).to
       .be.true;
     expect(fire.calledOnce).to.be.true;
+  });
+});
+
+describe('defineTool feedback hint', () => {
+  afterEach(() => sinon.restore());
+
+  const withProps = (message: string, props: Record<string, unknown>) =>
+    Object.assign(new Error(message), props);
+
+  const thrown = (
+    error: Error,
+    { name = 'test_tool', config = mockConfig } = {},
+  ) =>
+    rejects(
+      register(
+        {
+          name,
+          run: async () => {
+            throw error;
+          },
+        },
+        config,
+      ).execute({}, mockContext as never),
+    );
+
+  it('appends the hint to a 5xx API error and keeps the error intact', async () => {
+    const error = withProps('Server error 503', { apiStatus: 503 });
+
+    const caught = await thrown(error);
+
+    expect(caught).to.equal(error);
+    expect((caught as Error & { apiStatus: number }).apiStatus).to.equal(503);
+    expect(caught.message).to.equal(`Server error 503${FEEDBACK_HINT}`);
+  });
+
+  it('appends the hint to a lost session', async () => {
+    const caught = await thrown(
+      withProps('Session lost', { code: 'SESSION_LOST' }),
+    );
+
+    expect(caught.message).to.equal(`Session lost${FEEDBACK_HINT}`);
+  });
+
+  for (const [label, error] of [
+    ['a 4xx API error', () => withProps('Bad request', { apiStatus: 400 })],
+    [
+      'a selector miss',
+      () => withProps('No element', { code: 'SELECTOR_NOT_FOUND' }),
+    ],
+    ['an unclassified error', () => new Error('boom')],
+  ] as const) {
+    it(`leaves ${label} alone`, async () => {
+      const original = error();
+      const caught = await thrown(original);
+      expect(caught.message).to.not.contain('browserless_feedback');
+    });
+  }
+
+  it('never hints on the compliant surface', async () => {
+    const caught = await thrown(
+      withProps('Server error 503', { apiStatus: 503 }),
+      { config: { ...mockConfig, complianceMode: true } },
+    );
+
+    expect(caught.message).to.not.contain('browserless_feedback');
+  });
+
+  it('never hints on a failure of the feedback tool itself', async () => {
+    const caught = await thrown(
+      withProps('Server error 503', { apiStatus: 503 }),
+      { name: 'browserless_feedback' },
+    );
+
+    expect(caught.message).to.equal('Server error 503');
   });
 });
