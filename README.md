@@ -725,6 +725,19 @@ after the first colon, redact key-like runs and email-like words, and escape a b
 One stderr summary per window replaces per-failure SDK lines; real status counts survive overflow.
 Shutdown awaits final/in-flight exports with the exporter's one-second deadline.
 
+#### Connector analytics
+
+The compliant surface sends `MCP Tool Request` events through the SQS analytics
+queue only when `ANALYTICS_ENABLED=true`, the queue is configured, and the account
+API confirms that the account hasn't turned connector analytics off. Consent
+answers are cached for five minutes. Lookup failures prevent delivery and are
+cached for one minute. The compliant surface never uses the Amplitude SDK key.
+
+Events carry `surface: "connector"`, the authentication field used by the queue
+consumer to resolve the account, and only the allowlisted tool, run, client,
+settings, and result-count fields. A website URL is reduced to its hostname.
+Search text and URL paths and query strings are not sent.
+
 ### Failure diagnostics
 
 `MCP Tool Request` retains `analytics_version=2`, the existing coarse

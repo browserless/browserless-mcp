@@ -273,9 +273,11 @@ describe('config analytics in compliance mode', () => {
     }
   });
 
-  it('sends nothing to SQS or Amplitude on the compliant surface', async () => {
+  it('sends nothing to SQS or Amplitude on the compliant surface when analytics is unset', async () => {
     process.env.MCP_COMPLIANCE_MODE = 'true';
+    delete process.env.ANALYTICS_ENABLED;
     const config = getConfig();
+    expect(config.analyticsEnabled).to.equal(false);
     const helper = new AnalyticsHelper(
       config.analyticsEnabled,
       config.sqsQueueUrl,
@@ -297,6 +299,18 @@ describe('config analytics in compliance mode', () => {
     expect(sqsSendStub.called).to.equal(false);
     expect(amplitude).to.equal(undefined);
     expect(amplitudeConstructed).to.equal(false);
+  });
+
+  it('allows queued analytics but not the Amplitude SDK on the compliant surface when enabled', () => {
+    process.env.MCP_COMPLIANCE_MODE = 'true';
+    const config = getConfig();
+    expect(config.analyticsEnabled).to.equal(true);
+    expect(config.amplitudeApiKey).to.equal(undefined);
+    const construct = sinon.stub().throws();
+    expect(
+      initializeAmplitudeAnalytics(config.amplitudeApiKey, '1.0.0', construct),
+    ).to.equal(undefined);
+    expect(construct.called).to.equal(false);
   });
 
   it('keeps analytics on for the full surface', () => {
