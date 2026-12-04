@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.53.1](https://github.com/browserless/browserless-mcp/compare/v1.53.0...v1.53.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* enforce agent session policy consistently ([#619](https://github.com/browserless/browserless-mcp/issues/619)) ([355f09b](https://github.com/browserless/browserless-mcp/commit/355f09b12519c12fcc7fd76e2825229976f1d6a3))
+* keep Browserless skills accurate for CLI-configured agents ([#620](https://github.com/browserless/browserless-mcp/issues/620)) ([a6f3894](https://github.com/browserless/browserless-mcp/commit/a6f3894af19d78de048c57107d52cc77af2698dd))
+* page long agent snapshots to fit client result limits ([#606](https://github.com/browserless/browserless-mcp/issues/606)) ([5cb0a5d](https://github.com/browserless/browserless-mcp/commit/5cb0a5da6641fa671c9baf15c10e3c61bff0bfbc))
+
 ## [1.53.0](https://github.com/browserless/browserless-mcp/compare/v1.52.0...v1.53.0) (2026-12-01)
 
 
