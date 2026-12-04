@@ -187,6 +187,8 @@ export function registerSmartScraperTool(
     description:
       'Scrape a SINGLE webpage and return HTML, markdown, raw DOM text, links, screenshots, or PDFs plus page metadata, or AI-extracted JSON (formats "json" + jsonOptions) and a short summary (format "summary"); the AI formats add extraction units. ' +
       'Handles JavaScript-heavy pages and anti-bot measures automatically. ' +
+      'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, page metadata, saved attachments, and links. ' +
+      'Requesting only "screenshot" returns the image and page metadata, with no page text. ' +
       'For content across MULTIPLE pages of a site, use browserless_crawl; ' +
       "to list a site's URLs, use browserless_map.",
     parameters: SmartScraperParamsSchema,
@@ -233,6 +235,17 @@ export function registerSmartScraperTool(
         );
       }
       const blocks: Content[] = [];
+      const saveAttachments =
+        params.toDisk === true ||
+        (params.toDisk === undefined && artifactDelivery === 'mcp-resource');
+      // Some MCP clients render only the first content part.
+      if (response.screenshot && !saveAttachments) {
+        blocks.push({
+          type: 'image' as const,
+          data: response.screenshot,
+          mimeType: 'image/png',
+        });
+      }
       if (response.json != null) {
         blocks.push({
           type: 'text',
@@ -245,7 +258,8 @@ export function registerSmartScraperTool(
       const missingFormats = params.formats.filter(
         (format) =>
           (format === 'json' && response.json == null) ||
-          (format === 'summary' && !response.summary),
+          (format === 'summary' && !response.summary) ||
+          (format === 'screenshot' && !response.screenshot),
       );
       if (response.warning) {
         blocks.push({ type: 'text', text: `## Warning\n${response.warning}` });
@@ -256,7 +270,9 @@ export function registerSmartScraperTool(
         });
       }
       const skipPrimary =
-        params.formats.some((f) => f === 'json' || f === 'summary') &&
+        params.formats.some(
+          (f) => f === 'json' || f === 'summary' || f === 'screenshot',
+        ) &&
         !params.formats.some(
           (f) => f === 'markdown' || f === 'html' || f === 'rawText',
         );
@@ -317,16 +333,6 @@ export function registerSmartScraperTool(
           '---',
         ].join('\n'),
       });
-      const saveAttachments =
-        params.toDisk === true ||
-        (params.toDisk === undefined && artifactDelivery === 'mcp-resource');
-      if (response.screenshot && !saveAttachments) {
-        blocks.push({
-          type: 'image' as const,
-          data: response.screenshot,
-          mimeType: 'image/png',
-        });
-      }
       if (
         (response.pdf && params.toDisk !== false) ||
         (response.screenshot && saveAttachments)
