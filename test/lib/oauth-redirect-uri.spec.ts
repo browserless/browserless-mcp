@@ -31,6 +31,7 @@ const EXACT_CALLBACKS = [
   'https://us1.make.celonis.com/oauth/cb/mcp',
   'https://eu1.make.celonis.com/oauth/cb/mcp',
   'https://replit.com/connectors/oauth/callback',
+  'https://bolt.new/mcp/oauth/callback',
 ];
 
 const WILDCARD_CALLBACKS = [
@@ -59,6 +60,13 @@ const LOOKALIKE_CALLBACKS = [
   'https://replit.com/connectors/oauth/callback?next=evil',
   'http://replit.com/connectors/oauth/callback',
   'https://connectors.replit.com/connect/callback',
+  'https://boltxnew/mcp/oauth/callback',
+  'https://bolt.new.evil.example/mcp/oauth/callback',
+  'https://evil.bolt.new/mcp/oauth/callback',
+  'https://bolt.new/mcp/oauth/callback/',
+  'https://bolt.new/mcp/oauth/callback?next=evil',
+  'http://bolt.new/mcp/oauth/callback',
+  'https://bolt.new/mcp/oauth/other',
 ];
 
 const LOOPBACK_CONFUSION_CALLBACKS = [
@@ -768,6 +776,35 @@ describe('Browserless OAuth redirect URI validation', () => {
         code_challenge_method: 'S256',
         resource: 'http://127.0.0.1:18081/mcp',
         state: 'replit-state',
+      });
+      expect(response.status).to.equal(302);
+      expect(response.headers.get('location')).to.include(
+        '127.0.0.1:9/oauth/authorize',
+      );
+    } finally {
+      proxy.destroy();
+    }
+  });
+
+  it("registers Bolt's connector callback and authorizes it", async () => {
+    const proxy = new BrowserlessOAuthProxy(buildConfig());
+    const redirectUri = 'https://bolt.new/mcp/oauth/callback';
+    try {
+      const registration = await proxy.registerClient({
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+      });
+      expect(registration.redirect_uris).to.deep.equal([redirectUri]);
+      const response = await proxy.authorize({
+        client_id: registration.client_id,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        code_challenge: 'pEBxCafD9QGkNN6MEtL_JBmM8tP-5jcOlDwInA2IYdc',
+        code_challenge_method: 'S256',
+        resource: 'http://127.0.0.1:18081/mcp',
+        state: 'bolt-state',
       });
       expect(response.status).to.equal(302);
       expect(response.headers.get('location')).to.include(
