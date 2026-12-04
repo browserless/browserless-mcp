@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.53.2](https://github.com/browserless/browserless-mcp/compare/v1.53.1...v1.53.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* avoid duplicate live handoff widgets ([#626](https://github.com/browserless/browserless-mcp/issues/626)) ([86f32b5](https://github.com/browserless/browserless-mcp/commit/86f32b5fb0a78320678d48c299fa53f708265c0f))
+* return smartscraper screenshot first and drop HTML when only screenshot is requested ([#628](https://github.com/browserless/browserless-mcp/issues/628)) ([51e328f](https://github.com/browserless/browserless-mcp/commit/51e328fec20678548ceda56d0965ac4b80e71e58))
+
 ## [1.53.1](https://github.com/browserless/browserless-mcp/compare/v1.53.0...v1.53.1) (2026-12-04)
 
 
