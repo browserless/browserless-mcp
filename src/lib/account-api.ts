@@ -28,17 +28,20 @@ export const accountQuery = async <T>(
     variables: { ...compact(variables ?? {}), apiToken: token },
   });
 
-  const response = await retryWithBackoff(
+  const { response, payload } = await retryWithBackoff(
     async () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), config.requestTimeout);
       try {
-        return await fetch(url, {
+        const response = await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body,
           signal: controller.signal,
         });
+        const payload = (await response.json().catch(() => undefined)) as
+          { data?: T; errors?: Array<{ message?: string }> } | undefined;
+        return { response, payload };
       } finally {
         clearTimeout(timer);
       }
@@ -49,9 +52,6 @@ export const accountQuery = async <T>(
       shouldRetry: isRetryable,
     },
   );
-
-  const payload = (await response.json().catch(() => undefined)) as
-    { data?: T; errors?: Array<{ message?: string }> } | undefined;
 
   const serverMessage = payload?.errors?.[0]?.message;
 

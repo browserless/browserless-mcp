@@ -31,6 +31,30 @@ describe('accountQuery', () => {
     sinon.restore();
   });
 
+  it('times out when the account API sends headers but stalls its body', async () => {
+    const clock = sinon.useFakeTimers();
+    fetchStub.callsFake(
+      async (_url, { signal }: RequestInit) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              signal?.addEventListener('abort', () =>
+                controller.error(signal.reason),
+              );
+            },
+          }),
+        ),
+    );
+    const result = accountQuery(
+      { ...config, requestTimeout: 10 },
+      'a-token',
+      'query { ok }',
+    ).catch((error: unknown) => error);
+    await clock.tickAsync(10);
+    expect(fetchStub.firstCall.args[1].signal.aborted).to.equal(true);
+    expect(await result).to.be.instanceOf(UserError);
+  });
+
   it('POSTs to the account API graphql endpoint', async () => {
     fetchStub.resolves(jsonResponse({ data: { ok: true } }));
 
