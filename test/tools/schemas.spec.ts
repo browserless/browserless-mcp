@@ -1201,6 +1201,7 @@ describe('saveSecret command', () => {
             ...requiredParams,
             vault: 'Automation',
             website: 'https://example.com',
+            rejectDuplicate: true,
           },
         },
       ],
@@ -1208,6 +1209,7 @@ describe('saveSecret command', () => {
     const cmd = parsed.commands?.[0];
     expect(cmd?.method).to.equal('saveSecret');
     expect((cmd?.params as { vault?: string })?.vault).to.equal('Automation');
+    expect(cmd?.params).to.have.property('rejectDuplicate', true);
   });
 
   it('accepts a saveSecret command without a website', () => {
@@ -1277,6 +1279,44 @@ describe('saveSecret command', () => {
       ],
     });
     expect(result.success).to.equal(false);
+  });
+});
+
+describe('vault item commands', () => {
+  it('accepts typed vault commands but excludes them from the compliant agent', () => {
+    for (const command of [
+      { method: 'findSecrets', params: { query: 'example', limit: 50 } },
+      {
+        method: 'updateSecret',
+        params: { vaultId: 'v', itemId: 'i', website: 'https://example.test' },
+      },
+    ]) {
+      expect(TypedAgentCommandSchema.parse(command)).to.deep.equal(command);
+      expect(CompliantAgentCommandSchema.safeParse(command).success).to.equal(
+        false,
+      );
+    }
+  });
+
+  it('rejects malformed vault commands without a generic fallback', () => {
+    for (const command of [
+      ...[0, 51].map((limit) => ({
+        method: 'findSecrets',
+        params: { query: 'example', limit },
+      })),
+      { method: 'updateSecret', params: { vaultId: 'v', title: 't' } },
+      { method: 'updateSecret', params: { itemId: 'i', title: 't' } },
+      { method: 'updateSecret', params: { vaultId: 'v', itemId: 'i' } },
+      {
+        method: 'updateSecret',
+        params: { vaultId: 'v', itemId: 'i', website: '' },
+      },
+    ]) {
+      expect(
+        AgentCommandSchema.safeParse(command).success,
+        JSON.stringify(command),
+      ).to.equal(false);
+    }
   });
 });
 

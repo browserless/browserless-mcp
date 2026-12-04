@@ -36,7 +36,9 @@ describe('registration and credential guidance', () => {
       '**loadSecret** { ref, selector? }',
       '**signInStatus** { timeout? } — after a loadSecret submit',
       'while captures stay locked; outcomes: form_gone · credentials_rejected · verification_required · challenge · no_result',
-      '**saveSecret** { title, username, password, website?, vault? }',
+      '**saveSecret** { title, username, password, website?, vault?, rejectDuplicate? }',
+      '**findSecrets** { query, vault?, limit? }',
+      '**updateSecret** { vaultId, itemId, title?, username?, password?, website? }',
       '**clearSecrets** {}',
       'mail://<vault>/<inbox item>/otp',
     ]) {
@@ -235,6 +237,8 @@ describe('agent system prompt contextual snapshot guidance', () => {
       'loadSecret',
       'signInStatus',
       'saveSecret',
+      'findSecrets',
+      'updateSecret',
       'clearSecrets',
     ]) {
       expect(COMPLIANT_AGENT_SYSTEM_PROMPT).to.not.include(text);

@@ -234,6 +234,11 @@ describe('agent secret-capture preflight', () => {
           method: 'loadSecret',
           params: { ref: 'op://v/i/password', selector: '#password' },
         },
+        { method: 'findSecrets', params: { query: 'example' } },
+        {
+          method: 'updateSecret',
+          params: { vaultId: 'v', itemId: 'i', title: 't' },
+        },
         {
           method: 'saveSecret',
           params: {
@@ -407,6 +412,23 @@ describe('formatAgentCommandLog', () => {
     }
     expect(params.website).to.equal(website);
     expect(params.password).to.equal('synthetic-password');
+  });
+
+  it('redacts updateSecret password and website independently of length', () => {
+    for (const password of ['x', 'x'.repeat(64)]) {
+      const message = formatAgentCommandLog({
+        method: 'updateSecret',
+        params: {
+          vaultId: 'v',
+          itemId: 'i',
+          password,
+          website: 'https://example.test/?token=fixture',
+        },
+      });
+      expect(message).to.equal(
+        'agent: updateSecret {"vaultId":"v","itemId":"i","password":"[REDACTED]","website":"[REDACTED]"}',
+      );
+    }
   });
 
   it('leaves non-saveSecret command parameters unchanged', () => {
@@ -4342,6 +4364,30 @@ describe('browserless_agent retry-guard (runCommands)', () => {
   const ctx = (sessionId: string) => ({ ...mockContext, sessionId });
 
   afterEach(() => sinon.restore());
+
+  it('rejects an incomplete single updateSecret before connecting', async () => {
+    const srv = await makeRespondingServer(() => ({ ok: true }));
+    try {
+      const execute = getAgentExecute(srv.url);
+      let failure: unknown;
+      try {
+        await execute(
+          {
+            method: 'updateSecret',
+            params: { vaultId: 'v', password: 'synthetic-password' },
+          },
+          ctx('single-update-validation'),
+        );
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).to.be.instanceOf(UserError);
+      expect((failure as { code?: string }).code).to.equal('INVALID_PARAMS');
+      expect(srv.hits()).to.equal(0);
+    } finally {
+      await srv.close();
+    }
+  });
 
   it('rejects an incomplete single saveSecret before connecting', async () => {
     const srv = await makeRespondingServer(() => ({ ok: true }));

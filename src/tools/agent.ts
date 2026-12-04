@@ -155,8 +155,10 @@ const SECRET_SAFE_METHODS = new Set([
   'signInStatus',
   'uploadFile',
   'saveProfile',
-  // Saving registers values for redaction but neither arms nor reads the capture gate.
+  // Vault operations do not read page content or arm the capture gate.
   'saveSecret',
+  'findSecrets',
+  'updateSecret',
   'reportSkillOutcome',
   'reportOutcome',
   // Not a page action; must be sendable right after a credential fill.
@@ -340,7 +342,7 @@ export const formatAgentCommandLog = (cmd: {
   params: Record<string, unknown>;
 }): string => {
   const params =
-    cmd.method === 'saveSecret'
+    cmd.method === 'saveSecret' || cmd.method === 'updateSecret'
       ? { ...cmd.params, password: '[REDACTED]', website: '[REDACTED]' }
       : cmd.params;
   return `agent: ${cmd.method} ${JSON.stringify(params)}`;
@@ -1217,7 +1219,8 @@ export const runAgentCommands = async (
     params.method === 'reportSkillOutcome' ||
     params.method === 'reportProfileAuthentication' ||
     params.method === 'saveSecret' ||
-    params.method === 'signInStatus'
+    params.method === 'signInStatus' ||
+    params.method === 'updateSecret'
   ) {
     const list = params.commands?.length ? params.commands : commands;
     const parsedCommands: Array<{
