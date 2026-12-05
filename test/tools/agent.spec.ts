@@ -2342,6 +2342,131 @@ describe('browserless_agent repetition self-check', () => {
 describe('browserless_agent one-shot sessions', () => {
   afterEach(() => sinon.restore());
 
+  // 600 links with long refs: well past one snapshot page.
+  const denseSnapshot = {
+    url: 'https://example.com/list',
+    title: 'List',
+    time: 1,
+    elements: Array.from({ length: 600 }, (_, i) => ({
+      ref: i + 1,
+      role: 'link',
+      name: `Item ${i + 1}`,
+      selector: `a[href='/item/${i + 1}/${'x'.repeat(120)}']`,
+      tag: 'a',
+    })),
+  };
+  const denseServer = () =>
+    makeRespondingServer((method) =>
+      method === 'snapshot' ? denseSnapshot : {},
+    );
+  const NEXT_PAGE =
+    /Next page: \{"method":"snapshot","params":\{"from":(\d+)\}\}\./;
+  const REOPEN =
+    'This browser closes with this call. To page, open the page again with `keepSessionAlive: true`.';
+  const REOPEN_WITHOUT_CLOSE =
+    'This batch closed the browser. To page, open the page again without `close` and with `keepSessionAlive: true`.';
+  const goto = { method: 'goto', params: { url: denseSnapshot.url } };
+
+  for (const [name, keepSessionAlive] of [
+    ['by default', undefined],
+    ['with keepSessionAlive: false', false],
+  ] as const) {
+    it(`says a paged snapshot cannot be continued when the browser closes ${name}`, async () => {
+      const srv = await denseServer();
+      try {
+        const text = JSON.stringify(
+          await getAgentExecute(srv.url)(
+            { keepSessionAlive, commands: [goto, { method: 'snapshot' }] },
+            mockContext,
+          ),
+        );
+        expect(text).to.match(
+          new RegExp(NEXT_PAGE.source.replace(/"/g, '\\\\"')),
+        );
+        expect(text).to.include(REOPEN);
+        expect(text).to.include('Browser session closed (one-shot)');
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  it('tells the caller to drop close when the batch itself closed the browser', async () => {
+    const srv = await denseServer();
+    try {
+      const text = JSON.stringify(
+        await getAgentExecute(srv.url)(
+          {
+            keepSessionAlive: true,
+            commands: [goto, { method: 'snapshot' }, { method: 'close' }],
+          },
+          mockContext,
+        ),
+      );
+      expect(text).to.include(REOPEN_WITHOUT_CLOSE);
+      expect(text).not.to.include(REOPEN);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('pages a kept-alive snapshot without a closing note and records each page as paged', async () => {
+    const srv = await denseServer();
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    const execute = getAgentExecute(srv.url, 'stdio', analytics);
+    const textOf = (result: unknown): string =>
+      (result as { content: Array<{ text: string }> }).content[0].text;
+    try {
+      const first = textOf(
+        await execute(
+          { keepSessionAlive: true, commands: [goto, { method: 'snapshot' }] },
+          mockContext,
+        ),
+      );
+      const sessionId = first.match(/sessionId: (\S+)/)?.[1];
+      const from = Number(first.match(NEXT_PAGE)?.[1]);
+
+      expect(first).not.to.include('To page, open the page again');
+      expect(first.length).to.be.at.most(50_000);
+      expect(from).to.be.greaterThan(1);
+
+      let last = first;
+      for (let next = from; next;) {
+        last = textOf(
+          await execute(
+            {
+              sessionId,
+              commands: [{ method: 'snapshot', params: { from: next } }],
+            },
+            mockContext,
+          ),
+        );
+        next = Number(last.match(NEXT_PAGE)?.[1] ?? 0);
+      }
+
+      expect(last).to.include('of 600');
+      expect(last).to.include('[600] a link "Item 600"');
+      expect(last).not.to.include('more elements not shown');
+      for (const call of fire.getCalls()) {
+        expect(call.args[2]).to.include({
+          snapshot_elements: 600,
+          snapshot_paged: true,
+        });
+        expect(
+          (call.args[2] as { response_chars?: unknown }).response_chars,
+        ).to.be.a('number');
+      }
+      expect(fire.callCount).to.be.greaterThan(1);
+      await execute(
+        { sessionId, commands: [{ method: 'close' }] },
+        mockContext,
+      );
+    } finally {
+      await srv.close();
+    }
+  });
+
   for (const row of [
     {
       name: 'dead handle',
@@ -3449,6 +3574,30 @@ describe('browserless_agent OAuth session ownership', () => {
 describe('browserless_agent integration binding guard', () => {
   afterEach(() => sinon.restore());
 
+  it('rejects compliant attachments before capability discovery', async () => {
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('Unexpected request'));
+    const execute = getAgentExecute(
+      'http://127.0.0.1:1',
+      'httpStream',
+      undefined,
+      true,
+    );
+    try {
+      await execute(
+        { method: 'snapshot', requiredCapabilities: ['vision'] },
+        { ...mockContext, session: { attachSessionId: 'fixture-browser' } },
+      );
+      expect.fail('expected UserError');
+    } catch (error) {
+      expect((error as Error).message).to.include(
+        'Attaching to a browser session is not available',
+      );
+    }
+    expect(fetchStub.callCount).to.equal(0);
+  });
+
   it('fails a missing declared capability before opening a WebSocket', async () => {
     const fetchStub = sinon.stub(globalThis, 'fetch').resolves(
       new Response(
@@ -4393,18 +4542,28 @@ describe('browserless_agent live URL handoff', () => {
             title: 'Sign in',
             steps: ['Sign in to your account', 'Click Done'],
           };
-          for (const params of [
-            undefined,
-            {},
-            { timeout: 120_000 },
-            { interactable: true },
-            { interactable: false },
-            { instructions: '' },
-            { instructions: '   ' },
-            { instructions },
-            { timeout: 120_000, instructions: 'Sign in, then click Done.' },
-            { timeout: 600_000, instructions },
-          ]) {
+          for (const [params, interactable] of [
+            [undefined, true],
+            [{}, true],
+            [{ timeout: 120_000 }, true],
+            [{ interactable: true }, true],
+            [{ interactable: false }, false],
+            [{ instructions: '' }, true],
+            [{ instructions: '   ' }, true],
+            [{ instructions: {} }, true],
+            [{ instructions: { title: '', summary: ' ', steps: [] } }, true],
+            [{ instructions: { title: 'Sign in' } }, true],
+            [{ instructions: { summary: 'Sign in' } }, true],
+            [{ instructions }, true],
+            [
+              { timeout: 120_000, instructions: 'Sign in, then click Done.' },
+              true,
+            ],
+            [{ timeout: 600_000, instructions }, true],
+            [{ interactable: false, instructions }, false],
+            [{ interactable: false, instructions: 'Sign in' }, false],
+            [{ interactable: true, instructions: '' }, true],
+          ] as Array<[Record<string, unknown> | undefined, boolean]>) {
             const command = { method: 'liveURL', params };
             const result = await execute(
               {
@@ -4416,14 +4575,19 @@ describe('browserless_agent live URL handoff', () => {
             expect(sent.at(-1)).to.deep.equal({
               ...params,
               timeout: params?.timeout ?? 300_000,
-              ...(params?.interactable !== false &&
-              params?.instructions === undefined
+              interactable,
+              ...(interactable && params?.instructions === undefined
                 ? {
                     instructions:
                       'Complete the step shown on screen, then use the completion button.',
                   }
                 : {}),
             });
+            expect(
+              (result as { content: Content[] }).content
+                .map((item: Content) => (item.type === 'text' ? item.text : ''))
+                .join('\n'),
+            ).to.include(`"interactable": ${interactable}`);
             expect(JSON.stringify(result)).not.to.include('closed (one-shot)');
             const handle = /sessionId: (\S+) /.exec(JSON.stringify(result))![1];
             const upgrades = srv.hits();

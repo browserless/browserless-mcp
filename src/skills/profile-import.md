@@ -22,10 +22,23 @@ containers without access to that browser must use the creation recipe in
    remains unavailable, stop and explain rather than looping or bypassing consent.
    Do not treat a generic failure as a reason to upgrade.
 
-3. **Resolve the token without exposing it.** In this order:
-   - Run `test -n "$BROWSERLESS_TOKEN"`; if successful, the CLI inherits it.
+3. **Resolve the token without exposing it.** Use the same credentials for the
+   upload as for the MCP tools, so the MCP client can find the uploaded profile.
+   - Run `browserless auth status`. A stored sign-in requires `token source:`
+     to be `keychain` or `file` and `token check:` to be `valid`. A source of
+     `env` is a shell override; use the next bullet for that case. Use the stored
+     sign-in only when the user confirms it uses the same Browserless API key
+     as this MCP connection. For OAuth, confirm that both use the same account
+     and its default API key. Do not display either credential to compare them.
+     If they match, continue to Step 4; Step 5 consent is still required.
+   - If this MCP entry uses `$BROWSERLESS_TOKEN` from the same shell, run
+     `test -n "$BROWSERLESS_TOKEN"`. Proceed to Step 4 only if it is set and
+     the user confirms it matches the value loaded by the MCP client. If the
+     token changed, reconnect the client with the matching token first.
    - Otherwise, if `jq` is available, read only this client's **Browserless**
-     entry, project `.mcp.json` first, otherwise `~/.claude.json`. The only
+     entry, project `.mcp.json` first, otherwise `~/.claude.json`. Only use an
+     entry the user confirms is loaded by the active connection. If the entry
+     changed since the client connected, reconnect it before continuing. The only
      token-carrying form is a shell substitution inside the environment prefix
      of the same CLI command. For a literal Bearer header, use this prefix on
      the upload or refresh command from Step 6:
@@ -43,9 +56,12 @@ containers without access to that browser must use the creation recipe in
      Never `cat` the config, inspect another server's entry, echo, persist or
      separately assign the token. Disable shell tracing; do not run this with
      `set -x`. If no usable entry exists or `jq` is missing, skip this route.
-   - Ask the user to export `BROWSERLESS_TOKEN` in their shell or run
-     `browserless auth login` themselves. Never invent a token or ask them to
-     paste one into chat. Stop until credentials are available.
+   - Ask the user to export the matching `BROWSERLESS_TOKEN` in their shell or
+     sign in themselves with `browserless auth login`. Use browser sign-in if
+     their installed CLI supports it; otherwise pass the matching token on stdin.
+     When using a stored CLI sign-in, remove any conflicting `BROWSERLESS_TOKEN`
+     override from the shell before checking status or uploading. Never invent a
+     token or ask for one in chat. Stop until matching credentials are available.
 
 4. **Pick the source profile.** Run `browserless profile sources list --json`.
    If more than one browser/profile candidate exists, ask the user which one.

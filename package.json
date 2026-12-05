@@ -1,6 +1,6 @@
 {
   "name": "@browserless.io/mcp",
-  "version": "1.50.0",
+  "version": "1.53.2",
   "mcpName": "io.browserless/mcp",
   "description": "MCP (Model Context Protocol) server for the Browserless.io browser automation platform",
   "author": "browserless.io",
@@ -83,12 +83,12 @@
   },
   "dependencies": {
     "@amplitude/analytics-node": "^1.5.68",
-    "@amplitude/mcp-analytics": "^0.8.0",
+    "@amplitude/mcp-analytics": "^0.9.0",
     "@aws-sdk/client-sqs": "^3.1053.0",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/sdk": "^1.24.3",
     "@opentelemetry/api": "1.10.0",
-    "@opentelemetry/exporter-logs-otlp-proto": "0.301.0",
+    "@opentelemetry/exporter-logs-otlp-proto": "0.301.2",
     "@opentelemetry/exporter-metrics-otlp-proto": "0.301.2",
     "@opentelemetry/instrumentation-runtime-node": "0.38.0",
     "@opentelemetry/resources": "3.1.1",
@@ -120,7 +120,7 @@
     "ioredis-mock": "^8.13.1",
     "lint-staged": "^17.0.8",
     "mocha": "^12.0.0",
-    "prettier": "3.9.10",
+    "prettier": "3.10.1",
     "sinon": "^22.0.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.60.0"

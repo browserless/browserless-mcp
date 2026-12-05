@@ -1,5 +1,69 @@
 # Changelog
 
+## [1.53.2](https://github.com/browserless/browserless-mcp/compare/v1.53.1...v1.53.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* avoid duplicate live handoff widgets ([#626](https://github.com/browserless/browserless-mcp/issues/626)) ([86f32b5](https://github.com/browserless/browserless-mcp/commit/86f32b5fb0a78320678d48c299fa53f708265c0f))
+* return smartscraper screenshot first and drop HTML when only screenshot is requested ([#628](https://github.com/browserless/browserless-mcp/issues/628)) ([51e328f](https://github.com/browserless/browserless-mcp/commit/51e328fec20678548ceda56d0965ac4b80e71e58))
+
+## [1.53.1](https://github.com/browserless/browserless-mcp/compare/v1.53.0...v1.53.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* enforce agent session policy consistently ([#619](https://github.com/browserless/browserless-mcp/issues/619)) ([355f09b](https://github.com/browserless/browserless-mcp/commit/355f09b12519c12fcc7fd76e2825229976f1d6a3))
+* keep Browserless skills accurate for CLI-configured agents ([#620](https://github.com/browserless/browserless-mcp/issues/620)) ([a6f3894](https://github.com/browserless/browserless-mcp/commit/a6f3894af19d78de048c57107d52cc77af2698dd))
+* page long agent snapshots to fit client result limits ([#606](https://github.com/browserless/browserless-mcp/issues/606)) ([5cb0a5d](https://github.com/browserless/browserless-mcp/commit/5cb0a5da6641fa671c9baf15c10e3c61bff0bfbc))
+
+## [1.53.0](https://github.com/browserless/browserless-mcp/compare/v1.52.0...v1.53.0) (2026-12-01)
+
+
+### Features
+
+* show map discovery coverage ([#603](https://github.com/browserless/browserless-mcp/issues/603)) ([e8747bf](https://github.com/browserless/browserless-mcp/commit/e8747bff33bd4da6fd2266c48d9c5832957b6a29))
+
+
+### Bug Fixes
+
+* bump cross-spawn and keep request containment working on mcp-proxy 6.11.3 ([#621](https://github.com/browserless/browserless-mcp/issues/621)) ([d330c19](https://github.com/browserless/browserless-mcp/commit/d330c197847c8091a4927d02f6f66ec8b9b0bca5))
+* handle uncertain Link checkout outcomes safely ([#555](https://github.com/browserless/browserless-mcp/issues/555)) ([1519dc3](https://github.com/browserless/browserless-mcp/commit/1519dc39855bca860155ec7eefb68b6f066d0e10))
+* make the agent live URL interactive default explicit ([#607](https://github.com/browserless/browserless-mcp/issues/607)) ([9ed9cff](https://github.com/browserless/browserless-mcp/commit/9ed9cffb10b467381990dffd1423b1c4936b20d6))
+* recognize claude-plugin as a skill telemetry source ([#605](https://github.com/browserless/browserless-mcp/issues/605)) ([9e6edfb](https://github.com/browserless/browserless-mcp/commit/9e6edfbe99284cb817e46d44ef2f3f84e06baea1))
+* report zero request outcome counters ([#608](https://github.com/browserless/browserless-mcp/issues/608)) ([14172f7](https://github.com/browserless/browserless-mcp/commit/14172f73314fda938bd2e4e253d6026d8ad639b1))
+* require progress rationale in agent tool schema ([#609](https://github.com/browserless/browserless-mcp/issues/609)) ([cc56d21](https://github.com/browserless/browserless-mcp/commit/cc56d21d7311ac18dd69a963e41a078ab2c91bca))
+
+## [1.52.0](https://github.com/browserless/browserless-mcp/compare/v1.51.0...v1.52.0) (2026-11-26)
+
+
+### Features
+
+* classify Devin as its own client family ([#586](https://github.com/browserless/browserless-mcp/issues/586)) ([0b3eb54](https://github.com/browserless/browserless-mcp/commit/0b3eb540558e2c84e01dd637a1f6eb50c6fa11a6))
+* let click wait for the navigation it triggers ([#600](https://github.com/browserless/browserless-mcp/issues/600)) ([0e4150e](https://github.com/browserless/browserless-mcp/commit/0e4150eaccb27e8ab945c9d51b122e418396cb50))
+
+
+### Bug Fixes
+
+* allow Replit's MCP connector OAuth redirect URI ([#602](https://github.com/browserless/browserless-mcp/issues/602)) ([d0bcb73](https://github.com/browserless/browserless-mcp/commit/d0bcb73c533b756d6e9f48d226da4755f0f922ce))
+* omit search limit unless the caller sets one ([#597](https://github.com/browserless/browserless-mcp/issues/597)) ([07fba47](https://github.com/browserless/browserless-mcp/commit/07fba47a35fa0f1b57986d57a86e085ec5a864ab))
+
+## [1.51.0](https://github.com/browserless/browserless-mcp/compare/v1.50.0...v1.51.0) (2026-11-23)
+
+
+### Features
+
+* accept ios persona and deviceType in browserless_agent ([#581](https://github.com/browserless/browserless-mcp/issues/581)) ([60683ad](https://github.com/browserless/browserless-mcp/commit/60683ad497913fd819fbfc2e40ef2e4217f2a741))
+* add tab listing and targeted live links ([#417](https://github.com/browserless/browserless-mcp/issues/417)) ([367e635](https://github.com/browserless/browserless-mcp/commit/367e6357dc9a5c85d1162926880295dd72673418))
+* add widget-to-chat follow-up actions ([#584](https://github.com/browserless/browserless-mcp/issues/584)) ([38e6f5b](https://github.com/browserless/browserless-mcp/commit/38e6f5b06bafceb623019753f1c1f869230c9a4b))
+* show hosted agent run timelines ([#585](https://github.com/browserless/browserless-mcp/issues/585)) ([60ee720](https://github.com/browserless/browserless-mcp/commit/60ee720b7a625a37d21a725eae6a2c1ed97c6fab))
+
+
+### Bug Fixes
+
+* advise inline handoff only for MCP Apps clients ([#582](https://github.com/browserless/browserless-mcp/issues/582)) ([58cb118](https://github.com/browserless/browserless-mcp/commit/58cb118a2d0e748dce6f016d0330d2c65fde9556))
+* make browser agent instructions consistent ([#583](https://github.com/browserless/browserless-mcp/issues/583)) ([3ce6344](https://github.com/browserless/browserless-mcp/commit/3ce6344ff4982d2e6b73cb4b297b4fa956ba70a4))
+
 ## [1.50.0](https://github.com/browserless/browserless-mcp/compare/v1.49.2...v1.50.0) (2026-11-18)
 
 

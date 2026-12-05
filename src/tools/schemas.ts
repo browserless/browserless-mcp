@@ -99,6 +99,15 @@ const SnapshotCommandSchema = z.object({
         .positive()
         .optional()
         .describe('Maximum number of elements to return (default 500)'),
+      from: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          'Position of the first element to show (1-based). A long snapshot is ' +
+            'returned in pages; pass the `from` value its last line gives to read the next page.',
+        ),
       targetId: z
         .string()
         .optional()
@@ -223,6 +232,18 @@ const ClickCommandSchema = z.object({
         .number()
         .optional()
         .describe('Vision fallback: raw screenshot-pixel Y to click. See x.'),
+      waitUntil: z
+        .enum(['load'])
+        .optional()
+        .describe(
+          'Set when the click triggers a page navigation (form submit, link). The navigation wait starts before the click, so a fast navigation is not missed, and the command returns once the new page reaches this state. Prefer this over a click followed by waitForNavigation. Omit for clicks that do not navigate — the command would time out.',
+        ),
+      timeout: z
+        .number()
+        .optional()
+        .describe(
+          'Timeout in milliseconds (default 5000). With waitUntil it is one budget covering both finding the element and the navigation — raise it (e.g. 10000) for slow submits.',
+        ),
     })
     .refine(
       (p) =>
@@ -492,7 +513,9 @@ const LiveURLCommandSchema = z.object({
       interactable: z
         .boolean()
         .optional()
-        .describe('Allow interaction via the live URL'),
+        .describe(
+          'Default true (interactive), matching the agent endpoint. Keep true whenever the person must type or click in the page, for example to sign in, pass MFA or solve a captcha. Set false for a view-only link.',
+        ),
       quality: z
         .number()
         .int()
@@ -1220,9 +1243,12 @@ const agentParamsObject = z.object({
         'score of invisible anti-bot challenges (which weight real mouse/interaction ' +
         'signals). Defaults on. Forwarded as ?humanlike; read once at session creation.',
     ),
+  // `.catch` lists rationale as required in the advertised JSON Schema, which
+  // clients that drop long field descriptions still pass to the model, while
+  // calls from clients that omit it still parse (to '').
   rationale: z
     .string()
-    .optional()
+    .catch('')
     .describe(
       'A short user-facing reason for this call. HARD BUDGET: 50 characters. ' +
         'Surfaced live in interactive UIs as the progress label. Write it for ' +

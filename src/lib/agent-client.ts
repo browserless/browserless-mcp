@@ -467,11 +467,12 @@ const pending = new Map<string, Promise<ActiveSession>>();
 const retainedPersonas = new Map<string, PersonaOptions>();
 // null is an explicit no-proxy configuration; absence means no retained state.
 const retainedProxies = new Map<string, ProxyOptions | null>();
-// Profile is retained like proxy so an echoed handle reconnects to — or, after
-// eviction, recreates — the same hydrated session without the caller repeating
-// `profile` on every call. null is an explicit no-profile session; absence
-// means no retained state.
-const retainedProfiles = new Map<string, string | null>();
+// Keep the profile and policy together so a recreated browser cannot inherit
+// a profile from a different policy when the original socket is gone.
+const retainedBindings = new Map<
+  string,
+  { profile?: string; compliant: boolean }
+>();
 
 /** Resolve only the already-open handled browser; never reconnect or adopt. */
 export const getActiveSessionByHandle = (
@@ -728,6 +729,17 @@ const integrationScope = (integrationId?: string, allowedDomains?: string[]) =>
     integrationId || null,
     integrationId ? [...(allowedDomains ?? [])].sort() : [],
   ]);
+
+const assertSessionPolicy = (
+  stored: boolean | undefined,
+  requested: boolean,
+) => {
+  if (stored !== undefined && stored !== requested) {
+    throw new PersonaConflictError(
+      'Session policy must match the browser session owning this handle.',
+    );
+  }
+};
 
 const assertSessionBinding = (
   session: ActiveSession,
@@ -1430,6 +1442,23 @@ export const getOrCreateSession = async (
   userId?: string,
   mcpTool = AGENT_TOOL_NAME,
 ): Promise<ActiveSession> => {
+  if (
+    compliant &&
+    (proxy !== undefined ||
+      profile !== undefined ||
+      createProfile !== undefined ||
+      attachSessionId !== undefined ||
+      integrationId !== undefined ||
+      allowedDomains !== undefined ||
+      os !== undefined ||
+      humanlike !== undefined ||
+      record !== undefined ||
+      hasPersona(persona))
+  ) {
+    throw new PersonaConflictError(
+      'These session options are not available in compliant mode.',
+    );
+  }
   // Attached browsers ignore the echo, including its validation.
   echoedSessionId = attachSessionId
     ? undefined
@@ -1486,6 +1515,8 @@ export const getOrCreateSession = async (
   const key = sessionCacheKey(handle, token, userId);
   noteMcpSession(mcpSessionId);
   const existing = sessions.get(key);
+  const binding = retainedBindings.get(key);
+  assertSessionPolicy(existing?.compliant ?? binding?.compliant, compliant);
   if (existing)
     assertSessionBinding(
       existing,
@@ -1515,23 +1546,15 @@ export const getOrCreateSession = async (
     retainedProxies.set(key, retainedProxy ?? null);
   }
 
-  const hasRetainedProfile = retainedProfiles.has(key);
-  const retainedProfile = retainedProfiles.get(key);
-  if (
-    hasRetainedProfile &&
-    profile !== undefined &&
-    (retainedProfile ?? undefined) !== profile
-  ) {
+  if (binding && profile !== undefined && binding.profile !== profile) {
     throw new PersonaConflictError(
       'Profile is fixed when a browser session opens. Close the session before changing it.',
     );
   }
-  const effectiveProfile = hasRetainedProfile
-    ? (retainedProfile ?? undefined)
-    : profile;
-  if (hasRetainedProfile) {
-    retainedProfiles.delete(key);
-    retainedProfiles.set(key, retainedProfile ?? null);
+  const effectiveProfile = binding ? binding.profile : profile;
+  if (binding) {
+    retainedBindings.delete(key);
+    retainedBindings.set(key, binding);
   }
 
   if (
@@ -1604,6 +1627,7 @@ export const getOrCreateSession = async (
   const inFlight = pending.get(key);
   if (inFlight) {
     const session = await inFlight;
+    assertSessionPolicy(session.compliant, compliant);
     assertSessionBinding(
       session,
       integrationId,
@@ -1730,12 +1754,12 @@ export const getOrCreateSession = async (
       if (oldest === undefined) break;
       retainedProxies.delete(oldest);
     }
-    retainedProfiles.delete(key);
-    retainedProfiles.set(key, effectiveProfile ?? null);
-    while (retainedProfiles.size > MAX_RETAINED_CONFIGS) {
-      const oldest = retainedProfiles.keys().next().value;
+    retainedBindings.delete(key);
+    retainedBindings.set(key, { profile: effectiveProfile, compliant });
+    while (retainedBindings.size > MAX_RETAINED_CONFIGS) {
+      const oldest = retainedBindings.keys().next().value;
       if (oldest === undefined) break;
-      retainedProfiles.delete(oldest);
+      retainedBindings.delete(oldest);
     }
 
     // Auto-cleanup on close
@@ -1935,7 +1959,7 @@ const closeSessionByKey = (
     }
     retainedPersonas.delete(key);
     retainedProxies.delete(key);
-    retainedProfiles.delete(key);
+    retainedBindings.delete(key);
   };
   if (handoff?.close) {
     return (handoff.closing ??= handoff

@@ -1,7 +1,7 @@
 import { FastMCP, UserError } from 'fastmcp';
 import type { ContentResult } from 'fastmcp';
 import { z } from 'zod';
-import { defineTool } from '../lib/define-tool.js';
+import { defineTool, type ToolRunContext } from '../lib/define-tool.js';
 import { LIVE_URL_URI, liveURLView } from '../lib/live-url-view.js';
 import { getActiveSessionByHandle } from '../lib/agent-client.js';
 import { prepareHandoff, findHandoff, readHandoff } from '../lib/handoff.js';
@@ -106,6 +106,50 @@ export const LiveURLParamsSchema = z.object({
   instructionsFormat: instructionsFormatSchema.optional(),
 });
 
+const CreateLiveURLParamsSchema = LiveURLParamsSchema.omit({
+  action: true,
+  sessionId: true,
+  viewRef: true,
+  liveURLId: true,
+  mint: true,
+}).extend({ browserId: LiveURLParamsSchema.shape.browserId.unwrap() });
+
+async function createLiveURL(
+  {
+    client,
+    params,
+    apiUrl,
+    uiEnabled,
+  }: ToolRunContext<z.infer<typeof CreateLiveURLParamsSchema>>,
+  config: McpConfig,
+  inline: boolean,
+): Promise<LiveURLCreated | ContentResult> {
+  const { browserId, ...options } = CreateLiveURLParamsSchema.parse(params);
+  if (options.interactable === true && options.instructions === undefined) {
+    options.instructions = DEFAULT_LIVE_URL_INSTRUCTIONS;
+  }
+  if (
+    options.type === 'png' &&
+    options.quality !== undefined &&
+    options.quality !== 100
+  ) {
+    throw new UserError('PNG only supports explicit quality 100.');
+  }
+  const started = Date.now();
+  const result = await client.createLiveURL(browserId, options);
+  return inline && uiEnabled
+    ? liveURLView(
+        result,
+        browserId,
+        apiUrl,
+        started,
+        apiUrl === config.browserlessApiUrl
+          ? config.publicBrowserlessUrl
+          : undefined,
+      )
+    : result;
+}
+
 export function registerLiveURLTool(
   server: FastMCP,
   config: McpConfig,
@@ -124,7 +168,10 @@ export function registerLiveURLTool(
     name: 'browserless_live_url',
     description:
       'Create, inspect, or close a live viewer link for an existing browser through REST, without an agent connection. ' +
-      'In MCP Apps clients, create displays the viewer inline; other clients receive the viewer URL as JSON. Direct create does not pause automation. ' +
+      'Returns JSON without opening a widget. Direct create does not pause automation. ' +
+      (inline
+        ? 'To create a direct inline viewer in MCP Apps clients, use browserless_create_live_url instead. '
+        : '') +
       'Use pages to list browser tabs; mint=true adds per-tab live links. Reused links may be interactive, while new bulk links are view-only and pinned to their tabs. ' +
       'Pages returns targetId, url, title, active, and browserContextId. Create accepts targetId to stream a specific tab; mode follow jumps to new tabs, while tab stays on one tab. ' +
       'Create options default on the server: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
@@ -140,14 +187,6 @@ export function registerLiveURLTool(
         ? 'Action handoff is the inline human handoff and works only when your client renders MCP Apps widgets (inline viewers in the conversation); in any other client it returns an error. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff: run the browserless_agent liveURL command with interactable: true and instructions as the last command of its call, keep that session open, give the person the returned link, and wait for them. In MCP Apps clients, call handoff with the existing agent sessionId and plain-text instructions. Keep the browser open first. This pauses automation and returns a viewRef: display it with browserless_show. Wait for the person, then use handoff_status with that viewRef; continue with a fresh snapshot in the same session only when reason is userDone. Never open a replacement browser.'
         : ''),
     parameters: LiveURLParamsSchema,
-    ...(inline
-      ? {
-          _meta: {
-            ui: { resourceUri: LIVE_URL_URI },
-            'openai/outputTemplate': LIVE_URL_URI,
-          },
-        }
-      : {}),
     annotations: {
       title: 'Browserless Live URL',
       readOnlyHint: false,
@@ -155,15 +194,9 @@ export function registerLiveURLTool(
       idempotentHint: false,
       openWorldHint: true,
     },
-    run: async ({
-      client,
-      params,
-      token,
-      apiUrl,
-      userId,
-      viewOwner,
-      uiEnabled,
-    }) => {
+    run: async (ctx) => {
+      const { client, params, token, apiUrl, userId, viewOwner, uiEnabled } =
+        ctx;
       if (params.action === 'handoff') {
         const instructions =
           params.instructions ?? DEFAULT_LIVE_URL_INSTRUCTIONS;
@@ -207,47 +240,19 @@ export function registerLiveURLTool(
         if (!view) throw new UserError(VIEW_UNAVAILABLE);
         return readHandoff(view, client);
       }
-      const {
-        action,
-        browserId,
-        liveURLId,
-        mint,
-        sessionId: _sessionId,
-        viewRef: _viewRef,
-        ...options
-      } = LiveURLParamsSchema.parse(params);
+      const { action, browserId, liveURLId, mint } =
+        LiveURLParamsSchema.parse(params);
       if (!browserId)
         throw new UserError(
           'browserId is required for create, status, close, and pages.',
         );
       if (action === 'pages') return client.listPages(browserId, mint);
       if (action === 'create') {
-        if (
-          options.interactable === true &&
-          options.instructions === undefined
-        ) {
-          options.instructions = DEFAULT_LIVE_URL_INSTRUCTIONS;
-        }
-        if (
-          options.type === 'png' &&
-          options.quality !== undefined &&
-          options.quality !== 100
-        ) {
-          throw new UserError('PNG only supports explicit quality 100.');
-        }
-        const started = Date.now();
-        const result = await client.createLiveURL(browserId, options);
-        return inline && uiEnabled
-          ? liveURLView(
-              result,
-              browserId,
-              apiUrl,
-              started,
-              apiUrl === config.browserlessApiUrl
-                ? config.publicBrowserlessUrl
-                : undefined,
-            )
-          : result;
+        return createLiveURL(
+          { ...ctx, params: { ...params, browserId } },
+          config,
+          false,
+        );
       }
       if (!liveURLId)
         throw new UserError('liveURLId is required for status and close.');
@@ -273,4 +278,31 @@ export function registerLiveURLTool(
         : content;
     },
   });
+  if (inline)
+    defineTool(server, config, analytics, {
+      name: 'browserless_create_live_url',
+      description:
+        'Create a live viewer for an existing browser and display it inline in MCP Apps clients. Other clients receive the viewer URL as JSON. ' +
+        'Use a running browserId, not an agent sessionId. Defaults: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
+        'Use browserless_live_url action pages to find targetId; mode tab stays on that tab and follow jumps to new tabs. ' +
+        'Creating a viewer does not keep the browser alive or pause automation. For a human handoff, use browserless_live_url action handoff, then browserless_show with its viewRef instead. ' +
+        'Use browserless_live_url for status and close. Do not also call its create action or browserless_show for this direct viewer.',
+      parameters: CreateLiveURLParamsSchema,
+      _meta: {
+        ui: { resourceUri: LIVE_URL_URI },
+        'openai/outputTemplate': LIVE_URL_URI,
+      },
+      annotations: {
+        title: 'Create Browserless Live Viewer',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      run: (ctx) => createLiveURL(ctx, config, true),
+      format: (result) =>
+        'content' in result
+          ? result
+          : [{ type: 'text' as const, text: JSON.stringify(result) }],
+    });
 }

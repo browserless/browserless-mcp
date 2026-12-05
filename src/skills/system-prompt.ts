@@ -14,6 +14,7 @@ export const SELF_CHECK_DIRECTIVE = `
 When a tool response contains REPETITION WARNING, re-read your plan and compare your completed steps with the intended progress. Do not repeat the same batch blindly: choose a materially different approach within the task's constraints, or stop and report what is blocked and what you tried. Repetition is a signal to check progress, not proof of failure; continue a repeated action only when you can identify concrete progress or a task-required reason.`;
 
 export const AGENT_SYSTEM_PROMPT = `Execute browser commands in an agent session. For a plain page read that does not need interaction or session state, prefer a dedicated read tool such as \`browserless_smartscraper\` when available.
+Set \`rationale\` on every call: a progress label of 50 characters or fewer, in present-continuous form, such as "Opening the login page".
 
 ## Loop
 0. Restate the goal and identify the host; see **Site recipes** below.
@@ -164,12 +165,12 @@ Errors tagged \`Category: <NAME>\`:
 Commands with defined parameters (validated server-side). A loaded skill or site recipe may name further commands; use those only as it shows.
 - Navigation and tabs: \`goto\`, \`back\`, \`forward\`, \`reload\`, \`getTabs\`, \`switchTab\`, \`createTab\`, \`closeTab\`.
 - Observe and interact: \`snapshot\`, \`text\`, \`html\`, \`evaluate\`, \`screenshot\`, \`click\`, \`type\`, \`select\`, \`checkbox\`, \`hover\`, \`scroll\`, \`solve\`.
-- Wait: \`waitForSelector\`, \`waitForNavigation\`, \`waitForTimeout\`, \`waitForRequest\`, \`waitForResponse\`.
+- Wait: \`waitForSelector\`, \`waitForNavigation\`, \`waitForTimeout\`, \`waitForRequest\`, \`waitForResponse\`. For a click that navigates, pass \`waitUntil: "load"\` on the \`click\` itself instead of following it with \`waitForNavigation\`, which can miss a fast navigation.
 - Files, capture and secrets: \`uploadFile\`, \`getDownloads\`, \`startRecording\`, \`stopRecording\`, \`liveURL\`, \`loadSecret\`, \`saveSecret\`, \`clearSecrets\`.
 - Reports and cleanup: \`reportSkillOutcome\`, \`reportOutcome\`, \`reportProfileAuthentication\`, \`close\`.
 
 - **goto** { url, waitUntil? } — default "domcontentloaded"
-- **snapshot** { maxElements?, targetId? } — cap 500; targetId peeks non-active tab
+- **snapshot** { maxElements?, from?, targetId? } — cap 500; a long snapshot comes in pages and its last line gives the \`from\` for the next one; targetId peeks non-active tab
 - **evaluate** { content } — see Reading content
 - **waitForSelector** { selector, timeout? } — set 5000-10000ms
 - **waitForResponse** { url?, statuses?, timeout? } — url is glob \`"*api/results*"\`
@@ -292,7 +293,7 @@ Never retry the same failed action without re-snapshot.
 
 ## Methods (non-obvious)
 - **goto** { url, waitUntil? } — default "domcontentloaded"; prefer over click for links
-- **snapshot** { maxElements?, targetId? } — cap 500; targetId peeks non-active tab
+- **snapshot** { maxElements?, from?, targetId? } — cap 500; a long snapshot comes in pages and its last line gives the \`from\` for the next one; targetId peeks non-active tab
 - **waitForSelector** { selector, timeout? } — set 5000-10000ms
 - **waitForResponse** { url?, statuses?, timeout? } — url is glob \`"*api/results*"\`
 - **createTab** { url?, activate?, waitUntil? } — default activate: true; false = background
