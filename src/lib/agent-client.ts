@@ -1184,17 +1184,29 @@ const postCreateProfile = async (
  */
 const WORKER_ROUTED_SESSION = /^(\/[eow]\/[^/]+)\/session\/connect\/[^/]+$/i;
 
+const DEFAULT_PORTS: Record<string, string> = {
+  'http:': '80',
+  'ws:': '80',
+  'https:': '443',
+  'wss:': '443',
+};
+
+/** The explicit port, or the scheme's default, which `URL.port` leaves empty. */
+const effectivePort = (url: URL): string | undefined =>
+  url.port || DEFAULT_PORTS[url.protocol];
+
 /**
  * The worker route a creation session's `connect` URL names, such as
  * `https://host/e/<pin>` behind the cloud load balancer. Only that worker
  * holds the session, so the agent attach must use the same route: without it
  * the balancer may pick another worker, which answers 404. Undefined, so the
- * attach keeps the API URL, unless `connect` is on the API's own host and its
- * path is the API's base path plus one worker route and the session path:
+ * attach keeps the API URL, unless `connect` is on the API's own hostname and
+ * effective port, and its path is the API's base path plus one worker route
+ * and the session path:
  * the attach URL carries the account token and must stay on that host, and
  * any other shape is not a route this client knows how to follow.
  */
-const creationAttachBase = (
+export const creationAttachBase = (
   connect: unknown,
   apiUrl: string,
 ): string | undefined => {
@@ -1206,7 +1218,13 @@ const creationAttachBase = (
     return undefined;
   }
   const api = new URL(apiUrl);
-  if (url.host !== api.host) return undefined;
+  const port = effectivePort(api);
+  if (
+    url.hostname !== api.hostname ||
+    port === undefined ||
+    effectivePort(url) !== port
+  )
+    return undefined;
   const base = api.pathname.replace(/\/+$/, '');
   if (!url.pathname.startsWith(`${base}/`)) return undefined;
   const route = WORKER_ROUTED_SESSION.exec(url.pathname.slice(base.length));

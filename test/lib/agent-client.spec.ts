@@ -8,6 +8,7 @@ import {
   buildAgentWsUrl,
   closeSession,
   closeSessionByHandle,
+  creationAttachBase,
   destroySession,
   createRepeatState,
   detectRepetition,
@@ -4194,6 +4195,45 @@ describe('agent-client createProfile attach routing', () => {
       } finally {
         await server.close();
       }
+    });
+  }
+
+  // A serialized `host` omits the scheme's default port, so the API and the
+  // connect URL must be compared by hostname and effective port.
+  for (const [label, connect, apiUrl, expected] of [
+    [
+      'the default port of a scheme with another default',
+      'ws://api.test/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      undefined,
+    ],
+    [
+      'a port that is the default of the other scheme',
+      'ws://api.test:443/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      'https://api.test/e/abc123',
+    ],
+    [
+      'the same default port',
+      'wss://api.test/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      'https://api.test/e/abc123',
+    ],
+    [
+      'the same explicit port',
+      'ws://api.test:8080/e/abc123/session/connect/sess-pin',
+      'http://api.test:8080',
+      'http://api.test:8080/e/abc123',
+    ],
+    [
+      'an explicit port the API URL leaves to its default',
+      'wss://api.test:8443/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      undefined,
+    ],
+  ] as const) {
+    it(`compares effective ports when the connect URL uses ${label}`, () => {
+      expect(creationAttachBase(connect, apiUrl)).to.equal(expected);
     });
   }
 });
