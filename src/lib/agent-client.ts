@@ -1177,6 +1177,46 @@ const postCreateProfile = async (
   return json as CreationSessionInfo;
 };
 
+/**
+ * A worker route and session path inside a `connect` URL path, after the API's
+ * own base path: `/e/<pin>/session/connect/<id>`. Enterprise names routes with
+ * `e`, `o` or `w` (its `workerRoutedBase`).
+ */
+const WORKER_ROUTED_SESSION = /^(\/[eow]\/[^/]+)\/session\/connect\/[^/]+$/i;
+
+/**
+ * The worker route a creation session's `connect` URL names, such as
+ * `https://host/e/<pin>` behind the cloud load balancer. Only that worker
+ * holds the session, so the agent attach must use the same route: without it
+ * the balancer may pick another worker, which answers 404. Undefined, so the
+ * attach keeps the API URL, unless `connect` is on the API's own host and its
+ * path is the API's base path plus one worker route and the session path:
+ * the attach URL carries the account token and must stay on that host, and
+ * any other shape is not a route this client knows how to follow.
+ */
+const creationAttachBase = (
+  connect: unknown,
+  apiUrl: string,
+): string | undefined => {
+  if (typeof connect !== 'string') return undefined;
+  let url: URL;
+  try {
+    url = new URL(connect);
+  } catch {
+    return undefined;
+  }
+  const api = new URL(apiUrl);
+  if (url.host !== api.host) return undefined;
+  const base = api.pathname.replace(/\/+$/, '');
+  if (!url.pathname.startsWith(`${base}/`)) return undefined;
+  const route = WORKER_ROUTED_SESSION.exec(url.pathname.slice(base.length));
+  if (!route) return undefined;
+  api.pathname = `${base}${route[1]}`;
+  api.search = '';
+  api.hash = '';
+  return api.toString();
+};
+
 const connect = (
   apiUrl: string,
   token: string,
@@ -1681,21 +1721,22 @@ export const getOrCreateSession = async (
     //  - createProfile: open a tracked session via POST /profile, then attach.
     //  - neither: launch a fresh agent browser.
     let creationSessionId: string | undefined;
+    let attachApiUrl = apiUrl;
     if (attachSessionId) {
       creationSessionId = attachSessionId;
     } else if (createProfile) {
-      creationSessionId = (
-        await postCreateProfile(
-          apiUrl,
-          token,
-          createProfile,
-          effectivePersona?.emulationOs,
-          mcpTool,
-        )
-      ).id;
+      const created = await postCreateProfile(
+        apiUrl,
+        token,
+        createProfile,
+        effectivePersona?.emulationOs,
+        mcpTool,
+      );
+      creationSessionId = created.id;
+      attachApiUrl = creationAttachBase(created.connect, apiUrl) ?? apiUrl;
     }
     const ws = await connect(
-      apiUrl,
+      attachApiUrl,
       token,
       effectiveProxy,
       effectiveProfile,
@@ -1720,6 +1761,7 @@ export const getOrCreateSession = async (
       profile: effectiveProfile,
       createProfile,
       creationSessionId,
+      attachApiUrl,
       source,
       mcpTool,
       compliant,
@@ -1812,7 +1854,7 @@ export const send = async (
         // A creation session must re-attach to the same browser by id — a fresh
         // connect() would launch a new one and lose all auth progress.
         session.reconnecting = connect(
-          session.apiUrl,
+          session.attachApiUrl ?? session.apiUrl,
           session.token,
           session.proxy,
           session.profile,
