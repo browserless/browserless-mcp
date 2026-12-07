@@ -267,7 +267,7 @@ describe('compliance mode — compliant tool surface', () => {
     ]);
   });
 
-  it('full stdio mode registers exactly the 22 tools (regression guard)', () => {
+  it('full stdio mode registers exactly the 23 tools (regression guard)', () => {
     const { names } = captureTools(false);
     expect(names).to.deep.equal([
       'browserless_account',
@@ -275,6 +275,7 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_agent_runs',
       'browserless_crawl',
       'browserless_export',
+      'browserless_feedback',
       'browserless_function',
       'browserless_link_checkout',
       'browserless_link_connect',
@@ -293,6 +294,11 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_usage',
       'browserless_view_data',
     ]);
+  });
+
+  it('browserless_feedback is full-only (excluded from the compliant surface)', () => {
+    expect(captureTools(true).byName.has('browserless_feedback')).to.be.false;
+    expect(captureTools(false).byName.has('browserless_feedback')).to.be.true;
   });
 
   it('browserless_profiles is full-only (excluded from the compliant surface)', () => {
@@ -318,10 +324,10 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 25 tools', () => {
+  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 26 tools', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(25);
+    expect(http).to.have.length(26);
     expect(http).to.deep.equal(
       [
         ...stdio,
