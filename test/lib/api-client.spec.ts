@@ -446,6 +446,74 @@ describe('createApiClient', () => {
       expect(second.cacheHit).to.be.true;
     });
 
+    it('bypasses cache reads and writes for explicit freshness or actions', async () => {
+      fetchStub.callsFake(async () =>
+        Response.json({
+          ...mockSuccessResponse,
+          markdown: `call ${fetchStub.callCount}`,
+        }),
+      );
+      const bypassOptions: Partial<SmartScrapeRequest>[] = [
+        { maxAge: 0 },
+        { maxAge: 60000 },
+        { actions: [{ type: 'scrape' }] },
+      ];
+      for (const options of bypassOptions) {
+        const client = createApiClient(mockConfig);
+        const plain = { url: 'https://example.com' };
+        const original = await client.smartScrape(plain);
+        const first = await client.smartScrape({ ...plain, ...options });
+        const second = await client.smartScrape({ ...plain, ...options });
+        expect(first.cacheHit).to.be.false;
+        expect(second.cacheHit).to.be.false;
+        expect(second.markdown).not.to.equal(first.markdown);
+        expect(JSON.parse(fetchStub.lastCall.args[1].body)).to.deep.include(
+          options,
+        );
+        const cached = await client.smartScrape({ ...plain, actions: [] });
+        expect(cached.cacheHit).to.be.true;
+        expect(cached.markdown).to.equal(original.markdown);
+      }
+    });
+
+    it('isolates countries in cache but shares case variants', async () => {
+      fetchStub.callsFake(async () => Response.json(mockSuccessResponse));
+      const client = createApiClient(mockConfig);
+      const plain = { url: 'https://example.com' };
+      for (const [country, cacheHit] of [
+        ['US', false],
+        ['us', true],
+        ['de', false],
+      ] as const) {
+        expect(
+          (await client.smartScrape({ ...plain, location: { country } }))
+            .cacheHit,
+        ).to.equal(cacheHit);
+      }
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
+    it('does not repeat an action chain after a retryable response', async () => {
+      fetchStub.callsFake(
+        async () => new Response('Unavailable', { status: 500 }),
+      );
+      const clock = sinon.useFakeTimers();
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      const plain = { url: 'https://example.com' };
+      const cases: [Partial<SmartScrapeRequest>, number][] = [
+        [{ actions: [{ type: 'scrape' }] }, 1],
+        [{}, 4],
+      ];
+      for (const [options, calls] of cases) {
+        fetchStub.resetHistory();
+        const failure = client.smartScrape({ ...plain, ...options });
+        const result = failure.catch((error: unknown) => error);
+        await clock.runAllAsync();
+        expect(await result).to.be.instanceOf(Error);
+        expect(fetchStub.callCount).to.equal(calls);
+      }
+    });
+
     it('does not cache different requests', async () => {
       fetchStub.callsFake(() =>
         Promise.resolve(

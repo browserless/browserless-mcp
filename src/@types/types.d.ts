@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type WebSocket from 'ws';
 import type {
+  ScrapeActionSchema,
   ScrapeFormatSchema,
   SmartScraperParamsSchema,
   SmartScraperResponseSchema,
@@ -577,6 +578,8 @@ export interface CrawlStatusResponse {
 /*  API client requests, results, and interface                        */
 /* ------------------------------------------------------------------ */
 
+export type ScrapeAction = z.infer<typeof ScrapeActionSchema>;
+
 export interface SmartScrapeRequest {
   url: string;
   formats?: ScrapeFormat[];
@@ -588,6 +591,9 @@ export interface SmartScrapeRequest {
   excludeTags?: string[];
   headers?: Record<string, string>;
   waitFor?: number;
+  actions?: ScrapeAction[];
+  location?: { country?: string };
+  maxAge?: number;
 }
 
 export type SmartScrapeResult = SmartScraperResponse & { cacheHit: boolean };

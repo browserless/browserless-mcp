@@ -27,6 +27,52 @@ export const ScrapeFormatSchema = z.enum([
   'summary',
 ]);
 
+export const ScrapeActionSchema = z
+  .strictObject({
+    type: z.enum(['wait', 'scroll', 'scrape']),
+    milliseconds: z.number().min(0).optional().describe('Duration for wait'),
+    selector: z
+      .string()
+      .refine(
+        (value) => value.trim().length > 0,
+        '"selector" must be a non-empty string',
+      )
+      .optional()
+      .describe('CSS selector for wait or scroll'),
+    timeout: z
+      .number()
+      .positive()
+      .max(30_000)
+      .optional()
+      .describe('Timeout in milliseconds for wait or scroll'),
+  })
+  .superRefine((action, context) => {
+    const { type, milliseconds, selector, timeout } = action;
+    const unsupported = Object.entries({ milliseconds, selector, timeout })
+      .filter(
+        ([field, value]) =>
+          value !== undefined &&
+          (type === 'scrape' ||
+            (type === 'scroll' && field === 'milliseconds')),
+      )
+      .map(([field]) => field);
+    if (unsupported.length) {
+      context.addIssue({
+        code: 'custom',
+        message: `(${type}) contains unsupported field(s): ${unsupported.join(', ')}`,
+      });
+    }
+    if (
+      type === 'wait' &&
+      (milliseconds === undefined) === (selector === undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: '(wait) requires exactly one of "milliseconds" or "selector"',
+      });
+    }
+  });
+
 export const SmartScraperParamsSchema = z
   .object({
     url: z.url().describe('The URL to scrape (must be http or https)'),
@@ -36,7 +82,7 @@ export const SmartScraperParamsSchema = z
       .optional()
       .default(['markdown'])
       .describe(
-        'Output formats to include: "markdown", "html", "rawText", "screenshot", "pdf", "links", "json", "summary". PDFs are saved outside the conversation and returned as a local path (stdio) or a single-use download URL (HTTP). rawText is DOM text with script, style, and noscript elements removed and whitespace collapsed, or extracted text for PDF targets. Defaults to ["markdown"]. "json" returns data extracted by an AI model per jsonOptions; "summary" returns a short AI-written summary. Both read the page\'s markdown, don\'t force a browser, and add AI extraction units on top of the scrape (about 1 unit for a typical page).',
+        'Output formats to include: "markdown", "html", "rawText", "screenshot", "pdf", "links", "json", "summary". PDFs are saved outside the conversation and returned as a local path (stdio) or a single-use download URL (HTTP). rawText is DOM text with script, style, and noscript elements removed and whitespace collapsed, or extracted text for PDF targets. Defaults to ["markdown"]. "json" returns data extracted by an AI model per jsonOptions; "summary" returns a short AI-written summary. Both read the page\'s markdown, don\'t force a browser, and add AI extraction units on top of the scrape, priced on model tokens: 1 unit per 6,400 input tokens plus 1 unit per 800 output tokens, rounded up per request. Most requests add 1-6 units; long pages, or "json" and "summary" together (each reads the page), can add 10 or more. The result\'s Units line shows the exact charge when the API reports it.',
       ),
     jsonOptions: z
       .object({
@@ -77,7 +123,7 @@ export const SmartScraperParamsSchema = z
       .optional()
       .default(false)
       .describe(
-        'For HTML webpages, remove nav, footer, aside, role=navigation, script, style, and noscript elements from DOM-derived outputs. Parsed JSON and PDF content are unchanged. Defaults to false.',
+        "For HTML webpages, remove nav, footer, aside, role=navigation, script, style, and noscript elements from DOM-derived outputs. Parsed JSON and PDF content are unchanged. Defaults to false here, so the full page is returned; the Smart Scrape API's own default is true.",
       ),
     includeTags: z
       .array(z.string())
@@ -107,6 +153,35 @@ export const SmartScraperParamsSchema = z
       .optional()
       .describe(
         'Milliseconds to wait after page load, from 0 to 30000. A positive value forces browser rendering.',
+      ),
+    actions: z
+      .array(ScrapeActionSchema)
+      .max(20)
+      .optional()
+      .describe(
+        'Browser actions run in order before the final page is captured, up to 20. Types: wait (exactly one of milliseconds or selector), scroll (scrolls through the page, or to a selector when given), scrape (captures the current URL and HTML). wait and scroll accept timeout in milliseconds (1-30000, default 10000). Actions force a browser and share the request timeout, so raise timeout for long chains. They skip result caching and are never retried automatically. This tool only reads pages: it does not click, type or run scripts.',
+      ),
+    location: z
+      .strictObject({
+        country: z
+          .string()
+          .regex(
+            /^[A-Za-z]{2}$/,
+            'location.country must be a two-letter country code',
+          )
+          .optional(),
+      })
+      .optional()
+      .describe(
+        'Geo-targeting. country is a two-letter ISO 3166-1 alpha-2 code, case-insensitive (for example "us"). Routes the scrape through a proxy in that country instead of a direct fetch, so proxy bandwidth units apply. The API rejects countries it does not support.',
+      ),
+    maxAge: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        "Reuse this account's cached result if one younger than this many milliseconds exists for the same URL and output options, and cache this result for the same period (at most 48 hours). 0 or omitted turns API caching off. Ignored when actions, headers or profile are set. Setting maxAge also skips the MCP server's own short-lived response cache.",
       ),
   })
   .superRefine((params, context) => {
@@ -162,6 +237,28 @@ export const SmartScraperResponseSchema = z.object({
   json: z.record(z.string(), z.unknown()).nullable().optional(),
   summary: z.string().nullable().optional(),
   warning: z.string().nullable().optional(),
+  actions: z
+    .object({
+      scrapes: z.array(z.object({ url: z.string(), html: z.string() })),
+      javascriptReturns: z.array(
+        z.object({ type: z.string(), value: z.unknown() }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  failureReason: z.string().nullable().optional(),
+  retryable: z.boolean().nullable().optional(),
+  requestId: z.string().optional(),
+  units: z
+    .object({
+      total: z.number(),
+      time: z.number(),
+      proxy: z.number(),
+      captcha: z.number(),
+      extraction: z.number(),
+    })
+    .nullable()
+    .optional(),
   metadata: z
     .object({
       title: z.string().nullable(),
@@ -169,6 +266,8 @@ export const SmartScraperResponseSchema = z.object({
       language: z.string().nullable(),
       sourceURL: z.string(),
       statusCode: z.number().nullable(),
+      cacheState: z.enum(['hit', 'miss']).optional(),
+      cachedAt: z.string().optional(),
     })
     .nullable()
     .optional(),
@@ -185,9 +284,10 @@ export function registerSmartScraperTool(
     name: 'browserless_smartscraper',
     failureStatus: { origin: 'target_website' },
     description:
-      'Scrape a SINGLE webpage and return HTML, markdown, raw DOM text, links, screenshots, or PDFs plus page metadata, or AI-extracted JSON (formats "json" + jsonOptions) and a short summary (format "summary"); the AI formats add extraction units. ' +
+      'Scrape a SINGLE webpage and return HTML, markdown, raw DOM text, links, screenshots, or PDFs plus page metadata, or AI-extracted JSON (formats "json" + jsonOptions) and a short summary (format "summary"); the AI formats add token-priced extraction units (typically 1-6 per request). ' +
+      'Optional wait, scroll and HTML-capture actions run before capture. ' +
       'Handles JavaScript-heavy pages and anti-bot measures automatically. ' +
-      'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, page metadata, saved attachments, and links. ' +
+      'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, action captures, page metadata, saved attachments, and links. ' +
       'Requesting only "screenshot" omits page text: it returns the image and page metadata, or page metadata and a download reference when attachments are saved (toDisk). ' +
       'For content across MULTIPLE pages of a site, use browserless_crawl; ' +
       "to list a site's URLs, use browserless_map.",
@@ -228,10 +328,20 @@ export function registerSmartScraperTool(
       params,
       { token, sessionId, artifactDelivery },
     ) => {
+      const { actions, failureReason, retryable, units, requestId } = response;
       if (!response.ok) {
+        const retryHint =
+          retryable == null ? 'unknown' : retryable ? 'yes' : 'no';
         throw new UserError(
           `Scraping failed: ${response.message ?? 'Unknown error'} ` +
-            `(status: ${response.statusCode}, strategies attempted: ${response.attempted.join(', ')})`,
+            `(status: ${response.statusCode}, strategies attempted: ${response.attempted.join(', ')})` +
+            (failureReason
+              ? ` [reason: ${failureReason}; retryable: ${retryHint}]`
+              : '') +
+            (units ? ` [units: ${response.cacheHit ? 0 : units.total}]` : '') +
+            (requestId && !response.cacheHit
+              ? ` [request ID: ${requestId}]`
+              : ''),
         );
       }
       const blocks: Content[] = [];
@@ -312,6 +422,24 @@ export function registerSmartScraperTool(
           text: `## HTML\n${response.content}`,
         });
       }
+      if (actions?.javascriptReturns.length) {
+        blocks.push({
+          type: 'text',
+          text: [
+            '## Action results',
+            ...actions.javascriptReturns.map(
+              ({ type, value }, i) =>
+                `JavaScript return ${i + 1} (${type}): ${typeof value === 'string' ? value : JSON.stringify(value)}`,
+            ),
+          ].join('\n'),
+        });
+      }
+      for (const [i, { url, html }] of (actions?.scrapes ?? []).entries()) {
+        blocks.push({
+          type: 'text',
+          text: `## Action scrape ${i + 1}: ${url}\n${html}`,
+        });
+      }
       const pageMetadata = response.metadata
         ? [
             `Title: ${response.metadata.title ?? 'unknown'}`,
@@ -321,6 +449,23 @@ export function registerSmartScraperTool(
             `Source Status: ${response.metadata.statusCode ?? 'unknown'}`,
           ]
         : [];
+      const { cacheState, cachedAt } = response.metadata ?? {};
+      if (cacheState) {
+        pageMetadata.push(
+          `Cache: ${cacheState}${cacheState === 'hit' && cachedAt ? ` (cached at ${cachedAt})` : ''}`,
+        );
+      }
+      if (response.cacheHit) {
+        pageMetadata.push(
+          "Units: 0 (served from the MCP server's local cache)",
+        );
+      } else if (units) {
+        pageMetadata.push(
+          `Units: ${units.total} (time ${units.time}, proxy ${units.proxy}, captcha ${units.captcha}, extraction ${units.extraction})`,
+        );
+      }
+      if (requestId && !response.cacheHit)
+        pageMetadata.push(`Request ID: ${requestId}`);
       blocks.push({
         type: 'text' as const,
         text: [
