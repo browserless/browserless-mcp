@@ -190,6 +190,22 @@ describe('browserless_feedback', () => {
     );
   });
 
+  it('treats a response without a ticket number as not sent', async () => {
+    fetchStub.resolves(
+      gql({ submitMcpFeedback: { issueNumber: null, refused: null } }),
+    );
+
+    const error = await execute({ message: 'hello' }).then(
+      () => expect.fail('expected a failure'),
+      (err: unknown) => err,
+    );
+
+    expect(error).to.be.instanceOf(UserError);
+    expect((error as Error).message).to.equal(
+      "Feedback couldn't be sent right now. Try again later.",
+    );
+  });
+
   describe('schema', () => {
     it('does not ask the model for the user prompt', () => {
       const parameters = register().parameters as z.ZodObject<z.ZodRawShape>;

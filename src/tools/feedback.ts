@@ -160,7 +160,7 @@ export function registerFeedbackTool(
           'Too much feedback sent recently. Try again later.',
         );
       }
-      if (refused === 'unavailable') {
+      if (refused === 'unavailable' || issueNumber === null) {
         throw new UserError(
           "Feedback couldn't be sent right now. Try again later.",
         );
