@@ -268,6 +268,13 @@ describe('skills/registry', () => {
     expect(login).to.include('it may follow `clearSecrets`');
     expect(login).not.to.include('`clearSecrets` and before any `close`');
   });
+
+  it('requires a fresh identity check after password replacement approval', () => {
+    const body = renderSkill('autonomous-registration', false);
+    expect(body).to.match(
+      /After the user approves replacement, run `findSecrets` again[^\n]*same `existingRef`, `vaultId`, `itemId`, and signup username[^\n]*stop without writing[^\n]*call `updateSecret`/,
+    );
+  });
 });
 
 describe('skills/isCloudApi', () => {
