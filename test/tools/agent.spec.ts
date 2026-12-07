@@ -4417,15 +4417,18 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
-  for (const [writeMethod, failingMethod] of [
+  for (const [writeMethod, failingMethod, loseReply] of [
     ['saveSecret', 'saveSecret'],
     ['saveSecret', 'click'],
     ['updateSecret', 'click'],
-  ]) {
-    it(`does not replay ${writeMethod} after ${failingMethod} fails`, async () => {
+    ['saveSecret', 'saveSecret', true],
+    ['updateSecret', 'updateSecret', true],
+  ] as const) {
+    it(`does not replay ${writeMethod} after ${failingMethod} ${loseReply ? 'loses its reply' : 'fails'}`, async () => {
       let saves = 0;
-      const srv = await makeRespondingServer((method) => {
+      const srv = await makeRespondingServer((method, _params, ws) => {
         if (method === writeMethod) saves++;
+        if (method === failingMethod && loseReply) return ws.terminate();
         return method === failingMethod
           ? new AgentErrorFrame({ code: 'BROWSER_CRASHED', message: 'crashed' })
           : { ok: true, ref: 'op://vault/item/password' };
