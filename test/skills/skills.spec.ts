@@ -269,10 +269,11 @@ describe('skills/registry', () => {
     expect(login).not.to.include('`clearSecrets` and before any `close`');
   });
 
-  it('requires a fresh identity check after password replacement approval', () => {
+  it('preserves existing vault passwords during registration', () => {
     const body = renderSkill('autonomous-registration', false);
+    expect(body).not.to.include('`updateSecret`');
     expect(body).to.match(
-      /After the user approves replacement, run `findSecrets` again[^\n]*same `existingRef`, `vaultId`, `itemId`, and signup username[^\n]*stop without writing[^\n]*call `updateSecret`/,
+      /ItemExists[^\n]*separate item[^\n]*STOP this turn[^\n]*rejectDuplicate: true/,
     );
   });
 });
