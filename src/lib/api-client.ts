@@ -485,6 +485,8 @@ export function createApiClient(
     listAgentRuns: (query) => readAgentRun('/agent/run', query),
     async smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult> {
       const formats = params.formats ?? ['markdown'];
+      const hasActions = !!params.actions?.length;
+      const bypassCache = hasActions || params.maxAge !== undefined;
       const tokenHash = hashToken(config.browserlessToken);
       const canonicalHeaders = params.headers
         ? Object.entries(params.headers)
@@ -505,6 +507,7 @@ export function createApiClient(
         includeTags: params.includeTags ?? [],
         excludeTags: params.excludeTags ?? [],
         waitFor: params.waitFor ?? null,
+        location: params.location?.country?.toLowerCase() ?? null,
         headers: canonicalHeaders
           ? hashToken(JSON.stringify(canonicalHeaders))
           : null,
@@ -513,7 +516,9 @@ export function createApiClient(
           : null,
       });
 
-      const cached = _cache.get<SmartScraperResponse>(cacheKey);
+      const cached = bypassCache
+        ? undefined
+        : _cache.get<SmartScraperResponse>(cacheKey);
       if (cached) {
         return { ...cached, cacheHit: true };
       }
@@ -531,11 +536,16 @@ export function createApiClient(
           headers: params.headers,
           waitFor: params.waitFor,
           jsonOptions: params.jsonOptions,
+          actions: params.actions,
+          location: params.location,
+          maxAge: params.maxAge,
         }),
         timeout,
         profile: params.profile,
+        ...(hasActions ? { maxRetries: 0 } : {}),
       });
       if (
+        !bypassCache &&
         !(formats.includes('json') && result.json == null) &&
         !(formats.includes('summary') && !result.summary)
       ) {
