@@ -81,7 +81,7 @@ export class ConnectorConsent {
       'apiServerUrl' | 'requestTimeout' | 'maxRetries'
     >,
     private readonly query: typeof accountQuery = accountQuery,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => performance.now(),
   ) {}
 
   async allowed(token: string): Promise<boolean> {

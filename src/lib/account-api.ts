@@ -39,8 +39,10 @@ export const accountQuery = async <T>(
           body,
           signal: controller.signal,
         });
-        const payload = (await response.json().catch(() => undefined)) as
-          { data?: T; errors?: Array<{ message?: string }> } | undefined;
+        const payload = (await response.json().catch((error: unknown) => {
+          if (error instanceof SyntaxError) return undefined;
+          throw error;
+        })) as { data?: T; errors?: unknown } | undefined;
         return { response, payload };
       } finally {
         clearTimeout(timer);
@@ -53,15 +55,22 @@ export const accountQuery = async <T>(
     },
   );
 
-  const serverMessage = payload?.errors?.[0]?.message;
+  const errors = payload?.errors;
+  const serverMessage = Array.isArray(errors) ? errors[0]?.message : undefined;
 
-  if (serverMessage && isMeaningfulBody(serverMessage)) {
+  if (typeof serverMessage === 'string' && isMeaningfulBody(serverMessage)) {
     throw new UserError(serverMessage);
   }
 
   if (!response.ok) {
     throw new UserError(
       `The Browserless account API returned ${response.status}. Check that your token is valid and still active.`,
+    );
+  }
+
+  if (errors !== undefined && (!Array.isArray(errors) || errors.length > 0)) {
+    throw new UserError(
+      'The Browserless account API returned a GraphQL error.',
     );
   }
 
