@@ -140,7 +140,10 @@ export function registerReadPageTool(
     },
     validateUrl: (p) => assertHttpScheme(p.url),
     analyticsDefaults: { session_reused: false, session_age_ms: 0 },
+    analyticsProps: (params) => ({ url: params.url }),
+    analyticsErrorProps: (params) => ({ url: params.url }),
     run: async (ctx) => {
+      const { analytics } = ctx;
       const {
         url,
         format = 'text',
@@ -179,6 +182,12 @@ export function registerReadPageTool(
           await runAgentCommands(
             {
               ...ctx,
+              // The agent may emit before defineTool applies analyticsProps.
+              analytics: analytics && {
+                ...analytics,
+                fireToolRequest: (token, tool, props) =>
+                  analytics.fireToolRequest(token, tool, { ...props, url }),
+              },
               attachSessionId: undefined,
               params: { commands, keepSessionAlive: false, rationale: '' },
             },

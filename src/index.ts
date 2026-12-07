@@ -21,7 +21,7 @@ import {
   forgetSession,
   startSessionReaper,
 } from './lib/session-reaper.js';
-import { AnalyticsHelper } from './lib/analytics.js';
+import { createAnalyticsHelper } from './lib/connector-analytics.js';
 import { isHostedTelemetryEnabled } from './lib/otlp-log.js';
 import { resolveBrowserlessRequestAuth } from './lib/http-auth.js';
 import {
@@ -62,11 +62,7 @@ const pkg = JSON.parse(
 
 const config = getConfig();
 
-const analytics = new AnalyticsHelper(
-  config.analyticsEnabled,
-  config.sqsQueueUrl,
-  config.sqsRegion,
-);
+const analytics = createAnalyticsHelper(config);
 const amplitudeAnalytics = initializeAmplitudeAnalytics(
   config.amplitudeApiKey,
   pkg.version,

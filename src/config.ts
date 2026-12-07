@@ -81,9 +81,7 @@ export function getConfig(): McpConfig & { uploadDirs: string[] } {
     requestTimeout: parseInt(process.env.BROWSERLESS_TIMEOUT ?? '30000', 10),
     maxRetries: parseInt(process.env.BROWSERLESS_MAX_RETRIES ?? '3', 10),
     cacheTtlMs: parseInt(process.env.BROWSERLESS_CACHE_TTL ?? '60000', 10),
-    // The compliant surface collects no usage analytics, whatever the env says.
-    analyticsEnabled:
-      !complianceMode && process.env.ANALYTICS_ENABLED === 'true',
+    analyticsEnabled: process.env.ANALYTICS_ENABLED === 'true',
     amplitudeApiKey: complianceMode ? undefined : process.env.AMPLITUDE_API_KEY,
     // Per-process toggle for the compliant surface used by the OpenAI/Anthropic
     // directory listings: registers fewer tools and de-fangs the agent (see
