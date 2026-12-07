@@ -235,6 +235,10 @@ export interface ActiveSession {
   // The creation session id returned by POST /profile. Reconnects attach to it
   // via /chromium/agent?sessionId rather than launching a new browser.
   creationSessionId?: string;
+  // Base URL for /chromium/agent: the worker route POST /profile's `connect`
+  // URL names (e.g. `<api>/e/<pin>`), since only that worker holds the
+  // creation session. Defaults to apiUrl, which keeps keying the session.
+  readonly attachApiUrl?: string;
   // Origin tag forwarded to the browser WS as `x-browserless-mcp-source` so the
   // server can attribute captured skills (mcp_client, cli_agent, …).
   readonly source?: string;
