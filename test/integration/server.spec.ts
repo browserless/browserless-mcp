@@ -126,6 +126,7 @@ describe('MCP Server Integration', () => {
           TRANSPORT: 'httpStream',
           PORT: String(port),
           MCP_COMPLIANCE_MODE: String(compliant),
+          MCP_IMAGE_DIGEST: `sha256:${'a'.repeat(64)}`,
           BROWSERLESS_API_URL: 'http://127.0.0.1:9',
           OAUTH_ENABLED: 'false',
           REDIS_URL: '',
@@ -150,6 +151,13 @@ describe('MCP Server Integration', () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         expect(ready, 'surface server starts').to.equal(true);
+        const deployment = await fetch(`${base}/mcp/deployment-health`);
+        expect(deployment.status).to.equal(200);
+        expect(deployment.headers.get('cache-control')).to.equal('no-store');
+        expect(await deployment.json()).to.deep.equal({
+          digest: `sha256:${'a'.repeat(64)}`,
+          surface: compliant ? 'connector' : 'full',
+        });
         await client.connect(
           new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
             requestInit: {
