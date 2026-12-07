@@ -4417,11 +4417,15 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
-  for (const failingMethod of ['saveSecret', 'click']) {
-    it(`does not replay a vault write after ${failingMethod} fails`, async () => {
+  for (const [writeMethod, failingMethod] of [
+    ['saveSecret', 'saveSecret'],
+    ['saveSecret', 'click'],
+    ['updateSecret', 'click'],
+  ]) {
+    it(`does not replay ${writeMethod} after ${failingMethod} fails`, async () => {
       let saves = 0;
       const srv = await makeRespondingServer((method) => {
-        if (method === 'saveSecret') saves++;
+        if (method === writeMethod) saves++;
         return method === failingMethod
           ? new AgentErrorFrame({ code: 'BROWSER_CRASHED', message: 'crashed' })
           : { ok: true, ref: 'op://vault/item/password' };
@@ -4434,18 +4438,25 @@ describe('browserless_agent retry-guard (runCommands)', () => {
             {
               commands: [
                 {
-                  method: 'saveSecret',
-                  params: {
-                    vault: 'Automation',
-                    title: 'Login',
-                    username: 'test@example.com',
-                    password: 'synthetic-password',
-                  },
+                  method: writeMethod,
+                  params:
+                    writeMethod === 'updateSecret'
+                      ? {
+                          vaultId: 'v',
+                          itemId: 'i',
+                          password: 'synthetic-password',
+                        }
+                      : {
+                          vault: 'Automation',
+                          title: 'Login',
+                          username: 'test@example.com',
+                          password: 'synthetic-password',
+                        },
                 },
                 { method: 'click', params: { selector: '#next' } },
               ],
             },
-            ctx(`save-no-retry-${failingMethod}`),
+            ctx(`${writeMethod}-no-retry-${failingMethod}`),
           );
         } catch (error) {
           failure = error;
@@ -4453,6 +4464,57 @@ describe('browserless_agent retry-guard (runCommands)', () => {
         expect(failure).to.be.instanceOf(UserError);
         expect(saves).to.equal(1);
         expect(srv.hits()).to.equal(1);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  for (const supported of [false, true]) {
+    it(`dispatches a duplicate-protected save only when supported (${supported})`, async () => {
+      sinon.stub(globalThis, 'fetch').resolves(
+        new Response(
+          JSON.stringify({
+            version: 1,
+            route: '/chromium/agent',
+            capabilities: supported
+              ? { 'save-secret-reject-duplicate': { available: true } }
+              : {},
+          }),
+        ),
+      );
+      const methods: string[] = [];
+      const srv = await makeRespondingServer((method) => {
+        methods.push(method);
+        return { ok: true, ref: 'op://v/i/password' };
+      });
+      try {
+        const result = getAgentExecute(srv.url)(
+          {
+            method: 'saveSecret',
+            params: {
+              title: 'Login',
+              username: 'u',
+              password: 'fixture',
+              rejectDuplicate: true,
+            },
+          },
+          ctx(`duplicate-support-${supported}`),
+        );
+        if (supported) await result;
+        else {
+          const failure = await Promise.resolve(result).catch(
+            (error: unknown) => error,
+          );
+          expect(failure).to.be.instanceOf(UserError);
+          expect((failure as Error).message).to.include(
+            'save-secret-reject-duplicate',
+          );
+        }
+        expect(srv.hits()).to.equal(supported ? 1 : 0);
+        expect(
+          methods.filter((method) => method.startsWith('saveSecret')),
+        ).to.deep.equal(supported ? ['saveSecretRejectDuplicate'] : []);
       } finally {
         await srv.close();
       }

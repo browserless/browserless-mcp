@@ -1199,6 +1199,12 @@ export const runAgentCommands = async (
 
   // Reject the reserved method before batch validation, using the same
   // invalid-parameter diagnostics for direct and batched calls.
+  if (commands.some((c) => c.method === 'saveSecretRejectDuplicate')) {
+    throw Object.assign(
+      new UserError('Use saveSecret with rejectDuplicate: true.'),
+      { code: 'INVALID_PARAMS' },
+    );
+  }
   if (commands.some((c) => c.method === 'stripeLinkCheckout')) {
     throw Object.assign(
       new UserError(
@@ -1514,6 +1520,15 @@ export const runAgentCommands = async (
   }
 
   try {
+    const requiredCapabilities = [...(params.requiredCapabilities ?? [])];
+    if (
+      commands.some(
+        ({ method, params }) =>
+          method === 'saveSecret' && params?.rejectDuplicate === true,
+      )
+    ) {
+      requiredCapabilities.push('save-secret-reject-duplicate');
+    }
     await preflightAgentCapabilities(
       buildAgentWsUrl(
         apiUrl,
@@ -1529,7 +1544,7 @@ export const runAgentCommands = async (
         record,
         persona,
       ),
-      params.requiredCapabilities ?? [],
+      requiredCapabilities,
       options.toolName,
     );
   } catch (err) {
@@ -1682,7 +1697,7 @@ export const runAgentCommands = async (
     // still detects the A→snapshot cross-origin transition.
     let crossOriginBaseline: string | undefined = agentSession.lastUrl;
     let promptSent = false;
-    let saveSecretSent = false;
+    let vaultWriteSent = false;
     for (const [commandIndex, cmd] of commands.entries()) {
       const commandFailure = (err: unknown, category: ErrorCategory) => ({
         ...failureDetails(err, {
@@ -1835,12 +1850,18 @@ export const runAgentCommands = async (
           !(cmd.method === 'createTab' && cmd.params.activate === false)
         )
           agentSession.mediaPageUrl = undefined;
-        // A lost reply may follow a completed vault write. Never replay
-        // this batch after dispatching saveSecret, even if a later command fails.
-        if (cmd.method === 'saveSecret') saveSecretSent = true;
+        // A lost reply may follow a completed vault write. Replaying an
+        // update could overwrite an edit made after the first write.
+        if (cmd.method === 'saveSecret' || cmd.method === 'updateSecret') {
+          vaultWriteSent = true;
+        }
         resp = await send(
           agentSession,
-          cmd.method,
+          // Use a distinct wire method so a mixed-version fleet cannot route a
+          // protected save to a worker that would silently ignore the flag.
+          cmd.method === 'saveSecret' && cmd.params.rejectDuplicate === true
+            ? 'saveSecretRejectDuplicate'
+            : cmd.method,
           outboundParams,
           undefined,
           onSession,
@@ -1868,7 +1889,7 @@ export const runAgentCommands = async (
         );
         const errMessage =
           sendErr instanceof Error ? sendErr.message : String(sendErr);
-        if (!isRetry && !saveSecretSent) {
+        if (!isRetry && !vaultWriteSent) {
           log.warn(
             `agent: ${cmd.method} failed (first attempt, retrying once): ${escapeDiagnosticString(errMessage)}`,
           );
@@ -1929,7 +1950,7 @@ export const runAgentCommands = async (
             userId,
             agentSession,
           );
-          if (!isRetry && !saveSecretSent) {
+          if (!isRetry && !vaultWriteSent) {
             return runCommands(true, agentSession.persona ?? retryPersona);
           }
         }
