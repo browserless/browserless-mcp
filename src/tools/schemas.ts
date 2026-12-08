@@ -828,8 +828,8 @@ const ReportProfileAuthenticationCommandSchema = z.object({
       .enum(['authenticated', 'login_required', 'challenge', 'unknown'])
       .describe(
         'authenticated only when the page shows a signed-in element; login_required ' +
-          'for a sign-in form or wall; challenge for a captcha or verification wall; ' +
-          'unknown when you cannot tell.',
+          'for a sign-in form or wall, or a page that offers a Log in or Sign in link and shows no signed-in element; ' +
+          'challenge for a captcha or verification wall; unknown only when the page shows neither a signed-in element nor a way to sign in.',
       ),
     newLoginActivity: z
       .boolean()

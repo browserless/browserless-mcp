@@ -144,6 +144,18 @@ describe('reportProfileAuthentication schema', () => {
     },
   };
 
+  it('documents sign-in links without signed-in evidence as signed out', () => {
+    const report = TypedAgentCommandSchema.options.find(
+      (option) => option.shape.method.value === 'reportProfileAuthentication',
+    )! as Extract<
+      (typeof TypedAgentCommandSchema.options)[number],
+      { shape: { method: { value: 'reportProfileAuthentication' } } }
+    >;
+    expect(report.shape.params.shape.outcome.description).to.include(
+      'Log in or Sign in link',
+    );
+  });
+
   it('accepts all outcomes, optional targets and the checkpoint boundary', () => {
     expect(isTypedAgentMethod(command.method)).to.equal(true);
     for (const outcome of [

@@ -26,7 +26,8 @@ It defaults to the last active-tab snapshot, so if you have not taken one yet,
 end that first page-load batch with `snapshot`. If you used `snapshot { targetId }`
 to peek at another tab, repeat that `targetId` in the report.
 `authenticated` only if a signed-in element is visible; `login_required` if you
-see a sign-in form or wall; `challenge` for a captcha or verification wall;
+see a sign-in form or wall, or a Log in or Sign in link with no signed-in
+element; `challenge` for a captcha or verification wall;
 otherwise `unknown`. If the saved login turns out to be dead and you log in
 again, load `autonomous-login` and let it report with `newLoginActivity: true`.
 Pass `sessionId` on every follow-up call, including reports and `close`;

@@ -101,6 +101,19 @@ it('keeps profile reporting evidence and ordering explicit in login guidance', (
   expect(login).not.to.include('when a signal held');
 });
 
+it('treats sign-in links without signed-in evidence as signed out', () => {
+  const auth = AGENT_SYSTEM_PROMPT.split('## Auth')[1].split('\n## ')[0];
+  for (const id of [
+    'auth-profile',
+    'autonomous-login',
+    'profile-import',
+  ] as const) {
+    expect(renderSkill(id, false)).to.include('Log in or Sign in link');
+  }
+  expect(auth).to.include('Log in or Sign in link');
+  expect(auth).not.to.include('non-login URL alone is `unknown`');
+});
+
 describe('outcome reporting guidance', () => {
   for (const [name, prompt] of [
     ['full', AGENT_SYSTEM_PROMPT],
