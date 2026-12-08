@@ -5956,6 +5956,7 @@ describe('saved-login notices through browserless_agent', () => {
     'snapshot',
     'error',
     'second site',
+    'cross-host network wait',
     'retry',
   ]) {
     it(`handles ${scenario} without losing or overstating the notice`, async () => {
@@ -5973,6 +5974,8 @@ describe('saved-login notices through browserless_agent', () => {
             time: 0,
             activeTargetId: target,
           };
+        if (method === 'waitForResponse')
+          return { url: 'https://api.example.net/data', status: 200 };
         // The retry must preserve the earlier acceptance even if replay declines it.
         if (method === 'reportProfileAuthentication')
           return { recorded: scenario !== 'rejected' && clicks === 0 };
@@ -6005,6 +6008,9 @@ describe('saved-login notices through browserless_agent', () => {
         const sessionId = opened.match(/sessionId:\s*(\S+)/)![1];
         const run = async (...commands: unknown[]) =>
           text(await execute({ sessionId, commands }, mockContext));
+        if (scenario === 'cross-host network wait') {
+          await run({ method: 'waitForResponse', params: {} });
+        }
         const outcome = ['challenge', 'unknown', 'authenticated'].includes(
           scenario,
         )
@@ -6048,6 +6054,12 @@ describe('saved-login notices through browserless_agent', () => {
         expect(first)
           .to.include('shop.example.com')
           .and.include('"shop-login"');
+        if (marker === 'expired') {
+          expect(first).to.include('the first page was signed out');
+        }
+        if (scenario === 'cross-host network wait') {
+          expect(first).not.to.include('api.example.net');
+        }
         if (outcome === 'unknown')
           expect(first)
             .to.include('Log in or Sign in link')

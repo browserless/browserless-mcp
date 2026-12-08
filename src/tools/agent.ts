@@ -797,7 +797,7 @@ export const savedLoginNotice = (
   const saved = profile ? `saved profile "${profile}"` : 'saved profile';
   switch (outcome) {
     case 'login_required':
-      return `Saved login expired: the ${saved} opened ${site} signed out. If the user expects this profile to be signed in to ${site}, tell them first that their saved login there no longer works and the results did not come from their signed-in account. Then ${SAVED_LOGIN_RESAVE}`;
+      return `Saved login expired: the ${saved} opened ${site}, but the first page was signed out. If the user expects this profile to be signed in to ${site}, tell them first that their saved login did not restore access there. Then ${SAVED_LOGIN_RESAVE}`;
     case 'challenge':
       return `Saved login blocked: ${site} showed a captcha or verification check when the ${saved} opened it, so the saved login could not be confirmed. If the user expects this profile to be signed in to ${site}, tell them this before any other answer. If the check does not clear, ${SAVED_LOGIN_RESAVE}`;
     case 'unknown':
@@ -865,6 +865,8 @@ export const nextProfileAuthState = (
       }
       continue;
     }
+    // Network waits return a request URL, which may be on another host.
+    if (method === 'waitForRequest' || method === 'waitForResponse') continue;
     const page = result as
       | (Partial<SnapshotResult> & {
           targetId?: string;
