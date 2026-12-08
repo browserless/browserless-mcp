@@ -795,13 +795,14 @@ export const savedLoginNotice = (
 ): string => {
   const site = host ?? 'this site';
   const saved = profile ? `saved profile "${profile}"` : 'saved profile';
+  const expectedAccess = `If the user expects this profile to be signed in to ${site}, or if ${site} is a sign-in redirect for a site the user expected the profile to restore access to,`;
   switch (outcome) {
     case 'login_required':
-      return `Saved login expired: the ${saved} opened ${site}, but the first page was signed out. If the user expects this profile to be signed in to ${site}, tell them first that their saved login did not restore access there. Then ${SAVED_LOGIN_RESAVE}`;
+      return `Saved login expired: the ${saved} opened ${site}, but the first page was signed out. ${expectedAccess} tell them first that their saved login did not restore the expected access. Then ${SAVED_LOGIN_RESAVE}`;
     case 'challenge':
-      return `Saved login blocked: ${site} showed a captcha or verification check when the ${saved} opened it, so the saved login could not be confirmed. If the user expects this profile to be signed in to ${site}, tell them this before any other answer. If the check does not clear, ${SAVED_LOGIN_RESAVE}`;
+      return `Saved login blocked: ${site} showed a captcha or verification check when the ${saved} opened it, so the saved login could not be confirmed. ${expectedAccess} tell them this before any other answer. If the check does not clear, ${SAVED_LOGIN_RESAVE}`;
     case 'unknown':
-      return `Saved login not confirmed: the ${saved} opened ${site} without any visible signed-in evidence. If what the user asked for is missing, or you notice a Log in or Sign in link, tell them first that their saved login for ${site} may have expired, and ${SAVED_LOGIN_RESAVE} Otherwise continue the task.`;
+      return `Saved login not confirmed: the ${saved} opened ${site} without any visible signed-in evidence. If the user expected signed-in access for this task and either the requested content is missing or you notice a Log in or Sign in link, tell them first that their saved login may have expired, and ${SAVED_LOGIN_RESAVE} Otherwise continue the task.`;
   }
 };
 

@@ -6062,12 +6062,17 @@ describe('saved-login notices through browserless_agent', () => {
         }
         if (outcome === 'unknown')
           expect(first)
-            .to.include('Log in or Sign in link')
+            .to.include(
+              'If the user expected signed-in access for this task and',
+            )
+            .and.include('Log in or Sign in link')
             .and.include('Otherwise continue the task');
         else
-          expect(first).to.include(
-            'If the user expects this profile to be signed in to',
-          );
+          expect(first)
+            .to.include('If the user expects this profile to be signed in to')
+            .and.include(
+              'or if shop.example.com is a sign-in redirect for a site the user expected the profile to restore access to',
+            );
         if (scenario === 'error') expect(first).to.include('evaluation failed');
         if (scenario === 'retry') expect(clicks).to.equal(2);
         if (scenario === 'second report') {
