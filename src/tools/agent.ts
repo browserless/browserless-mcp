@@ -151,6 +151,8 @@ const SECRET_SAFE_METHODS = new Set([
   'waitForTimeout',
   // Result carries only url, status and elapsed time.
   'waitForResponse',
+  // Result carries only outcome codes and elapsed time.
+  'signInStatus',
   'uploadFile',
   'saveProfile',
   // Saving registers values for redaction but neither arms nor reads the capture gate.
@@ -1208,13 +1210,14 @@ export const runAgentCommands = async (
   // import accepts it; re-validate a provided batch against the full
   // per-command contract here (the method/key guards above own their
   // specific messages). Legacy single-command calls stay loose except for
-  // outcome reports and credential writes.
+  // outcome reports and selected credential commands.
   if (
     params.commands?.length ||
     params.method === 'reportOutcome' ||
     params.method === 'reportSkillOutcome' ||
     params.method === 'reportProfileAuthentication' ||
-    params.method === 'saveSecret'
+    params.method === 'saveSecret' ||
+    params.method === 'signInStatus'
   ) {
     const list = params.commands?.length ? params.commands : commands;
     const parsedCommands: Array<{

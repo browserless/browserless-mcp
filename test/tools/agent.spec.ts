@@ -3713,23 +3713,72 @@ describe('browserless_agent integration binding guard', () => {
     }
   });
 
-  it('rejects capture in a later call reusing a secret-bearing session', async () => {
-    const srv = await makeRespondingServer((method) =>
-      method === 'loadSecret' ? { ok: true } : {},
-    );
+  it('checks sign-in after a vault submit without unlocking later captures', async () => {
+    const status = { outcome: 'credentials_rejected', time: 500 };
+    const statusParams: unknown[] = [];
+    const srv = await makeRespondingServer((method, params) => {
+      if (method === 'loadSecret') return { ok: true };
+      if (method === 'waitForNavigation') {
+        return new AgentErrorFrame({
+          code: 'TIMEOUT',
+          message: 'Navigation timed out',
+        });
+      }
+      if (method === 'signInStatus') {
+        statusParams.push(params);
+        return status;
+      }
+      return {};
+    });
     const execute = getAgentExecute(srv.url);
     let handle: string | undefined;
     try {
-      const loaded = (await execute(
+      try {
+        await execute(
+          {
+            commands: [
+              { method: 'loadSecret', params: { ref: 'password' } },
+              { method: 'click', params: { selector: '#submit' } },
+              { method: 'waitForNavigation', params: { timeout: 10000 } },
+            ],
+            keepSessionAlive: true,
+          },
+          { ...mockContext, sessionId: 'secret-cross-call-1' },
+        );
+        expect.fail('expected navigation timeout');
+      } catch (err) {
+        const message = (err as Error).message;
+        handle = /sessionId: (\S+)/.exec(message)?.[1];
+        expect(message).to.include('Navigation timed out');
+      }
+      expect(handle).to.match(/^s:/);
+
+      try {
+        await execute(
+          {
+            method: 'signInStatus',
+            params: { selector: 'input' },
+            sessionId: handle,
+          },
+          { ...mockContext, sessionId: 'secret-cross-call-2' },
+        );
+        expect.fail('expected UserError');
+      } catch (err) {
+        expect(err).to.have.property('code', 'INVALID_PARAMS');
+      }
+
+      const checked = (await execute(
         {
-          method: 'loadSecret',
-          params: { ref: 'password' },
+          commands: [{ method: 'signInStatus', params: { timeout: 10000 } }],
+          sessionId: handle,
           keepSessionAlive: true,
         },
-        { ...mockContext, sessionId: 'secret-cross-call-1' },
+        { ...mockContext, sessionId: 'secret-cross-call-2' },
       )) as { content: Array<{ text?: string }> };
-      handle = /sessionId: (\S+)/.exec(loaded.content[0].text ?? '')?.[1];
-      expect(handle).to.match(/^s:/);
+      expect(statusParams).to.deep.equal([{ timeout: 10000 }]);
+      expect(checked.content[0].text).to.include(
+        JSON.stringify(status, null, 2),
+      );
 
       try {
         await execute(
