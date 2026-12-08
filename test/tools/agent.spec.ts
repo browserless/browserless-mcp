@@ -4365,29 +4365,32 @@ describe('browserless_agent retry-guard (runCommands)', () => {
 
   afterEach(() => sinon.restore());
 
-  it('rejects an incomplete single updateSecret before connecting', async () => {
-    const srv = await makeRespondingServer(() => ({ ok: true }));
-    try {
-      const execute = getAgentExecute(srv.url);
-      let failure: unknown;
+  for (const [method, params] of [
+    ['updateSecret', { vaultId: 'v', password: 'synthetic-password' }],
+    ['findSecrets', { query: '   ' }],
+    ['findSecrets', { query: 'example', limit: 51 }],
+  ] as const) {
+    it(`rejects invalid single ${method} params before connecting`, async () => {
+      const srv = await makeRespondingServer(() => ({ ok: true }));
       try {
-        await execute(
-          {
-            method: 'updateSecret',
-            params: { vaultId: 'v', password: 'synthetic-password' },
-          },
-          ctx('single-update-validation'),
-        );
-      } catch (error) {
-        failure = error;
+        const execute = getAgentExecute(srv.url);
+        let failure: unknown;
+        try {
+          await execute(
+            { method, params },
+            ctx(`single-command-validation-${JSON.stringify(params)}`),
+          );
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).to.be.instanceOf(UserError);
+        expect((failure as { code?: string }).code).to.equal('INVALID_PARAMS');
+        expect(srv.hits()).to.equal(0);
+      } finally {
+        await srv.close();
       }
-      expect(failure).to.be.instanceOf(UserError);
-      expect((failure as { code?: string }).code).to.equal('INVALID_PARAMS');
-      expect(srv.hits()).to.equal(0);
-    } finally {
-      await srv.close();
-    }
-  });
+    });
+  }
 
   it('rejects an incomplete single saveSecret before connecting', async () => {
     const srv = await makeRespondingServer(() => ({ ok: true }));

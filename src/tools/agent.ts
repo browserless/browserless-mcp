@@ -1226,6 +1226,7 @@ export const runAgentCommands = async (
     params.method === 'reportProfileAuthentication' ||
     params.method === 'saveSecret' ||
     params.method === 'signInStatus' ||
+    params.method === 'findSecrets' ||
     params.method === 'updateSecret'
   ) {
     const list = params.commands?.length ? params.commands : commands;
