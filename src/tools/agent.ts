@@ -783,6 +783,29 @@ export const SAVED_LOGIN_REMINDER =
   '"outcome": "<authenticated | login_required | challenge | unknown>", "newLoginActivity": false } }` ' +
   'as the first command of your next batch, then continue the task (end a batch with `snapshot` first if you have not taken one).';
 
+type SavedLoginOutcome = 'login_required' | 'challenge' | 'unknown';
+
+const SAVED_LOGIN_RESAVE =
+  'offer to sign them in again and update the saved profile. Follow auth-profile and ask before replacing a saved profile. For a profile imported from their own browser, follow the Dead login step in profile-import instead.';
+
+export const savedLoginNotice = (
+  outcome: SavedLoginOutcome,
+  host: string | undefined,
+  profile: string | undefined,
+): string => {
+  const site = host ?? 'this site';
+  const saved = profile ? `saved profile "${profile}"` : 'saved profile';
+  const expectedAccess = `If the user expects this profile to be signed in to ${site}, or if ${site} is a sign-in redirect for a site the user expected the profile to restore access to,`;
+  switch (outcome) {
+    case 'login_required':
+      return `Saved login expired: the ${saved} opened ${site}, but the first page was signed out. ${expectedAccess} tell them first that their saved login did not restore the expected access. Then ${SAVED_LOGIN_RESAVE}`;
+    case 'challenge':
+      return `Saved login blocked: ${site} showed a captcha or verification check when the ${saved} opened it, so the saved login could not be confirmed. ${expectedAccess} tell them this before any other answer. If the check does not clear, ${SAVED_LOGIN_RESAVE}`;
+    case 'unknown':
+      return `Saved login not confirmed: the ${saved} opened ${site} without any visible signed-in evidence. If the user expected signed-in access for this task and either the requested content is missing or you notice a Log in or Sign in link, tell them first that their saved login may have expired, and ${SAVED_LOGIN_RESAVE} Otherwise continue the task.`;
+  }
+};
+
 export const SKILL_OUTCOME_NOT_RECORDED =
   "Skill outcome not recorded: the browser session had already closed, and a skill outcome is only accepted from the browser that visited the site. No browser was opened. Don't resend it now; next time, send reportSkillOutcome in a batch while the browser is still open (before close).";
 
@@ -795,6 +818,18 @@ const hostOf = (url: unknown): string | undefined => {
     return undefined;
   }
 };
+
+export const reportedProfileHost = (
+  state: Pick<
+    ProfileAuthState,
+    'targetHosts' | 'activeTargetId' | 'activeHost'
+  >,
+  targetId: string | undefined,
+): string | undefined =>
+  targetId
+    ? (state.targetHosts.get(targetId) ??
+      (targetId === state.activeTargetId ? state.activeHost : undefined))
+    : state.activeHost;
 
 export const nextProfileAuthState = (
   state: ProfileAuthState | undefined,
@@ -824,16 +859,15 @@ export const nextProfileAuthState = (
         continue;
       const target = params?.targetId as string | undefined;
       // checkpointId is an opaque label, not evidence of the reported page.
-      const host = target
-        ? (next.targetHosts.get(target) ??
-          (target === next.activeTargetId ? next.activeHost : undefined))
-        : next.activeHost;
+      const host = reportedProfileHost(next, target);
       if (host) {
         next.reportedHosts.add(host);
         next.pendingHosts.delete(host);
       }
       continue;
     }
+    // Network waits return a request URL, which may be on another host.
+    if (method === 'waitForRequest' || method === 'waitForResponse') continue;
     const page = result as
       | (Partial<SnapshotResult> & {
           targetId?: string;
@@ -1590,6 +1624,8 @@ export const runAgentCommands = async (
   let lastSession: ActiveSession | undefined;
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
+  // Retain accepted reports even if a later command restarts the browser.
+  const savedLoginNotices = new Map<string | undefined, string>();
   const runCommands = async (
     isRetry: boolean,
     retryPersona: PersonaOptions = persona,
@@ -2038,6 +2074,43 @@ export const runAgentCommands = async (
       }
 
       // Preserve completed page/report state even if a later command fails.
+      if (
+        options.extras &&
+        agentSession.profile &&
+        cmd.method === 'reportProfileAuthentication'
+      ) {
+        const { targetId, outcome, newLoginActivity } = outboundParams as {
+          targetId?: string;
+          outcome?: string;
+          newLoginActivity?: boolean;
+        };
+        const prior = agentSession.profileAuth;
+        const host =
+          prior &&
+          reportedProfileHost(
+            {
+              ...prior,
+              activeTargetId:
+                prior.activeTargetId ?? agentSession.lastActiveTargetId,
+            },
+            targetId,
+          );
+        if (
+          (resp.result as { recorded?: boolean } | undefined)?.recorded ===
+            true &&
+          newLoginActivity === false &&
+          (outcome === 'login_required' ||
+            outcome === 'challenge' ||
+            outcome === 'unknown') &&
+          !(host && prior?.reportedHosts.has(host)) &&
+          !savedLoginNotices.has(host)
+        ) {
+          savedLoginNotices.set(
+            host,
+            savedLoginNotice(outcome, host, agentSession.profile),
+          );
+        }
+      }
       agentSession.profileAuth = nextProfileAuthState(
         agentSession.profileAuth,
         !!agentSession.profile,
@@ -2250,6 +2323,7 @@ export const runAgentCommands = async (
       }
     }
     const extraText = [
+      ...savedLoginNotices.values(),
       renderedSkills,
       options.extras &&
       agentSession.profileAuth?.pendingHosts.size &&
@@ -2526,6 +2600,9 @@ export const runAgentCommands = async (
         undefined,
         userId,
       );
+    }
+    if (err instanceof Error && savedLoginNotices.size) {
+      err.message += `\n\n${[...savedLoginNotices.values()].join('\n\n')}`;
     }
     if (
       options.extras &&

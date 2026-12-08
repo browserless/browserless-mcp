@@ -24,6 +24,8 @@ import {
   validateSecretCaptureOrdering,
   closeReminder,
   nextProfileAuthState,
+  reportedProfileHost,
+  savedLoginNotice,
   SAVED_LOGIN_REMINDER,
   SKILL_OUTCOME_NOT_RECORDED as skillNotRecorded,
 } from '../../src/tools/agent.js';
@@ -5896,6 +5898,202 @@ describe('saved-login reminders through browserless_agent', () => {
       await srv.close();
     }
   });
+});
+
+describe('reportedProfileHost', () => {
+  it('attributes a report to its target without falling back to an unrelated active tab', () => {
+    const state = {
+      activeTargetId: 'active',
+      activeHost: 'shop.example.com',
+      targetHosts: new Map([['background', 'other.example.com']]),
+    };
+    expect(reportedProfileHost(state, 'background')).to.equal(
+      'other.example.com',
+    );
+    expect(reportedProfileHost(state, 'active')).to.equal('shop.example.com');
+    expect(reportedProfileHost(state, undefined)).to.equal('shop.example.com');
+    expect(reportedProfileHost(state, 'unobserved')).to.equal(undefined);
+    expect(reportedProfileHost({ targetHosts: new Map() }, undefined)).to.equal(
+      undefined,
+    );
+  });
+});
+
+describe('savedLoginNotice', () => {
+  it('offers the correct refresh guide without inventing a site or profile name', () => {
+    expect(savedLoginNotice('login_required', undefined, undefined))
+      .to.include('saved profile opened this site')
+      .and.include('auth-profile')
+      .and.include('profile-import')
+      .and.not.include('undefined');
+  });
+});
+
+describe('saved-login notices through browserless_agent', () => {
+  afterEach(() => sinon.restore());
+  beforeEach(async () => {
+    for (const host of ['shop.example.com', 'other.example.com']) {
+      await seedSiteSkill(host, 'saved-login-test', 'Read the page.');
+    }
+  });
+
+  const text = (result: any): string =>
+    result.content.map((c: { text?: string }) => c.text ?? '').join('\n');
+  const report = (outcome = 'login_required', newLoginActivity = false) => ({
+    method: 'reportProfileAuthentication',
+    params: { outcome, newLoginActivity, checkpointId: 'first-page' },
+  });
+
+  for (const scenario of [
+    'evaluate',
+    'close',
+    'challenge',
+    'unknown',
+    'authenticated',
+    'after login',
+    'rejected',
+    'second report',
+    'snapshot',
+    'error',
+    'second site',
+    'cross-host network wait',
+    'retry',
+  ]) {
+    it(`handles ${scenario} without losing or overstating the notice`, async () => {
+      let target = 'T1';
+      let clicks = 0;
+      const srv = await makeRespondingServer((method) => {
+        if (method === 'snapshot')
+          return {
+            url:
+              target === 'T1'
+                ? 'https://shop.example.com/'
+                : 'https://other.example.com/',
+            title: 'Shop',
+            elements: [],
+            time: 0,
+            activeTargetId: target,
+          };
+        if (method === 'waitForResponse')
+          return { url: 'https://api.example.net/data', status: 200 };
+        // The retry must preserve the earlier acceptance even if replay declines it.
+        if (method === 'reportProfileAuthentication')
+          return { recorded: scenario !== 'rejected' && clicks === 0 };
+        if (method === 'evaluate' && scenario === 'error') {
+          return new AgentErrorFrame({
+            code: 'INVALID_PARAMS',
+            message: 'evaluation failed',
+          });
+        }
+        if (method === 'click' && ++clicks === 1) {
+          return new AgentErrorFrame({
+            code: 'BROWSER_CRASHED',
+            message: 'browser crashed',
+          });
+        }
+        return { result: 'page result' };
+      });
+      try {
+        const execute = getAgentExecute(srv.url);
+        const opened = text(
+          await execute(
+            {
+              profile: 'shop-login',
+              keepSessionAlive: true,
+              commands: [{ method: 'snapshot' }],
+            },
+            mockContext,
+          ),
+        );
+        const sessionId = opened.match(/sessionId:\s*(\S+)/)![1];
+        const run = async (...commands: unknown[]) =>
+          text(await execute({ sessionId, commands }, mockContext));
+        if (scenario === 'cross-host network wait') {
+          await run({ method: 'waitForResponse', params: {} });
+        }
+        const outcome = ['challenge', 'unknown', 'authenticated'].includes(
+          scenario,
+        )
+          ? scenario
+          : 'login_required';
+        const evaluate = {
+          method: 'evaluate',
+          params: { content: 'document.title' },
+        };
+        const last =
+          scenario === 'close' || scenario === 'snapshot'
+            ? { method: scenario }
+            : scenario === 'retry'
+              ? { method: 'click', params: { selector: 'a' } }
+              : evaluate;
+        const first =
+          scenario === 'error'
+            ? await run(report(), last).then(
+                () => {
+                  throw new Error('expected evaluation to fail');
+                },
+                (error: Error) => error.message,
+              )
+            : await run(
+                ...(scenario === 'retry' ? [{ method: 'snapshot' }] : []),
+                report(outcome, scenario === 'after login'),
+                last,
+              );
+        const notices = /Saved login (expired|blocked|not confirmed):/g;
+        if (['authenticated', 'after login', 'rejected'].includes(scenario)) {
+          expect(first).not.to.match(notices);
+          return;
+        }
+        const marker =
+          outcome === 'challenge'
+            ? 'blocked'
+            : outcome === 'unknown'
+              ? 'not confirmed'
+              : 'expired';
+        expect(first.match(notices)).to.deep.equal([`Saved login ${marker}:`]);
+        expect(first)
+          .to.include('shop.example.com')
+          .and.include('"shop-login"');
+        if (marker === 'expired') {
+          expect(first).to.include('the first page was signed out');
+        }
+        if (scenario === 'cross-host network wait') {
+          expect(first).not.to.include('api.example.net');
+        }
+        if (outcome === 'unknown')
+          expect(first)
+            .to.include(
+              'If the user expected signed-in access for this task and',
+            )
+            .and.include('Log in or Sign in link')
+            .and.include('Otherwise continue the task');
+        else
+          expect(first)
+            .to.include('If the user expects this profile to be signed in to')
+            .and.include(
+              'or if shop.example.com is a sign-in redirect for a site the user expected the profile to restore access to',
+            );
+        if (scenario === 'error') expect(first).to.include('evaluation failed');
+        if (scenario === 'retry') expect(clicks).to.equal(2);
+        if (scenario === 'second report') {
+          const duplicate = report();
+          duplicate.params.checkpointId = 'different-label';
+          expect(await run(duplicate, evaluate)).not.to.match(notices);
+        }
+        if (scenario === 'second site') {
+          target = 'T2';
+          const second = await run({ method: 'snapshot' }, report(), evaluate);
+          expect(second.match(notices)).to.deep.equal(['Saved login expired:']);
+          expect(second).to.include(
+            'If the user expects this profile to be signed in to other.example.com',
+          );
+          expect(second).not.to.include('shop.example.com');
+        }
+      } finally {
+        await srv.close();
+      }
+    });
+  }
 });
 
 describe('browserless_agent reportProfileAuthentication', () => {

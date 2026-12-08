@@ -137,8 +137,9 @@ containers without access to that browser must use the creation recipe in
    }
    ```
 
-   Choose `authenticated` only for a visible signed-in element; a sign-in wall
-   means `login_required`, verification/captcha means `challenge`, otherwise
+   Choose `authenticated` only for a visible signed-in element; a sign-in form or
+   wall, or a Log in or Sign in link with no signed-in element, means
+   `login_required`. Verification/captcha means `challenge`, otherwise
    `unknown`. Follow `auth-profile` for peek/targetId and subsequent reporting.
 
 8. **Dead login.** For `login_required`, ask the user to sign in locally in

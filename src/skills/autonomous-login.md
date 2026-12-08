@@ -82,7 +82,8 @@ The visible account/display name will usually NOT equal the email or username yo
 `snapshot`, then report the result as the first command of the next batch:
 `reportProfileAuthentication` with `checkpointId` = `"<host>:after-login"`,
 `outcome: "authenticated"` only for a visible signed-in element, `"login_required"`
-for a sign-in form or wall, `"challenge"` for MFA, captcha or verification walls,
+for a sign-in form or wall, or a Log in or Sign in link with no signed-in element,
+`"challenge"` for MFA, captcha or verification walls,
 and `"unknown"` otherwise. A changed URL or missing password input alone is not
 signed-in evidence. Always set `"newLoginActivity": true` (you attempted login,
 so the restored profile gets no credit). It defaults to the last active-tab
