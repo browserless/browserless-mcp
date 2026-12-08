@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.54.0](https://github.com/browserless/browserless-mcp/compare/v1.53.2...v1.54.0) (2026-12-08)
+
+
+### Features
+
+* add browserless_feedback tool [DO NOT MERGE] ([#630](https://github.com/browserless/browserless-mcp/issues/630)) ([967777f](https://github.com/browserless/browserless-mcp/commit/967777f9aa90d95864adabb70e99f6c539931f02))
+* add read-only actions and cache controls to Smart Scraper ([#636](https://github.com/browserless/browserless-mcp/issues/636)) ([8fae2ec](https://github.com/browserless/browserless-mcp/commit/8fae2ecc02f8b94beb72f1269ac6918e372fee93))
+* add sign-in status to browser agent ([#625](https://github.com/browserless/browserless-mcp/issues/625)) ([6c76c87](https://github.com/browserless/browserless-mcp/commit/6c76c879efda6d4929d059300e70165c07b8ada5))
+* expose configured image identity for deployment health ([#624](https://github.com/browserless/browserless-mcp/issues/624)) ([e80e1d5](https://github.com/browserless/browserless-mcp/commit/e80e1d5bb82e6562aa4ec4516d43d700dad4ade6))
+* gate connector analytics on account consent ([#637](https://github.com/browserless/browserless-mcp/issues/637)) ([5498ba2](https://github.com/browserless/browserless-mcp/commit/5498ba28279bf52a954814e302ce1cccbe44fbe4))
+
+
+### Bug Fixes
+
+* allow Bolt's custom MCP connector OAuth redirect URI ([#631](https://github.com/browserless/browserless-mcp/issues/631)) ([5acb743](https://github.com/browserless/browserless-mcp/commit/5acb743ba800ac5b9dbfedd239da8f060f9a0e30))
+* bump cross-spawn to 7.1.2 to patch Windows command injection ([#632](https://github.com/browserless/browserless-mcp/issues/632)) ([b402be8](https://github.com/browserless/browserless-mcp/commit/b402be889ff7468d8eb02c54c201b3ab3ad53657))
+* keep createProfile agent attach on the worker that created the session ([#633](https://github.com/browserless/browserless-mcp/issues/633)) ([1413825](https://github.com/browserless/browserless-mcp/commit/1413825fd9148565875fb076e270f76311f443d3))
+
 ## [1.53.2](https://github.com/browserless/browserless-mcp/compare/v1.53.1...v1.53.2) (2026-12-04)
 
 
