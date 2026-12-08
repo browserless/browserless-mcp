@@ -29,6 +29,7 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
   'https://us1.make.celonis.com/oauth/cb/mcp', // Make.com Celonis-hosted (enterprise) — US region
   'https://eu1.make.celonis.com/oauth/cb/mcp', // Make.com Celonis-hosted (enterprise) — EU region
   'https://replit.com/connectors/oauth/callback', // Replit Agent MCP connector
+  'https://bolt.new/mcp/oauth/callback', // Bolt.new custom MCP connector
 ];
 
 // Fail closed: any SET value except an explicit opt-out (false/0/no/off) enables

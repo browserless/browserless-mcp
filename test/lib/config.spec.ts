@@ -35,6 +35,7 @@ const BASELINE_PATTERNS = [
   'https://us1.make.celonis.com/oauth/cb/mcp',
   'https://eu1.make.celonis.com/oauth/cb/mcp',
   'https://replit.com/connectors/oauth/callback',
+  'https://bolt.new/mcp/oauth/callback',
 ];
 
 describe('config.uploadDirs', () => {
