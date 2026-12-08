@@ -248,10 +248,12 @@ describe('direct live viewer over MCP HTTP', () => {
         `${base}/e/abcdef/live/index.html?i=live-1`,
       );
       const beforeInvalid = creates;
-      await assert.rejects(
-        ui.callTool({ name: 'browserless_create_live_url', arguments: {} }),
-        /browserId/,
-      );
+      const missingId = await ui.callTool({
+        name: 'browserless_create_live_url',
+        arguments: {},
+      });
+      assert.equal(missingId.isError, true);
+      assert.match(JSON.stringify(missingId.content), /browserId/);
       assert.equal(creates, beforeInvalid);
       invalid = true;
       const rejected = await call('create');

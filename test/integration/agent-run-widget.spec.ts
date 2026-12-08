@@ -282,16 +282,16 @@ describe('hosted run timeline over MCP HTTP', () => {
         'run_a/b',
         'run_a?x=1',
         'run_' + 'a'.repeat(300),
-      ])
-        await assert.rejects(
-          call({ action: 'get', runId }),
-          /parameter validation failed/,
-        );
-      for (const limit of [0, 21])
-        await assert.rejects(
-          call({ action: 'list', limit }),
-          /parameter validation failed/,
-        );
+      ]) {
+        const invalid = await call({ action: 'get', runId });
+        assert.equal(invalid.isError, true);
+        assert.match(text(invalid), /parameter validation failed.*runId/);
+      }
+      for (const limit of [0, 21]) {
+        const invalid = await call({ action: 'list', limit });
+        assert.equal(invalid.isError, true);
+        assert.match(text(invalid), /parameter validation failed.*limit/);
+      }
       assert.equal(requests.length, beforeInvalid);
       assert.ok(requests.every(({ method }) => method === 'GET'));
     } finally {
