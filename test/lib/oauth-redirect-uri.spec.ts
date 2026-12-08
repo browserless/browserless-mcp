@@ -337,15 +337,9 @@ describe('Browserless OAuth redirect URI validation', () => {
       encryptionKey: false,
       tokenStorage: new RedisTokenStorage(redis),
     });
-    // Model stored registrations without relying on the base proxy's globs
-    // accepting control characters (its wildcard does not match newlines).
-    const previous = new OAuthProxy({
-      ...config,
-      allowedRedirectUriPatterns: [
-        ...AMBIGUOUS_HOST_CALLBACKS,
-        ...NORMALIZED_PATH_CALLBACKS,
-      ],
-    });
+    // Populate Redis as an older deployment would have left it. Current
+    // FastMCP also rejects some of these registrations before saving them.
+    const storage = new RedisTokenStorage(redis);
     const hardened = new BrowserlessOAuthProxy(config);
     const originalKeys = new Set(await redis.keys('mcp:oauth:*'));
     try {
@@ -367,12 +361,16 @@ describe('Browserless OAuth redirect URI validation', () => {
           keysBefore,
         );
 
-        const registration = await previous.registerClient({
-          redirect_uris: [redirectUri],
+        const clientId = `legacy-${keysBefore.length}`;
+        await storage.save(`client:${clientId}`, {
+          callbackUrl: redirectUri,
+          clientId,
+          redirectUris: [redirectUri],
+          registeredAt: new Date(),
         });
         try {
           await hardened.authorize({
-            client_id: registration.client_id,
+            client_id: clientId,
             redirect_uri: redirectUri,
             response_type: 'code',
             state: 'client-state',
@@ -385,7 +383,6 @@ describe('Browserless OAuth redirect URI validation', () => {
       }
       expect(await redis.keys('mcp:oauth:transaction:*')).to.deep.equal([]);
     } finally {
-      previous.destroy();
       hardened.destroy();
       const createdKeys = (await redis.keys('mcp:oauth:*')).filter(
         (key) => !originalKeys.has(key),
@@ -739,6 +736,8 @@ describe('Browserless OAuth redirect URI validation', () => {
       for (const redirectUri of redirectUris) {
         const response = await proxy.authorize({
           client_id: registration.client_id,
+          code_challenge: 'pEBxCafD9QGkNN6MEtL_JBmM8tP-5jcOlDwInA2IYdc',
+          code_challenge_method: 'S256',
           redirect_uri: redirectUri,
           response_type: 'code',
           state: 'client-state',

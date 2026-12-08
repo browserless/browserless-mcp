@@ -579,10 +579,10 @@ try {
   // without buffering history or deadlocking a valid replay's first write.
   patchReplay(edgeDist, 'activeSessionId', () => [
     [
-      'this._replaysInFlight += 1;\n    void (async () => {',
+      'this._replaysInFlight.add(stream);\n    void (async () => {',
       `let resolveReplayResponse;
     const replayResponse = new Promise(resolve => { resolveReplayResponse = resolve; });
-    this._replaysInFlight += 1;
+    this._replaysInFlight.add(stream);
     void (async () => {`,
     ],
     [
@@ -590,18 +590,20 @@ try {
       'send: async (eventId, message) => {\n            resolveReplayResponse();\n            await this.writeSSEEventWithId(writer, eventId, message);',
     ],
     [
-      'if (this._streamGeneration !== generation) {',
-      `if (!streamId) {
+      '        });\n        if (this._streamGeneration !== generation) {\n          return;',
+      `        });
+        if (!streamId) {
           resolveReplayResponse(this.createErrorResponse(400, -32000, "Invalid replay cursor"));
           await this.closeQuietly(writer);
           return;
         }
         resolveReplayResponse();
-        if (this._streamGeneration !== generation) {`,
+        if (this._streamGeneration !== generation) {
+          return;`,
     ],
     [
-      'this._replaysInFlight -= 1;',
-      'this._replaysInFlight -= 1;\n        resolveReplayResponse();',
+      'this._replaysInFlight.delete(stream);',
+      'this._replaysInFlight.delete(stream);\n        resolveReplayResponse();',
     ],
     [
       '})().catch(() => {\n    });\n    return new Response(readable, {',
