@@ -76,8 +76,8 @@ Set these in `~/.hermes/.env` or the environment.
 
 For each Hermes browser task the plugin starts one Browserless browser and a small local CDP multiplexer
 (`ws://127.0.0.1:<random port>/devtools/browser/<secret>`). Hermes connects its clients (`browser_exec`'s
-browser-harness, or the agent-browser daemon in Hermes 0.x, plus its CDP supervisor) to that local address, and they all share a single connection to Browserless.
-Your token is sent only to Browserless; Hermes' own clients never see it.
+browser-harness, or the agent-browser daemon in Hermes 0.x, plus its CDP supervisor) to that local address, and
+they all share a single connection to Browserless. Your token is sent only to Browserless; Hermes' own clients never see it.
 
 The local listener accepts CDP commands up to 16 MiB per WebSocket message (UTF-8 bytes for text,
 including all fragments), with compression disabled. Larger commands close only the sending client's
