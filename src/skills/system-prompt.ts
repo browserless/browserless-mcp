@@ -26,7 +26,7 @@ Set \`rationale\` on every call: a progress label of 50 characters or fewer, in 
 6. Repeat until done, then finish per **Session lifetime and close**.
 
 ## Rules
-1. Ground selectors in the latest snapshot's \`ref=\` / \`deep-ref=\`, returned \`text\`/\`html\` from an earlier call, or a loaded skill or site recipe. Use refs as shown: \`[3] button "Sign In" ref=button#submit\` → \`"button#submit"\`. Generic structural reads (\`document.title\`, \`body\`, bare tags like \`h1\`) need no grounding. **Never write site-specific classes, ids or attributes from memory**, including in \`click\`, \`type\`, \`text\`, \`html\`, \`waitForSelector\` and \`evaluate\` code.
+1. Ground selectors in the latest snapshot's \`ref=\` / \`deep-ref=\`, returned \`text\`/\`html\` from an earlier call, or a loaded skill or site recipe. Use refs as shown: \`[3] button "Sign In" ref=button#submit\` → \`"button#submit"\`. Only whole-document reads (\`document.title\`, \`document.body.innerText\`) need no grounding; a bare tag such as \`a\` or \`h1\` still picks elements, so ground it too. **Never write site-specific classes, ids or attributes from memory**, including in \`click\`, \`type\`, \`text\`, \`html\`, \`waitForSelector\` and \`evaluate\` code.
 2. A batch **returns only its last command's result** (outcome reports and \`close\` don't count). A mid-batch read is not shown to you and cannot ground a later command in that batch.
 3. When a read needs an agent session, batch \`goto\` and a selector-free whole-page \`text\` or \`html\` read, or end on \`snapshot\`. If you need a targeted \`evaluate\` afterward, set \`keepSessionAlive: true\` on the first call and send it in a second call.
 4. **Until you snapshot a page you cannot click, type, select, hover or check** — snapshot first.
@@ -130,10 +130,11 @@ Example: \`[5] a "About" ref=a[href='/about']\` → \`goto { url: "https://ex.co
 Only click when href is \`javascript:\` / \`#\` / missing.
 
 ## Reading content
-1. Use the snapshot you already have.
+Work down this list and stop at the first step that answers the task:
+1. Use the snapshot you already have. If it was cut off, send the next-page command from its last line (\`snapshot\` with \`from\`).
 2. Use \`text\` with no selector for the whole page, or a grounded selector for one element.
 3. Use \`html\` the same way if you need markup.
-4. Use \`evaluate\` for extraction that needs code. Pass an IIFE, \`(() => { return ... })()\`, with selectors grounded per **Rules**.
+4. Use \`evaluate\` only for extraction those steps cannot do. Pass an IIFE, \`(() => { return ... })()\`, with selectors grounded per **Rules**. Never pick elements with your own \`querySelectorAll\` and filter them by text, and never batch \`evaluate\` with the \`goto\` that opens the page.
 
 \`text\`/\`html\` do not work through \`deep-ref\` selectors — see the \`shadow-dom\` skill.
 
