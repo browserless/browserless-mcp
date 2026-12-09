@@ -1,8 +1,9 @@
 """Browserless browser provider for Hermes.
 
 ``create_session`` launches a Browserless browser and starts a local CDP multiplexer in front of it
-(background thread). Hermes gets the mux URL, so every Hermes CDP client (agent-browser daemon, CDP
-supervisor, ...) shares ONE upstream Browserless connection. The API token is sent only to the configured
+(background thread). Hermes gets the mux URL, so every Hermes CDP client (browser_exec's browser-harness in
+Hermes 1.0, or the agent-browser daemon in 0.x, plus the CDP supervisor) shares ONE upstream Browserless
+connection. The API token is sent only to the configured
 BROWSERLESS_BASE_URL and the connection and cleanup URLs it returns; Hermes clients never see it.
 
 Config (env or $HERMES_HOME/.env):
@@ -232,5 +233,5 @@ class BrowserlessBrowserProvider(BrowserProvider):
             "tag": "Cloud browser (stealth, proxies, captcha solving)",
             "env_vars": [{"key": "BROWSERLESS_TOKEN", "prompt": "Browserless API token",
                           "url": "https://www.browserless.io/account"}],
-            "post_setup": "browserbase",  # installs the agent-browser CLI only (Browserless hosts Chromium)
+            "post_setup": "browserbase",  # 1.0: checks browser-harness; 0.x: installs the agent-browser CLI
         }

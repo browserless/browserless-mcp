@@ -15,8 +15,11 @@ echo "Copied plugin to $DEST"
 
 "$HERMES" plugins enable browserless
 "$HERMES" config set --force browser.cloud_provider browserless
-# Use Hermes' built-in agent-browser tools (otherwise Browser Use mode wins when uvx/browser-use is on PATH).
-"$HERMES" config set browser.backend off
+# Hermes 0.x only: use the built-in agent-browser tools (otherwise Browser Use mode wins when
+# uvx/browser-use is on PATH). Hermes 1.0 removed browser.backend; browser_exec is its only browser tool.
+if "$HERMES" --version 2>/dev/null | head -n 1 | grep -qE 'v0\.'; then
+  "$HERMES" config set browser.backend off
+fi
 
 if ! grep -qE '^BROWSERLESS_TOKEN=' "$HERMES_HOME/.env" 2>/dev/null && [ -z "${BROWSERLESS_TOKEN:-}" ]; then
   echo "Next: add BROWSERLESS_TOKEN=<your token> to $HERMES_HOME/.env"
