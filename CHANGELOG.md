@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.54.1](https://github.com/browserless/browserless-mcp/compare/v1.54.0...v1.54.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* tell the user when a saved login has expired ([#650](https://github.com/browserless/browserless-mcp/issues/650)) ([fad5c02](https://github.com/browserless/browserless-mcp/commit/fad5c0274b293876ca5164b9c0ea3f3a8f8f8f7e))
+
 ## [1.54.0](https://github.com/browserless/browserless-mcp/compare/v1.53.2...v1.54.0) (2026-12-08)
 
 
