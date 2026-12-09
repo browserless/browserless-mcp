@@ -88,7 +88,7 @@ and installs the Browserless skill. It leaves an existing `browserless` entry un
 }
 ```
 
-Cursor substitutes `${env:BROWSERLESS_TOKEN}` from the environment Cursor was launched in. To sign in with OAuth instead, drop the `headers` block. `browserless init --agent cursor` from the Browserless CLI writes that OAuth entry (no token) to `~/.cursor/mcp.json` and installs the Browserless skill; Cursor prompts for sign-in on first use.
+Cursor substitutes `${env:BROWSERLESS_TOKEN}` from the environment Cursor was launched in. To sign in with OAuth instead, drop the `headers` block. `browserless init --agent cursor` from the Browserless CLI writes that OAuth entry (no token) to `~/.cursor/mcp.json` and installs the Browserless skill; Cursor prompts for sign-in on first use. It skips an existing `browserless` entry, so remove a token-based one first if the user wants OAuth.
 
 ---
 
@@ -159,7 +159,7 @@ codex mcp add browserless --url https://mcp.browserless.io/mcp
 codex mcp login browserless
 ```
 
-`browserless init --agent codex` from the Browserless CLI is an alternative to the first command: it adds the same OAuth entry (no token) and installs the Browserless skill. The user still signs in through Codex's prompt or `codex mcp login browserless`.
+`browserless init --agent codex` from the Browserless CLI is an alternative to the first command: it adds the same OAuth entry (no token) and installs the Browserless skill, but skips an existing `browserless` entry, so remove a token-based one first. The user still signs in through Codex's prompt or `codex mcp login browserless`.
 
 API token: add to `~/.codex/config.toml`, and have the user export `BROWSERLESS_TOKEN` in the shell that starts Codex:
 
