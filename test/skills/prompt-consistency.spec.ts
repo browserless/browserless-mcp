@@ -133,7 +133,7 @@ describe('full agent prompt consistency', () => {
       'Never pick elements with your own `querySelectorAll`',
     );
     expect(reading).to.include(
-      'never batch `evaluate` with the `goto` that opens the page',
+      'never batch an `evaluate` that uses selectors with the `goto` that opens the page',
     );
   });
 

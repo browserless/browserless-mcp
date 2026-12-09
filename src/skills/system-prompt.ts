@@ -134,7 +134,7 @@ Work down this list and stop at the first step that answers the task:
 1. Use the snapshot you already have. If it was cut off, send the next-page command from its last line (\`snapshot\` with \`from\`).
 2. Use \`text\` with no selector for the whole page, or a grounded selector for one element.
 3. Use \`html\` the same way if you need markup.
-4. Use \`evaluate\` only for extraction those steps cannot do. Pass an IIFE, \`(() => { return ... })()\`, with selectors grounded per **Rules**. Never pick elements with your own \`querySelectorAll\` and filter them by text, and never batch \`evaluate\` with the \`goto\` that opens the page.
+4. Use \`evaluate\` only for extraction those steps cannot do. Pass an IIFE, \`(() => { return ... })()\`, with selectors grounded per **Rules**. Never pick elements with your own \`querySelectorAll\` and filter them by text, and never batch an \`evaluate\` that uses selectors with the \`goto\` that opens the page.
 
 \`text\`/\`html\` do not work through \`deep-ref\` selectors — see the \`shadow-dom\` skill.
 
