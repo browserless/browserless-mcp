@@ -117,6 +117,26 @@ describe('full agent prompt consistency', () => {
     expect(AGENT_SYSTEM_PROMPT).not.to.match(/tool description|the schema/i);
   });
 
+  it('steers reads to the snapshot and text before self-picked evaluate', () => {
+    const rules = section('Rules');
+    expect(rules).not.to.match(/bare tags?[^.]*need no grounding/i);
+    expect(rules).to.include(
+      'a bare tag such as `a` or `h1` still picks elements',
+    );
+
+    const reading = section('Reading content');
+    const order = ['`from`', '`text` with no selector', '`evaluate` only'];
+    const positions = order.map((step) => reading.indexOf(step));
+    expect(positions).to.not.include(-1);
+    expect(positions).to.deep.equal([...positions].sort((a, b) => a - b));
+    expect(reading).to.include(
+      'Never pick elements with your own `querySelectorAll`',
+    );
+    expect(reading).to.include(
+      'never batch an `evaluate` that uses selectors with the `goto` that opens the page',
+    );
+  });
+
   it('uses a grounded one-shot read example', () => {
     const example = section('Session lifetime and close')
       .split('\n')
