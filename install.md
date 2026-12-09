@@ -64,7 +64,8 @@ servers are stored in `~/.claude.json`, not Claude Code settings files. To sign 
 with OAuth instead, leave out the header and run `/mcp` in Claude Code to authenticate.
 
 With the Browserless CLI installed, `browserless init --agent claude-code` adds the
-server at user scope and installs the Browserless skill.
+server at user scope with no token (the user signs in with OAuth through `/mcp`)
+and installs the Browserless skill. It leaves an existing `browserless` entry untouched.
 
 ---
 
@@ -87,7 +88,7 @@ server at user scope and installs the Browserless skill.
 }
 ```
 
-Cursor substitutes `${env:BROWSERLESS_TOKEN}` from the environment Cursor was launched in. To sign in with OAuth instead, drop the `headers` block. `browserless init --agent cursor` does the same setup from the Browserless CLI.
+Cursor substitutes `${env:BROWSERLESS_TOKEN}` from the environment Cursor was launched in. To sign in with OAuth instead, drop the `headers` block. `browserless init --agent cursor` from the Browserless CLI writes that OAuth entry (no token) to `~/.cursor/mcp.json` and installs the Browserless skill; Cursor prompts for sign-in on first use.
 
 ---
 
@@ -158,6 +159,8 @@ codex mcp add browserless --url https://mcp.browserless.io/mcp
 codex mcp login browserless
 ```
 
+`browserless init --agent codex` from the Browserless CLI is an alternative to the first command: it adds the same OAuth entry (no token) and installs the Browserless skill. The user still signs in through Codex's prompt or `codex mcp login browserless`.
+
 API token: add to `~/.codex/config.toml`, and have the user export `BROWSERLESS_TOKEN` in the shell that starts Codex:
 
 ```toml
@@ -166,7 +169,7 @@ url = "https://mcp.browserless.io/mcp"
 bearer_token_env_var = "BROWSERLESS_TOKEN"
 ```
 
-`bearer_token_env_var` takes the variable's name, not the token. Run `codex mcp list` to confirm. `browserless init --agent codex` does the same setup from the Browserless CLI.
+`bearer_token_env_var` takes the variable's name, not the token. Run `codex mcp list` to confirm.
 
 ---
 
