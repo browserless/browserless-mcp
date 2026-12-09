@@ -190,8 +190,7 @@ After the person replies in chat, call `browserless_live_url` with
 snapshot in the same session only when the reason is `userDone`. Failure,
 expiry, disconnection, and unavailable status do not count as success.
 After Done is confirmed, the widget asks the person to return to the conversation
-and type “Continue”. It does not send an automatic follow-up: tested ChatGPT
-widget-generated turns did not invoke the browser tool, while a typed reply did.
+and type “Continue”. It does not send an automatic follow-up.
 
 A temporary status-check failure leaves the live viewer open and asks the person
 to check status again before continuing. Confirmed closure, expiry, or loss of
