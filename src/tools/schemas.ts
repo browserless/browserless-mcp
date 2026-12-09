@@ -1241,7 +1241,9 @@ const agentParamsObject = z.object({
       'Origins where a resolved secret may be filled, e.g. ["https://gymshark.com"]. ' +
         "Only meaningful with `integrationId`. Defaults to the integration's configured " +
         'origins; set it to fill on additional sites. loadSecret is refused on any origin ' +
-        'not covered here.',
+        'not covered here. This MCP setting does not restrict navigation. The separate ' +
+        'agent-run API `allowedDomains` field enforces navigation; include any required ' +
+        'sign-in and payment destinations there, such as accounts.google.com and checkout.stripe.com.',
     ),
   os: z
     .enum(['windows', 'macos', 'linux'])
