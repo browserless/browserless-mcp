@@ -11,7 +11,7 @@ Part of **[Browserless](https://www.browserless.io/?utm_source=github&utm_medium
 ## Quick start
 
 1. Get an API token at [browserless.io](https://www.browserless.io/signup/email?plan=free&utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=cta-api-key). There's a free tier.
-2. Point your MCP client at the hosted server:
+2. Point your MCP client at the hosted server. Most clients use this shape; VS Code and some others use a different key, so check [Clients](#clients) for yours:
 
    ```json
    {

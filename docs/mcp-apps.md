@@ -86,8 +86,7 @@ view store. Display rechecks account access. Refresh and pagination prepare a
 new snapshot; the mounted explorer adopts its expiry while older references
 keep their original deadline. Errors preserve the last successful result;
 expiry, cancellation, and loss of access stop further reads. Host locale and
-timezone control displayed timestamps. The optional model-diagnosis handoff is
-not included.
+timezone control displayed timestamps.
 
 ## Inline agent run timeline
 
@@ -150,9 +149,11 @@ scores and missing measurements remain unavailable. Scores use Lighthouse's
 0–49, 50–89, and 90–100 bands and follow the host's light/dark theme.
 
 The scorecard receives a bounded, typed summary rather than the raw report.
-It works on both surfaces without adding connector tools, making another API
-request, or loading external assets. The connector exposes only the scorecard's
-self-contained UI resource. Clients without MCP Apps keep their existing text
+It works on both surfaces without making another API request or loading
+external assets. Both surfaces also register `browserless_performance_run`
+(app-only) and `browserless_performance_result`, which reads a completed
+audit for follow-up questions, alongside the scorecard's self-contained UI
+resource. Clients without MCP Apps keep their existing text
 output; the full surface also retains its JSON report download.
 
 On hosts with both chat capabilities, choose **Explain these failing audits** for
@@ -222,6 +223,7 @@ one origin. It uses the existing Browserless Docker instance on port 5555;
 it does not start or modify the container. Build first, then run:
 
 ```sh
+# Replace browserless-5555 with your container's name, or export the token directly.
 export BROWSERLESS_TOKEN="$(docker exec browserless-5555 printenv TOKEN)"
 BROWSERLESS_API_URL=http://localhost:5555 \
 BROWSERLESS_PUBLIC_URL=https://YOUR-DOMAIN.ngrok-free.dev \
@@ -273,8 +275,9 @@ Views expire after 15 minutes and share the replay store's 16-view, 128 MiB
 budget. Each caller scope retains at most four views across widget kinds. New
 views evict that caller's oldest views; they never evict another caller's
 views. A gallery shows the first 12 valid captures, each at most 50 MiB; its
-summary reports when more captures were returned. Invalid screenshots are
-skipped without discarding valid captures. Preview files are removed on expiry
+summary reports when more captures were returned. If any of those captures is
+empty or larger than 50 MiB, including a long recording, no gallery is prepared
+for that call and the agent keeps its existing output. Preview files are removed on expiry
 or eviction. Before the first media view is created, cleanup removes stale
 files left by exited processes, including files with the current process's
 reused PID. Storage remains process-local, so deployments must route requests to

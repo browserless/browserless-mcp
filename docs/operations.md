@@ -59,9 +59,12 @@ available at these call sites, so `run_id` is omitted.
 Domains outside the bounded hostname format become `invalid` without dropping
 the completion from the denominator.
 
-Set `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` to a trusted collector's full `/v1/logs`
-URL to export matching `skill.retrieval.failed` WARN records as OTLP/HTTP JSON.
-The default is disabled. Exports have a one-second deadline, at most 16 in-flight
+Matching `skill.retrieval.failed` WARN records are exported as OTLP/HTTP JSON.
+With hosted telemetry enabled (see Hosted OpenTelemetry above), they go to
+`OTEL_EXPORTER_OTLP_ENDPOINT` plus `/v1/logs`. Set
+`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` to a trusted collector's full `/v1/logs` URL
+to send them somewhere else, or to export them without hosted telemetry. With
+neither set, nothing is exported. Exports have a one-second deadline, at most 16 in-flight
 requests, and no retry. Caught queue/skill analytics errors produce
 `skill.telemetry.delivery_failed` with `originating_event` and the fixed
 diagnostic category `delivery_error`, at most once per minute per process.
