@@ -10,3 +10,6 @@ OTLP HTTP/protobuf; tracing is disabled. `stdio` never starts this SDK.
 
 `OTEL_SDK_DISABLED=true` turns this export off, even when `OTEL_ENABLED=true` is set.
 Unset it before you enable export.
+
+If `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is set, log records are still sent there
+when `OTEL_SDK_DISABLED=true`. Unset it too to stop all OTLP log export.
