@@ -222,7 +222,8 @@ one origin. It uses the existing Browserless Docker instance on port 5555;
 it does not start or modify the container. Build first, then run:
 
 ```sh
-# Replace browserless-5555 with your container's name, or export the token directly.
+# Replace browserless-5555 with your container's name. If you already exported
+# BROWSERLESS_TOKEN yourself, skip the next line so it isn't overwritten.
 export BROWSERLESS_TOKEN="$(docker exec browserless-5555 printenv TOKEN)"
 BROWSERLESS_API_URL=http://localhost:5555 \
 BROWSERLESS_PUBLIC_URL=https://YOUR-DOMAIN.ngrok-free.dev \
@@ -274,9 +275,10 @@ Views expire after 15 minutes and share the replay store's 16-view, 128 MiB
 budget. Each caller scope retains at most four views across widget kinds. New
 views evict that caller's oldest views; they never evict another caller's
 views. A gallery shows the first 12 valid captures, each at most 50 MiB; its
-summary reports when more captures were returned. If any of those captures is
-empty or larger than 50 MiB, including a long recording, no gallery is prepared
-for that call and the agent keeps its existing output. Preview files are removed on expiry
+summary reports when more captures were returned. Empty screenshots and
+screenshots larger than 50 MiB are left out, and the gallery shows the other
+valid captures. Empty recordings are also left out. A recording larger than
+50 MiB prevents a gallery for that call, and the agent keeps its existing output. Preview files are removed on expiry
 or eviction. Before the first media view is created, cleanup removes stale
 files left by exited processes, including files with the current process's
 reused PID. Storage remains process-local, so deployments must route requests to
