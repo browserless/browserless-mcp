@@ -88,7 +88,7 @@ and installs the Browserless skill. It leaves an existing `browserless` entry un
 }
 ```
 
-Cursor substitutes `${env:BROWSERLESS_TOKEN}` from the environment Cursor was launched in. To sign in with OAuth instead, drop the `headers` block. `browserless init --agent cursor` from the Browserless CLI writes that OAuth entry (no token) to `~/.cursor/mcp.json` and installs the Browserless skill; Cursor prompts for sign-in on first use. It skips an existing `browserless` entry, so remove a token-based one first if the user wants OAuth.
+Cursor substitutes `${env:BROWSERLESS_TOKEN}` from the environment Cursor was launched in. To sign in with OAuth instead, drop the `headers` block. With Cursor closed (an open Cursor can save its config over the edit), `browserless init --agent cursor` from the Browserless CLI writes that OAuth entry (no token) to `~/.cursor/mcp.json` and installs the Browserless skill; Cursor prompts for sign-in on first use. It skips an existing `browserless` entry, so remove a token-based one first if the user wants OAuth.
 
 ---
 
