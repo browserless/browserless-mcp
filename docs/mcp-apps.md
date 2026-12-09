@@ -278,7 +278,8 @@ views. A gallery shows the first 12 valid captures, each at most 50 MiB; its
 summary reports when more captures were returned. Empty screenshots and
 screenshots larger than 50 MiB are left out, and the gallery shows the other
 valid captures. Empty recordings are also left out. A recording larger than
-50 MiB prevents a gallery for that call, and the agent keeps its existing output. Preview files are removed on expiry
+50 MiB among the first 12 captures prevents a gallery for that call, and the
+agent keeps its existing output. Preview files are removed on expiry
 or eviction. Before the first media view is created, cleanup removes stale
 files left by exited processes, including files with the current process's
 reused PID. Storage remains process-local, so deployments must route requests to
