@@ -2692,6 +2692,67 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  for (const recovery of ['completed', 'pending', 'failed', 'empty']) {
+    it(`surfaces ${recovery} downloads after a navigation timeout`, async () => {
+      const srv = await makeRespondingServer((method) => {
+        if (method === 'goto')
+          return new AgentErrorFrame({
+            code: 'NAVIGATION_TIMEOUT',
+            message: 'navigation fixture timeout',
+            suggestion: 'Retry goto with a longer timeout.',
+          });
+        if (method === 'getDownloads') {
+          if (recovery === 'failed')
+            return new AgentErrorFrame({ message: 'download fixture failure' });
+          if (recovery === 'empty') return { downloads: [] };
+          return {
+            downloads: [
+              {
+                filename: 'report.pdf',
+                ...(recovery === 'pending'
+                  ? { inProgress: true }
+                  : { pdfDocumentId: 'downloaded-report' }),
+              },
+            ],
+          };
+        }
+        return {};
+      });
+      try {
+        let failure: unknown;
+        try {
+          await getAgentExecute(srv.url)(
+            {
+              method: 'goto',
+              params: { url: 'https://example.com/report.pdf' },
+              keepSessionAlive: true,
+            },
+            mockContext,
+          );
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).to.be.instanceOf(UserError);
+        expect(String(failure)).to.include('navigation fixture timeout');
+        if (recovery === 'completed') {
+          expect(String(failure)).to.include('readPdf');
+          expect(String(failure)).to.include('downloaded-report');
+          expect(String(failure)).not.to.include('Retry goto');
+        } else if (recovery === 'pending') {
+          expect(String(failure)).to.include('report.pdf');
+          expect(String(failure)).to.include('getDownloads');
+          expect(String(failure)).not.to.include('readPdf');
+          expect(String(failure)).not.to.include('Retry goto');
+        } else {
+          expect(String(failure)).not.to.include('download fixture failure');
+          expect(String(failure)).to.include('Retry goto');
+        }
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
   for (const documentId of ['downloaded-pdf', 'other-pdf']) {
     it(`only offers the retained PDF after a batch reads ${documentId}`, async () => {
       let polls = 0;

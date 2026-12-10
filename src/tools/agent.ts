@@ -1944,6 +1944,49 @@ export const runAgentCommands = async (
             ? err.suggestion
             : undefined;
         const secretCaptureBlocked = !!captureBlockedSuggestion;
+        let downloadRecovery: Content[] = [];
+        if (
+          options.extras &&
+          !fatal &&
+          !secretCaptureBlocked &&
+          cmd.method === 'goto' &&
+          lastCategory === 'TIMEOUT' &&
+          agentSession.ws.readyState === agentSession.ws.OPEN
+        ) {
+          try {
+            // A download can finish without a page load; do not repeat navigation.
+            const dl = await send(
+              agentSession,
+              'getDownloads',
+              {},
+              undefined,
+              onSendSession,
+            );
+            const downloads =
+              (dl.result as { downloads?: DownloadEntry[] } | undefined)
+                ?.downloads ?? [];
+            if (!dl.error && downloads.length > 0) {
+              downloadRecovery = await formatDownloads(downloads, '', '', {
+                transport: config.transport,
+                sessionId: mcpSessionId,
+                mcpBaseUrl: config.mcpBaseUrl,
+                token,
+                sessionOpen: options.closeAfter !== 'always',
+                compliant,
+                artifactDelivery,
+              });
+              downloadRecovery.push({
+                type: 'text',
+                text:
+                  'The browser captured a download despite the navigation timeout. ' +
+                  'Use the downloaded file instead of repeating goto. ' +
+                  'If it is still in progress, call getDownloads with this sessionId.',
+              });
+            }
+          } catch {
+            // Preserve the navigation error if download recovery also fails.
+          }
+        }
         let suggestion: string | undefined;
         if (
           !secretCaptureBlocked &&
@@ -1962,8 +2005,10 @@ export const runAgentCommands = async (
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
           prefix,
           message: err.message,
-          suggestion,
-          recovery: captureBlockedSuggestion ?? classified.recovery,
+          suggestion: downloadRecovery.length ? undefined : suggestion,
+          recovery: downloadRecovery.length
+            ? 'Use the captured download below instead of retrying navigation.'
+            : (captureBlockedSuggestion ?? classified.recovery),
           snapshotText:
             !secretCaptureBlocked && err.snapshot
               ? formatSnapshot(err.snapshot)
@@ -1992,6 +2037,9 @@ export const runAgentCommands = async (
           [
             options.extras ? appendSkills(body, triggered, compliant) : body,
             fatal ? '' : sessionLine(agentSession, compliant),
+            ...downloadRecovery
+              .filter((content) => content.type === 'text')
+              .map((content) => content.text),
           ]
             .filter(Boolean)
             .join('\n\n'),
