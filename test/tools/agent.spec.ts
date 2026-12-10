@@ -4899,8 +4899,10 @@ describe('browserless_agent _prompt capture', () => {
         expect(fire.firstCall.args[2]).not.to.have.property(
           'error_status_code',
         );
-        if (reason === 'unknown')
-          expect(fire.firstCall.args[2]).not.to.have.property('error_code');
+        // A private code is never published; the category name stands in.
+        expect(fire.firstCall.args[2].error_code).to.equal(
+          !code || code.startsWith('opaque') ? reason.toUpperCase() : code,
+        );
       } finally {
         await srv.close();
       }
