@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.1](https://github.com/browserless/browserless-mcp/compare/v1.55.0...v1.55.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* report an error_code on every failed tool request ([#659](https://github.com/browserless/browserless-mcp/issues/659)) ([05ebb82](https://github.com/browserless/browserless-mcp/commit/05ebb82cd69fc2415b6aa648e58acfd240df4301))
+
 ## [1.55.0](https://github.com/browserless/browserless-mcp/compare/v1.54.1...v1.55.0) (2026-12-10)
 
 
