@@ -7,11 +7,16 @@ description: Use Browserless MCP to extract JavaScript-rendered web content, map
 
 ## Connect and choose a tool
 
-Use the Browserless MCP server supplied by this plugin. Inspect the currently
+Use the Browserless MCP server configured in this client. Inspect the currently
 available tool schemas first: the client may prefix tool names and the server
-can expose different tool sets. If authentication is required, direct the user
-to the client's Browserless OAuth flow. Never ask for an API token or session
-secret in chat, and never write credentials into this plugin.
+can expose different tool sets. If authentication is required, use the method
+configured for this connection: direct the user to the client's Browserless OAuth
+flow, or have them update their API token privately and reconnect. For a Bearer
+header, the user updates the referenced environment variable or the literal header
+value in their client, whichever the connection uses. For a legacy server URL
+with a `token` query parameter, the user updates that URL in their client.
+Never ask for an API token, a token-bearing URL, or a session secret in chat, and
+never write credentials into skill or configuration files yourself.
 
 Select the smallest operation that meets the request:
 
@@ -35,7 +40,7 @@ local browser or another provider as Browserless.
 ## Preserve browser state
 
 1. For a workflow spanning multiple calls, start `browserless_agent` with
-   `keepSessionAlive: true` and a `goto` command. Inspect the returned snapshot
+   `keepSessionAlive: true` and a `goto` followed by `snapshot`. Inspect the returned snapshot
    and use its element references, not guessed selectors. One-shot calls can
    omit `keepSessionAlive` so the browser closes automatically.
 2. Copy the returned `sessionId` into **every subsequent call** for that

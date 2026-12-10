@@ -59,19 +59,25 @@ Replay playback is not a save-only operation: without an MCP Apps view, players 
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `browserless_smartscraper` | Scrape a single webpage and return its content as markdown or HTML, or AI-extracted JSON and summaries. Handles JavaScript-heavy pages and anti-bot measures automatically. For content across multiple pages, use `browserless_crawl`; to list a site's URLs, use `browserless_map`.                                                                                                                                                                       |
 | `browserless_search`       | Search the web using Browserless and optionally scrape each result. Supports web, news, and image search with geo-targeting and time filters.                                                                                                                                                                                                                                                                                                               |
-| `browserless_map`          | Discover and map all URLs on a website. Scans via sitemaps and link extraction. Returns URLs with optional titles and descriptions. Useful for site audits and content discovery.                                                                                                                                                                                                                                                                           |
+| `browserless_map`          | List a website's URLs from its sitemap and the links on the start page (linked pages are not visited). Returns URLs with optional titles and descriptions plus a coverage summary. Useful for site audits and content discovery.                                                                                                                                                                                                                            |
 | `browserless_crawl`        | Crawl a website and scrape every discovered page. Supports depth control, path filtering, sitemap strategies, and configurable scrape options. Returns scraped content and metadata for each page.                                                                                                                                                                                                                                                          |
 | `browserless_performance`  | Run Lighthouse audits on any URL. Returns category scores inline and saves the full JSON report outside the conversation: a local path (stdio) or authenticated single-use download URL (HTTP). Download to disk and inspect only needed fields with `jq`; files expire after 15 minutes or when the MCP session ends. Optionally filter by category, emulate a mobile or desktop device, supply a custom Lighthouse config, or supply performance budgets. |
 | `browserless_function`     | Execute custom Puppeteer JavaScript on the Browserless cloud. The function receives a `page` object and optional `context`; return bytes (e.g. `await page.screenshot()`) directly for an image or file, a string for text, or any other value for JSON text.                                                                                                                                                                                               |
 | `browserless_export`       | Export a webpage via the Browserless `/export` API. Fetches the URL and returns its native content (HTML, PDF, image, etc.) with automatic content-type detection.                                                                                                                                                                                                                                                                                          |
-| `browserless_agent`        | Drive a persistent browser session via a ReAct loop: snapshot the page, plan, batch interactions (click, type, scroll, evaluate, etc.), and re-snapshot. Uses ref-based selectors derived from snapshots, supports multi-tab workflows, screenshots, captcha solving, live URLs, and file upload/download (captured downloads auto-surface as handles; bytes never enter context).                                                                          |
+| `browserless_agent`        | Drive a browser session (one-shot by default, kept alive on request) via a ReAct loop: snapshot the page, plan, batch interactions (click, type, scroll, evaluate, etc.), and re-snapshot. Uses ref-based selectors derived from snapshots, supports multi-tab workflows, screenshots, captcha solving, live URLs, and file upload/download (captured downloads auto-surface as handles; bytes never enter context).                                        |
 | `browserless_skill`        | Load an on-demand recipe for a non-trivial page mechanic (shadow DOM, cookie consent, modals, captchas, dynamic content, snapshot misses, screenshots, tabs). Companion to `browserless_agent`.                                                                                                                                                                                                                                                             |
 | `browserless_profiles`     | List the authentication profiles saved for the current token, with cookie and origin counts. Pass a profile's name as `profile` to another tool to reuse its logged-in state.                                                                                                                                                                                                                                                                               |
 | `browserless_account`      | Read the account behind the current token: plan, unit balance, billing period, and API key names. Never returns API token values.                                                                                                                                                                                                                                                                                                                           |
 | `browserless_usage`        | Read request and unit consumption: successes, errors, timeouts, queueing, peak concurrency, captchas, proxy bytes and units. Optionally scoped to specific API keys.                                                                                                                                                                                                                                                                                        |
 | `browserless_sessions`     | Inspect active/persistent sessions, recordings, and integrations. `action: "replay"` prepares a recording and offline player. On the full surface, MCP Apps clients also receive a `viewRef` for `browserless_show`.                                                                                                                                                                                                                                        |
-| `browserless_show`         | Display an owned, previously prepared session replay, screenshot gallery, or recorded video inline. Full surface only; never repeats the capture, recording download, or browser operation.                                                                                                                                                                                                                                                                 |
+| `browserless_agent_runs`   | List recent hosted agent runs or read one by its `run_…` ID. MCP Apps clients can open a timeline with `browserless_show`. Full surface only; read-only.                                                                                                                                                                                                                                                                                                    |
+| `browserless_show`         | Display a previously prepared Browserless view, including a session replay, media gallery, or hosted agent run timeline. Full surface only; never repeats browser operations.                                                                                                                                                                                                                                                                               |
 | `browserless_logs`         | Read Browserless's own record of recent requests: what was attempted, whether it failed, why it stopped, how long it took and what it cost. The tool for diagnosing a run that failed on the Browserless side. Available window is plan-dependent.                                                                                                                                                                                                          |
+| `browserless_feedback`     | Send feedback, a bug report or a feature request to the Browserless team. Files a support ticket on the connected account; see [Feedback approval](#feedback-approval).                                                                                                                                                                                                                                                                                     |
+
+### Feedback approval
+
+`browserless_feedback` files the ticket as soon as it is called. Its description tells the agent to show you the exact report and wait for your confirmation, and its annotations mark it as a write, so clients that ask before running non-read-only tools show you the arguments first. Both checks depend on your MCP client: the server does not ask for approval itself. If your client or its settings allow tools to run without asking, keep `browserless_feedback` on ask-every-time so you can review or decline each report.
 
 ### Inline session replay
 
@@ -125,6 +131,12 @@ field, including the complete message, target URL, request ID, and session ID.
 IDs have Copy buttons when the host grants clipboard write access. URLs remain
 plain text and never open automatically.
 
+On hosts that support both model-context updates and widget messages, select up
+to 25 rows and choose **Diagnose selected**. Nothing is shared by that action
+until you confirm the preview. The 64 KB payload includes only allowlisted fields;
+URL queries and recognized secret patterns are stripped, and session and API key
+IDs are excluded.
+
 Filters cover the tool's existing time range, severity, endpoint, outcome,
 category, reason, request ID, target URL, event names, API key, page size, and
 ordering. Omitted time bounds use the account plan's server-defined window;
@@ -153,6 +165,24 @@ keep their original deadline. Errors preserve the last successful result;
 expiry, cancellation, and loss of access stop further reads. Host locale and
 timezone control displayed timestamps. The optional model-diagnosis handoff is
 not included.
+
+### Inline agent run timeline
+
+Use `browserless_agent_runs` with `action: "list"` to find recent hosted runs,
+then use `action: "get"` with a `run_…` ID. Pass its returned `viewRef` to
+`browserless_show` to inspect ordered actions, notes, and the result. Clients
+without MCP Apps receive a text timeline instead.
+
+Show one run per chat turn. A widget instance displays one timeline, and a
+host can reuse it for later results in the same turn. If asked for several
+runs, summarize the others in text and offer to open each in a separate turn.
+Do not report those runs as displayed inline.
+
+A view lasts up to 15 minutes and ends earlier if the run expires. Only active
+runs can be refreshed. Paused runs show why they are waiting, without takeover
+links or instructions. The HTTP transport can display a finished run's final
+screenshot when one was captured. These reads never start, continue, cancel,
+or repeat a run. Available on the full surface only.
 
 ### Inline account usage and active sessions
 
@@ -201,6 +231,12 @@ It works on both surfaces without adding connector tools, making another API
 request, or loading external assets. The connector exposes only the scorecard's
 self-contained UI resource. Clients without MCP Apps keep their existing text
 output; the full surface also retains its JSON report download.
+
+On hosts with both chat capabilities, choose **Explain these failing audits** for
+the current category or **Suggest fixes** for a measured metric. These actions
+preview up to 25 allowlisted records (64 KB maximum) and require confirmation
+before sharing. The target URL's query string and recognized secret patterns
+are stripped. The existing automatic audit summary is unchanged.
 
 ### Inline human handoff
 
@@ -411,13 +447,16 @@ The `proxy` object is read once at session creation. To change it, call `close` 
 
 Agent sessions can opt into a coherent OS persona with top-level creation options:
 
-| Field               | Notes                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------------------- |
-| `emulationOs`       | `"windows"`, `"macos"`, `"linux"`, or `"android"`. Enables platform spoofing.             |
-| `emulatedDevice`    | Android device slug; used only with `emulationOs: "android"`.                             |
-| `screen`            | Desktop screen in `WIDTHxHEIGHT` form.                                                    |
-| `deviceScaleFactor` | Desktop device pixel ratio: `1` or `1.25`.                                                |
-| `deviceSlot`        | Non-negative stable desktop-device slot; the server validates the account-specific range. |
+| Field               | Notes                                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `emulationOs`       | `"windows"`, `"macos"`, `"linux"`, `"android"`, or `"ios"`. Enables platform spoofing; `android` and `ios` select a mobile persona.                                                                    |
+| `emulatedDevice`    | Mobile device slug (for example `"pixel-8"`, `"iphone-16"`, `"ipad-pro-11"`); used only with `emulationOs: "android"` or `"ios"`. An omitted or unknown slug lets the server pick a device.            |
+| `deviceType`        | `"phone"` (default) or `"tablet"`. `"tablet"` selects an iPad and requires `emulationOs: "ios"`; Android accepts only `"phone"`. A named `emulatedDevice` of the other kind is rejected by the server. |
+| `screen`            | Desktop screen in `WIDTHxHEIGHT` form.                                                                                                                                                                 |
+| `deviceScaleFactor` | Desktop device pixel ratio: `1` or `1.25`.                                                                                                                                                             |
+| `deviceSlot`        | Non-negative stable desktop-device slot; the server validates the account-specific range.                                                                                                              |
+
+For example, `{ "emulationOs": "ios", "deviceType": "tablet" }` opens an iPad persona.
 
 Set persona options on the first call before navigation and reuse the returned
 `sessionId` afterward. Persona is fixed for the life of that browser session;
@@ -535,6 +574,21 @@ Add to your Windsurf MCP configuration:
 }
 ```
 
+### OpenClaw
+
+Install the Browserless plugin from
+[ClawHub](https://clawhub.ai/browserless/plugins/clawhub), then sign in to
+Browserless from the plugin's page in the OpenClaw Control UI
+(**Accounts → Sign in**):
+
+```bash
+openclaw plugins install clawhub:@browserless/clawhub
+```
+
+Task skills for web scraping, browser automation and site audits are also on
+[ClawHub](https://clawhub.ai/browserless). See
+[openclaw/README.md](openclaw/README.md) for API-token setup.
+
 ## Self-Hosting
 
 The server can also be run locally — useful for air-gapped deployments or pointing at a self-hosted Browserless instance. Clone this repo and build the Docker image:
@@ -617,7 +671,9 @@ Fields are `result=hit|miss|error`, normalized `domain`, UUID `request_id`,
 available `http_status`. `skill_count` appears only on valid responses: positive
 for hits, zero for misses. Errors carry `error_category=timeout|network_error|http_error|invalid_json|invalid_shape`.
 Sources are `cli_agent`, `script_builder`, `autologin`, `agent_run`, `mcp_client`,
-or `unknown`. Each fetch currently has `attempt=1`; no run identifier is
+`claude-plugin`, or `unknown`. `claude-plugin` is the tag the Browserless Claude
+Code plugin sends as `?mcpSource=claude-plugin`.
+Each fetch currently has `attempt=1`; no run identifier is
 available at these call sites, so `run_id` is omitted.
 Domains outside the bounded hostname format become `invalid` without dropping
 the completion from the denominator.
@@ -674,6 +730,19 @@ after the first colon, redact key-like runs and email-like words, and escape a b
 One stderr summary per window replaces per-failure SDK lines; real status counts survive overflow.
 Shutdown awaits final/in-flight exports with the exporter's one-second deadline.
 
+#### Connector analytics
+
+The compliant surface sends `MCP Tool Request` events through the SQS analytics
+queue only when `ANALYTICS_ENABLED=true`, the queue is configured, and the account
+API confirms that the account hasn't turned connector analytics off. Consent
+answers are cached for five minutes. Lookup failures prevent delivery and are
+cached for one minute. The compliant surface never uses the Amplitude SDK key.
+
+Events carry `surface: "connector"`, the authentication field used by the queue
+consumer to resolve the account, and only the allowlisted tool, run, client,
+settings, and result-count fields. A website URL is reduced to its hostname.
+Search text and URL paths and query strings are not sent.
+
 ### Failure diagnostics
 
 `MCP Tool Request` retains `analytics_version=2`, the existing coarse
@@ -725,8 +794,11 @@ before treating these properties as available in production.
 ## Live URL instructions
 
 `browserless_live_url` creates viewer links over REST for an existing browser.
-On the full HTTP surface, `action: "create"` opens an inline live viewer for
-clients that advertise MCP Apps support. The original JSON result, including
+It returns JSON without opening a widget for any action, including handoff
+preparation, status, and close. On the full HTTP surface, use
+`browserless_create_live_url({ browserId, ...options })` to create an inline live
+viewer for clients that advertise MCP Apps support. This dedicated tool accepts
+the same creation options without an `action` parameter. The original JSON result, including
 the viewer URL, remains in `content` for clients that advertise Apps support
 but do not render widgets. The widget reads its viewer URL from `_meta`; IDs
 and lifetime metadata are available in `structuredContent`. Direct viewers do
@@ -734,7 +806,8 @@ not use the shared snapshot store. If a successful create cannot be embedded,
 its JSON result is still returned instead of failing the mutation or creating
 another link.
 
-Non-create actions render no widget content. The viewer's local disconnect timer
+Only the dedicated creation tool advertises the direct viewer widget, so lifecycle
+calls do not allocate empty app windows. The viewer's local disconnect timer
 uses the server-reported remaining duration, not the client's wall clock. The
 backend enforces the actual link lifetime, including for delayed or restored
 results; the local timer is not an authorization check.
@@ -785,15 +858,15 @@ cross-field constraints; deployments must support rich REST instructions.
 
 ## MCP Resources
 
-| Resource URI                     | Description                                                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `browserless://api-docs`         | Smart scraper API documentation                                                                                                 |
-| `browserless://status`           | Live service health status                                                                                                      |
-| `ui://browserless/view/v12.html` | Bundled replay, screenshot, video, handoff, account usage, active sessions, and request-log explorer widget (full surface only) |
+| Resource URI                     | Description                                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `browserless://api-docs`         | Smart scraper API documentation                                                                                           |
+| `browserless://status`           | Live service health status                                                                                                |
+| `ui://browserless/view/v15.html` | Bundled replay, media, handoff, account usage, active sessions, request logs, and hosted run timeline (full surface only) |
 
-The previous `ui://browserless/view/v1.html` through `ui://browserless/view/v11.html`
+The previous `ui://browserless/view/v1.html` through `ui://browserless/view/v14.html`
 resources remain readable as aliases of the current widget. Newly discovered
-tools advertise v12 so hosts discover the request-log explorer.
+tools advertise v15 so hosts discover the hosted run timeline.
 
 ## MCP Prompts
 

@@ -59,11 +59,10 @@ const sessionIdField = z
   .optional()
   .describe(
     'The `sessionId` returned by your previous browserless_agent call in this ' +
-      'conversation. Echo it back on EVERY subsequent call — it binds this ' +
-      'conversation to its live browser and its page state (current URL, ' +
-      'cookies, filled forms, open tabs). Omit it only on the first call; ' +
-      'omitting it later abandons the current browser and starts a blank one, ' +
-      'losing everything the session had done. Only ever pass a value the ' +
+      'conversation. For a kept-alive browser, echo it back on EVERY subsequent call ' +
+      'to keep its page state (current URL, cookies, filled forms, open tabs); ' +
+      'omitting it starts a blank browser. Use a one-shot reply’s id only for reporting the outcome. ' +
+      'Only ever pass a value the ' +
       'server returned — never invent one.',
   );
 
@@ -100,6 +99,15 @@ const SnapshotCommandSchema = z.object({
         .positive()
         .optional()
         .describe('Maximum number of elements to return (default 500)'),
+      from: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          'Position of the first element to show (1-based). A long snapshot is ' +
+            'returned in pages; pass the `from` value its last line gives to read the next page.',
+        ),
       targetId: z
         .string()
         .optional()
@@ -224,6 +232,18 @@ const ClickCommandSchema = z.object({
         .number()
         .optional()
         .describe('Vision fallback: raw screenshot-pixel Y to click. See x.'),
+      waitUntil: z
+        .enum(['load'])
+        .optional()
+        .describe(
+          'Set when the click triggers a page navigation (form submit, link). The navigation wait starts before the click, so a fast navigation is not missed, and the command returns once the new page reaches this state. Prefer this over a click followed by waitForNavigation. Omit for clicks that do not navigate — the command would time out.',
+        ),
+      timeout: z
+        .number()
+        .optional()
+        .describe(
+          'Timeout in milliseconds (default 5000). With waitUntil it is one budget covering both finding the element and the navigation — raise it (e.g. 10000) for slow submits.',
+        ),
     })
     .refine(
       (p) =>
@@ -270,6 +290,23 @@ const LoadSecretCommandSchema = z.object({
           'into the currently focused element (click/focus the field first).',
       ),
   }),
+});
+
+const SignInStatusCommandSchema = z.object({
+  method: z
+    .literal('signInStatus')
+    .describe(
+      'After a loadSecret submit, report what the sign-in page shows without unlocking captures. ' +
+        'Returns { outcome, verification?, challenge?, time } with outcome form_gone | credentials_rejected | verification_required | challenge | no_result, ' +
+        'verification sms | totp | push | passkey | hardware_key | email | unknown, challenge captcha | identity_check. ' +
+        'No page content is returned. Waits up to timeout ms (default 10000, max 30000) for a settled answer. ' +
+        'form_gone does not authorize clearSecrets.',
+    ),
+  params: z
+    .object({ timeout: z.number().int().min(0).max(30000).optional() })
+    .strict()
+    .optional()
+    .default({}),
 });
 
 const ClearSecretsCommandSchema = z.object({
@@ -509,7 +546,9 @@ const LiveURLCommandSchema = z.object({
       interactable: z
         .boolean()
         .optional()
-        .describe('Allow interaction via the live URL'),
+        .describe(
+          'Default true (interactive), matching the agent endpoint. Keep true whenever the person must type or click in the page, for example to sign in, pass MFA or solve a captcha. Set false for a view-only link.',
+        ),
       quality: z
         .number()
         .int()
@@ -805,8 +844,8 @@ const ReportProfileAuthenticationCommandSchema = z.object({
       .enum(['authenticated', 'login_required', 'challenge', 'unknown'])
       .describe(
         'authenticated only when the page shows a signed-in element; login_required ' +
-          'for a sign-in form or wall; challenge for a captcha or verification wall; ' +
-          'unknown when you cannot tell.',
+          'for a sign-in form or wall, or a page that offers a Log in or Sign in link and shows no signed-in element; ' +
+          'challenge for a captcha or verification wall; unknown only when the page shows neither a signed-in element nor a way to sign in.',
       ),
     newLoginActivity: z
       .boolean()
@@ -853,6 +892,7 @@ const specificCommandSchemas = [
   ClickCommandSchema,
   TypeCommandSchema,
   LoadSecretCommandSchema,
+  SignInStatusCommandSchema,
   ClearSecretsCommandSchema,
   SaveSecretCommandSchema,
   SelectCommandSchema,
@@ -966,7 +1006,8 @@ const COMMANDS_DESCRIPTION =
   'Optional: batch multiple commands in one call. When provided, "method" and "params" ' +
   'are ignored and commands are executed sequentially. Only the final result is returned. ' +
   'Use this to batch actions that share the same page state (e.g. filling a form: ' +
-  'type email + type password + click submit). Do NOT batch across navigations.';
+  'type email + type password + click submit). After an optional initial goto, include at most one ' +
+  'page-changing action, after other actions and before any final wait or read.';
 
 // A command as advertised to MCP clients. The authoritative per-command contract
 // (typed params keyed by method) is AgentCommandSchema, but that discriminated
@@ -1025,6 +1066,7 @@ const addPersonaIssues = (
     os?: string;
     emulationOs?: string;
     emulatedDevice?: unknown;
+    deviceType?: unknown;
     deviceSlot?: unknown;
     screen?: unknown;
     deviceScaleFactor?: unknown;
@@ -1041,11 +1083,27 @@ const addPersonaIssues = (
   const hasDesktopOs = ['windows', 'macos', 'linux'].includes(
     v.emulationOs ?? v.os ?? '',
   );
-  if (v.emulatedDevice !== undefined && v.emulationOs !== 'android') {
+  const hasMobileOs = v.emulationOs === 'android' || v.emulationOs === 'ios';
+  if (v.emulatedDevice !== undefined && !hasMobileOs) {
     ctx.addIssue({
       code: 'custom',
       path: ['emulatedDevice'],
-      message: 'emulatedDevice requires emulationOs="android".',
+      message: 'emulatedDevice requires emulationOs="android" or "ios".',
+    });
+  }
+  if (v.deviceType !== undefined && !hasMobileOs) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['deviceType'],
+      message: 'deviceType requires emulationOs="android" or "ios".',
+    });
+  }
+  if (v.deviceType === 'tablet' && v.emulationOs === 'android') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['deviceType'],
+      message:
+        'deviceType="tablet" requires emulationOs="ios"; Android accepts only "phone".',
     });
   }
   if (v.deviceSlot !== undefined && !hasDesktopOs) {
@@ -1122,6 +1180,7 @@ const withAgentInvariants = <T extends z.ZodObject<z.ZodRawShape>>(schema: T) =>
           os?: string;
           emulationOs?: string;
           emulatedDevice?: unknown;
+          deviceType?: unknown;
           deviceSlot?: unknown;
           screen?: unknown;
           deviceScaleFactor?: unknown;
@@ -1219,9 +1278,12 @@ const agentParamsObject = z.object({
         'score of invisible anti-bot challenges (which weight real mouse/interaction ' +
         'signals). Defaults on. Forwarded as ?humanlike; read once at session creation.',
     ),
+  // `.catch` lists rationale as required in the advertised JSON Schema, which
+  // clients that drop long field descriptions still pass to the model, while
+  // calls from clients that omit it still parse (to '').
   rationale: z
     .string()
-    .optional()
+    .catch('')
     .describe(
       'A short user-facing reason for this call. HARD BUDGET: 50 characters. ' +
         'Surfaced live in interactive UIs as the progress label. Write it for ' +

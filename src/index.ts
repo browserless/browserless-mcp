@@ -21,7 +21,7 @@ import {
   forgetSession,
   startSessionReaper,
 } from './lib/session-reaper.js';
-import { AnalyticsHelper } from './lib/analytics.js';
+import { createAnalyticsHelper } from './lib/connector-analytics.js';
 import { isHostedTelemetryEnabled } from './lib/otlp-log.js';
 import { resolveBrowserlessRequestAuth } from './lib/http-auth.js';
 import {
@@ -62,11 +62,7 @@ const pkg = JSON.parse(
 
 const config = getConfig();
 
-const analytics = new AnalyticsHelper(
-  config.analyticsEnabled,
-  config.sqsQueueUrl,
-  config.sqsRegion,
-);
+const analytics = createAnalyticsHelper(config);
 const amplitudeAnalytics = initializeAmplitudeAnalytics(
   config.amplitudeApiKey,
   pkg.version,
@@ -388,6 +384,14 @@ if (config.transport === 'httpStream') {
   // Out-of-band file staging for uploads (the LLM curls a file here and gets a
   // handle, instead of base64-ing it through the conversation). httpStream only.
   registerUploadRoute(server, config);
+  const imageDigest = process.env.MCP_IMAGE_DIGEST;
+  if (imageDigest && /^sha256:[0-9a-f]{64}$/.test(imageDigest)) {
+    server.getApp().get('/mcp/deployment-health', (c) =>
+      c.json({ digest: imageDigest, surface }, 200, {
+        'Cache-Control': 'no-store',
+      }),
+    );
+  }
   if (oauthProvider) {
     const limiter = createRegisterRateLimiter({
       redis: redisClient,

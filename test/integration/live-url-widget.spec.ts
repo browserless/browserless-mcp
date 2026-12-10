@@ -142,8 +142,14 @@ describe('direct live viewer over MCP HTTP', () => {
       });
       const ui = await connect(true);
       const tool = (await ui.listTools()).tools.find(
-        (tool) => tool.name === 'browserless_live_url',
+        (tool) => tool.name === 'browserless_create_live_url',
       )!;
+      assert.equal(tool.inputSchema.properties?.action, undefined);
+      assert.ok(tool.inputSchema.required?.includes('browserId'));
+      assert.equal(
+        tool._meta?.['openai/outputTemplate'],
+        'ui://browserless/live-url/v1.html',
+      );
       assert.equal(
         (tool._meta?.ui as any)?.resourceUri,
         'ui://browserless/live-url/v1.html',
@@ -173,9 +179,12 @@ describe('direct live viewer over MCP HTTP', () => {
       );
       const call = (action: string) =>
         ui.callTool({
-          name: 'browserless_live_url',
+          name:
+            action === 'create'
+              ? 'browserless_create_live_url'
+              : 'browserless_live_url',
           arguments: {
-            action,
+            ...(action === 'create' ? {} : { action }),
             browserId: 'browser-1',
             ...(action !== 'create' ? { liveURLId: 'live-1' } : {}),
           },
@@ -220,6 +229,32 @@ describe('direct live viewer over MCP HTTP', () => {
         JSON.parse((plain.content as any)[0].text).liveURL,
         `${base}/e/abcdef/live/index.html?i=live-1`,
       );
+      const plainUi = await ui.callTool({
+        name: 'browserless_live_url',
+        arguments: { action: 'create', browserId: 'browser-1' },
+      });
+      assert.equal(plainUi._meta?.payload, undefined);
+      assert.equal(
+        JSON.parse((plainUi.content as any)[0].text).liveURL,
+        `${base}/e/abcdef/live/index.html?i=live-1`,
+      );
+      const fallback = await legacy.callTool({
+        name: 'browserless_create_live_url',
+        arguments: { browserId: 'browser-1' },
+      });
+      assert.equal(fallback.structuredContent, undefined);
+      assert.equal(
+        JSON.parse((fallback.content as any)[0].text).liveURL,
+        `${base}/e/abcdef/live/index.html?i=live-1`,
+      );
+      const beforeInvalid = creates;
+      const missingId = await ui.callTool({
+        name: 'browserless_create_live_url',
+        arguments: {},
+      });
+      assert.equal(missingId.isError, true);
+      assert.match(JSON.stringify(missingId.content), /browserId/);
+      assert.equal(creates, beforeInvalid);
       invalid = true;
       const rejected = await call('create');
       assert.ok(

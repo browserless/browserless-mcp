@@ -18,6 +18,14 @@ describe('AnalyticsHelper', () => {
     sinon.restore();
   });
 
+  it('is active only when enabled and initialized with a queue', () => {
+    const queueUrl = 'https://sqs.example.com/queue';
+    const region = 'us-east-1';
+    expect(new AnalyticsHelper(true, queueUrl, region).isActive()).to.be.true;
+    expect(new AnalyticsHelper(false, queueUrl, region).isActive()).to.be.false;
+    expect(new AnalyticsHelper(true, undefined, region).isActive()).to.be.false;
+  });
+
   it('queues session starts with authentication without SDK delivery', async () => {
     sqsSendStub.resolves({ Failed: [] });
     const helper = new AnalyticsHelper(

@@ -126,6 +126,7 @@ describe('MCP Server Integration', () => {
           TRANSPORT: 'httpStream',
           PORT: String(port),
           MCP_COMPLIANCE_MODE: String(compliant),
+          MCP_IMAGE_DIGEST: `sha256:${'a'.repeat(64)}`,
           BROWSERLESS_API_URL: 'http://127.0.0.1:9',
           OAUTH_ENABLED: 'false',
           REDIS_URL: '',
@@ -150,6 +151,13 @@ describe('MCP Server Integration', () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         expect(ready, 'surface server starts').to.equal(true);
+        const deployment = await fetch(`${base}/mcp/deployment-health`);
+        expect(deployment.status).to.equal(200);
+        expect(deployment.headers.get('cache-control')).to.equal('no-store');
+        expect(await deployment.json()).to.deep.equal({
+          digest: `sha256:${'a'.repeat(64)}`,
+          surface: compliant ? 'connector' : 'full',
+        });
         await client.connect(
           new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
             requestInit: {
@@ -180,12 +188,14 @@ describe('MCP Server Integration', () => {
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
         } else {
-          expect(names).to.have.length(23);
+          expect(names).to.have.length(26);
           expect(names).not.to.include('browserless_read_page');
           expect(names).to.include.members([
             ...connectorNames.filter(
               (name) => name !== 'browserless_read_page',
             ),
+            'browserless_agent_runs',
+            'browserless_create_live_url',
             'browserless_stage_file',
             'browserless_show',
             'browserless_view_data',
@@ -410,11 +420,15 @@ describe('MCP Server Integration', () => {
       }
       let body = '';
       for await (const chunk of req) body += chunk;
-      refreshInputs = Object.fromEntries(new URLSearchParams(body));
+      const inputs = Object.fromEntries(new URLSearchParams(body));
+      const refreshing = inputs.grant_type === 'refresh_token';
+      if (refreshing) refreshInputs = inputs;
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(
         JSON.stringify({
-          access_token: 'refreshed-access-token',
-          refresh_token: 'rotated-refresh-token',
+          access_token: refreshing ? 'refreshed-access-token' : 'access-token',
+          refresh_token: refreshing
+            ? 'rotated-refresh-token'
+            : 'refresh+token/with=reserved&characters',
           token_type: 'Bearer',
           expires_in: 3600,
           scope: 'email profile',
@@ -442,14 +456,16 @@ describe('MCP Server Integration', () => {
       stdio: 'ignore',
     });
     const exited = once(child, 'exit');
+    const redirectUri = 'http://localhost:33418/cb';
     const post = (ip: string) =>
       fetch(`${base}/oauth/register`, {
         method: 'POST',
         signal: AbortSignal.timeout(3000),
         headers: { 'content-type': 'application/json', 'x-real-ip': ip },
         body: JSON.stringify({
-          redirect_uris: ['http://localhost:33418/cb'],
+          redirect_uris: [redirectUri],
           client_name: 'integration',
+          token_endpoint_auth_method: 'client_secret_post',
         }),
       });
     try {
@@ -464,15 +480,61 @@ describe('MCP Server Integration', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       expect(ready, 'OAuth server starts').to.equal(true);
-      const refreshed = await fetch(`${base}/oauth/token`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(3000),
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          refresh_token: 'refresh+token/with=reserved&characters',
-          client_id: 'integration-client',
-          scope: 'email profile',
-        }),
+      const registration = await post('8.8.8.8');
+      expect(registration.status).to.equal(201);
+      const { client_id, client_secret } =
+        (await registration.json()) as Record<
+          'client_id' | 'client_secret',
+          string
+        >;
+      const token = (fields: Record<string, string>) =>
+        fetch(`${base}/oauth/token`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(3000),
+          body: new URLSearchParams({ client_id, client_secret, ...fields }),
+        });
+      // Refresh tokens issued before FastMCP stored client bindings cannot
+      // refresh, even when the caller presents valid client credentials.
+      const unbound = await token({
+        grant_type: 'refresh_token',
+        refresh_token: 'refresh+token/with=reserved&characters',
+      });
+      expect(unbound.status).to.equal(400);
+      expect(await unbound.json()).to.have.property('error', 'invalid_grant');
+      expect(refreshInputs).to.be.undefined;
+      const authorize = await fetch(
+        `${base}/oauth/authorize?${new URLSearchParams({
+          client_id,
+          redirect_uri: redirectUri,
+          response_type: 'code',
+        })}`,
+        { redirect: 'manual', signal: AbortSignal.timeout(3000) },
+      );
+      expect(authorize.status).to.equal(302);
+      const state = new URL(
+        authorize.headers.get('location')!,
+      ).searchParams.get('state')!;
+      const callback = await fetch(
+        `${base}/oauth/callback?${new URLSearchParams({ code: 'upstream-code', state })}`,
+        { redirect: 'manual', signal: AbortSignal.timeout(3000) },
+      );
+      expect(callback.status).to.equal(302);
+      const code = new URL(callback.headers.get('location')!).searchParams.get(
+        'code',
+      )!;
+      const granted = await token({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+      });
+      expect(granted.status).to.equal(200);
+      const { refresh_token } = (await granted.json()) as {
+        refresh_token: string;
+      };
+      const refreshed = await token({
+        grant_type: 'refresh_token',
+        refresh_token,
+        scope: 'email profile',
       });
       expect(refreshed.status).to.equal(200);
       expect(await refreshed.json()).to.deep.equal({

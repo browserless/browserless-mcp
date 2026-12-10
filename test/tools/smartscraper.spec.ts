@@ -3,6 +3,7 @@ import sinon from 'sinon';
 import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
 import {
   clearSession,
   downloadOwner,
@@ -109,7 +110,105 @@ describe('browserless_smartscraper tool', () => {
 
   it('registers the tool on the server', () => {
     const server = new FastMCP({ name: 'test', version: '0.1.0' });
-    expect(() => registerSmartScraperTool(server, mockConfig)).to.not.throw();
+    const addTool = sinon.spy(server, 'addTool');
+    registerSmartScraperTool(server, mockConfig);
+    expect(addTool.firstCall.args[0].annotations).to.include({
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: true,
+    });
+  });
+
+  it('advertises a flat schema and keeps valid read-only options', () => {
+    const options = {
+      actions: [
+        { type: 'wait', milliseconds: 0 },
+        { type: 'scroll' },
+        { type: 'scroll', selector: '#pricing' },
+        { type: 'scrape' },
+        { type: 'wait', selector: '#hero', timeout: 30000 },
+      ],
+      location: { country: 'US' },
+      maxAge: 172800001,
+      waitFor: 30000,
+    };
+    expect(
+      SmartScraperParamsSchema.parse({
+        url: 'https://example.com',
+        ...options,
+      }),
+    ).to.deep.include(options);
+    const schema = z.toJSONSchema(SmartScraperParamsSchema).properties?.actions;
+    expect(schema).to.exist;
+    expect(JSON.stringify(schema)).not.to.match(/"(?:oneOf|anyOf)"/);
+    for (const valid of [
+      { actions: [], location: {}, maxAge: 0, waitFor: 0 },
+      { actions: Array.from({ length: 20 }, () => ({ type: 'scrape' })) },
+    ]) {
+      expect(
+        SmartScraperParamsSchema.parse({
+          url: 'https://example.com',
+          ...valid,
+        }),
+      ).to.deep.include(valid);
+    }
+  });
+
+  it('rejects malformed options and actions outside the read-only subset', () => {
+    for (const action of [
+      { type: 'click', selector: '#button' },
+      { type: 'write', selector: '#input', text: 'text' },
+      { type: 'executeJavascript', script: 'return 1' },
+      { type: 'press' },
+      { type: 'wait', milliseconds: -1 },
+      { type: 'scroll', selector: '  ' },
+      { type: 'scroll', milliseconds: 0 },
+      { type: 'scroll', timeout: 0 },
+      { type: 'wait', milliseconds: 10, timeout: 30001 },
+      { type: 'scrape', selector: '#hero' },
+      { type: 'scrape', timeout: 1000 },
+      { type: 'scrape', unknown: true },
+    ]) {
+      expect(
+        SmartScraperParamsSchema.safeParse({
+          url: 'https://example.com',
+          actions: [action],
+        }).success,
+        JSON.stringify(action),
+      ).to.be.false;
+    }
+    for (const action of [
+      { type: 'wait' },
+      { type: 'wait', milliseconds: 0, selector: '#hero' },
+    ]) {
+      expect(() =>
+        SmartScraperParamsSchema.parse({
+          url: 'https://example.com',
+          actions: [action],
+        }),
+      ).to.throw('requires exactly one of');
+    }
+    for (const options of [
+      { actions: Array.from({ length: 21 }, () => ({ type: 'scrape' })) },
+      { location: 'us' },
+      { location: { country: 'USA' } },
+      { location: { country: 'u1' } },
+      { location: { country: 'us', languages: ['en'] } },
+      { maxAge: -1 },
+      { maxAge: 1.5 },
+      { maxAge: '60000' },
+      { maxAge: Number.MAX_SAFE_INTEGER + 1 },
+      { waitFor: -1 },
+      { waitFor: 30001 },
+    ]) {
+      expect(
+        SmartScraperParamsSchema.safeParse({
+          url: 'https://example.com',
+          ...options,
+        }).success,
+        JSON.stringify(options),
+      ).to.be.false;
+    }
   });
 
   it('accepts schema, prompt, boundary-length prompt, and summary inputs', () => {
@@ -185,10 +284,17 @@ describe('browserless_smartscraper tool', () => {
       addTool.firstCall.args[0].description,
       SmartScraperParamsSchema.shape.formats.description,
     ]) {
-      for (const text of ['"json"', '"summary"', 'extraction units']) {
+      for (const text of ['"json"', '"summary"', 'extraction units', '1-6']) {
         expect(description).to.include(text);
       }
+      expect(description).not.to.include('about 1 unit');
     }
+    expect(SmartScraperParamsSchema.shape.formats.description).to.include(
+      '6,400 input tokens plus 1 unit per 800 output tokens',
+    );
+    expect(
+      SmartScraperParamsSchema.shape.onlyMainContent.description,
+    ).to.include('own default is true');
   });
 
   it('leads with JSON without HTML and forwards options without analytics exposure', async () => {
@@ -530,6 +636,9 @@ describe('browserless_smartscraper tool', () => {
         excludeTags: ['nav'],
         headers: { 'X-Api-Key': 'SECRET123' },
         waitFor: 100,
+        actions: [{ type: 'scroll', selector: '#pw-SECRET' }],
+        location: { country: 'US' },
+        maxAge: 0,
       },
       mockContext,
     );
@@ -546,6 +655,9 @@ describe('browserless_smartscraper tool', () => {
       excludeTags: ['nav'],
       headers: { 'X-Api-Key': 'SECRET123' },
       waitFor: 100,
+      actions: [{ type: 'scroll', selector: '#pw-SECRET' }],
+      location: { country: 'US' },
+      maxAge: 0,
     });
     expect(SmartScraperParamsSchema.shape.formats.description).to.include(
       'rawText',
@@ -557,6 +669,59 @@ describe('browserless_smartscraper tool', () => {
     });
     expect(JSON.stringify(props)).not.to.include('X-Api-Key');
     expect(JSON.stringify(props)).not.to.include('SECRET123');
+    expect(JSON.stringify(props)).not.to.include('#pw-SECRET');
+  });
+
+  it('shows action captures before metadata, and does not replay a cached charge', async () => {
+    const response = makeSuccessResponse({
+      actions: {
+        scrapes: [{ url: 'https://example.com/', html: '<p>Captured</p>' }],
+        javascriptReturns: [
+          { type: 'string', value: 'title' },
+          { type: 'null', value: null },
+          { type: 'object', value: { a: [1, true] } },
+        ],
+      },
+      metadata: {
+        sourceURL: 'https://example.com/',
+        cacheState: 'hit',
+        cachedAt: '2026-11-30T11:54:52.352Z',
+      },
+      units: { total: 2.5, time: 0.5, proxy: 0, captcha: 0, extraction: 2 },
+      requestId: 'r-1',
+    });
+    fetchStub.resolves(Response.json(response));
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const addTool = sinon.spy(server, 'addTool');
+    registerSmartScraperTool(server, { ...mockConfig, cacheTtlMs: 60000 });
+    const execute = addTool.firstCall.args[0].execute;
+    const args = {
+      url: 'https://example.com',
+      formats: ['markdown'],
+      onlyMainContent: false,
+    };
+    const run = async () =>
+      (
+        (await execute(args, mockContext)) as { content: Content[] }
+      ).content.map((part) => (part.type === 'text' ? part.text : ''));
+    const first = await run();
+    expect(first.slice(1, 3)).to.deep.equal([
+      '## Action results\nJavaScript return 1 (string): title\nJavaScript return 2 (null): null\nJavaScript return 3 (object): {"a":[1,true]}',
+      '## Action scrape 1: https://example.com/\n<p>Captured</p>',
+    ]);
+    expect(first[3]).to.include(
+      'Cache: hit (cached at 2026-11-30T11:54:52.352Z)',
+    );
+    expect(first[3]).to.include(
+      'Units: 2.5 (time 0.5, proxy 0, captcha 0, extraction 2)',
+    );
+    expect(first[3]).to.include('Request ID: r-1');
+    const second = await run();
+    expect(second[3]).to.include(
+      "Units: 0 (served from the MCP server's local cache)",
+    );
+    expect(second[3]).not.to.include('2.5');
+    expect(fetchStub.calledOnce).to.be.true;
   });
 
   it('returns every requested text format', async () => {
@@ -652,30 +817,43 @@ describe('browserless_smartscraper tool', () => {
     );
   });
 
-  it('throws UserError on failed scrape', async () => {
-    fetchStub.resolves(
-      new Response(JSON.stringify(makeFailResponse()), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-
+  it('adds failure details only when the API reports them', async () => {
     const server = new FastMCP({ name: 'test', version: '0.1.0' });
     const execute = getToolExecute(server);
-
-    try {
-      await execute(
+    const cases = [
+      [{}, ''],
+      [
+        { failureReason: 'timeout', retryable: true },
+        ' [reason: timeout; retryable: yes]',
+      ],
+      [
         {
-          url: 'https://blocked-site.com',
+          failureReason: 'not_found',
+          retryable: false,
+          units: { total: 0.5 },
+          requestId: 'r-2',
+        },
+        ' [reason: not_found; retryable: no] [units: 0.5] [request ID: r-2]',
+      ],
+      [
+        { failureReason: 'unknown', retryable: null },
+        ' [reason: unknown; retryable: unknown]',
+      ],
+    ] as const;
+    for (const [index, [fields, suffix]] of cases.entries()) {
+      fetchStub.resolves(Response.json(makeFailResponse(fields)));
+      const result = await execute(
+        {
+          url: `https://example.com/${index}`,
           formats: ['markdown'],
+          onlyMainContent: false,
         },
         mockContext,
+      ).catch((error: unknown) => error);
+      expect(result).to.be.instanceOf(UserError);
+      expect((result as Error).message).to.equal(
+        `Scraping failed: Access denied (status: 403, strategies attempted: http-fetch, browser-fetch)${suffix}`,
       );
-      expect.fail('should have thrown');
-    } catch (err) {
-      expect(err).to.be.instanceOf(UserError);
-      expect((err as Error).message).to.include('Access denied');
-      expect((err as Error).message).to.include('http-fetch');
     }
   });
 
@@ -734,6 +912,62 @@ describe('browserless_smartscraper tool', () => {
     };
     expect(img.data).to.equal('iVBORw0KGgoAAAANSUhEUg==');
     expect(img.mimeType).to.equal('image/png');
+    expect(content[0]).to.equal(img);
+    expect(JSON.stringify(content)).to.include('# Hello World');
+  });
+
+  it('returns only the screenshot and metadata when only screenshot is requested', async () => {
+    fetchStub.resolves(
+      new Response(
+        JSON.stringify(
+          makeSuccessResponse({
+            markdown: null,
+            content: '<html>Page content</html>',
+            screenshot: 'iVBORw0KGgoAAAANSUhEUg==',
+          }),
+        ),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const execute = getToolExecute(
+      new FastMCP({ name: 'test', version: '0.1.0' }),
+    );
+
+    const result = await execute(
+      { url: 'https://example.com', formats: ['screenshot'] },
+      mockContext,
+    );
+
+    const content = (result as { content: Content[] }).content;
+    expect(content[0]).to.deep.equal({
+      type: 'image',
+      data: 'iVBORw0KGgoAAAANSUhEUg==',
+      mimeType: 'image/png',
+    });
+    expect(content).to.have.length(2);
+    expect(JSON.stringify(content)).not.to.include('<html>');
+  });
+
+  it('warns when a requested screenshot is missing', async () => {
+    fetchStub.resolves(
+      new Response(JSON.stringify(makeSuccessResponse({ screenshot: null })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const execute = getToolExecute(
+      new FastMCP({ name: 'test', version: '0.1.0' }),
+    );
+
+    const result = await execute(
+      { url: 'https://example.com', formats: ['screenshot'] },
+      mockContext,
+    );
+
+    expect((result as { content: Content[] }).content[0]).to.deep.equal({
+      type: 'text',
+      text: '## Warning\nNo result returned by the API for: screenshot.',
+    });
   });
 
   for (const transport of ['stdio', 'httpStream'] as const) {
