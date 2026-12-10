@@ -4,7 +4,7 @@
 
 Give any AI agent a real browser: search, scrape, crawl and drive web pages from Claude, Cursor, VS Code or any other MCP client.
 
-Part of **[Browserless](https://www.browserless.io/?utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=top-banner)**: browser infrastructure for AI agents and automation.
+Part of **[Browserless](https://www.browserless.io/?utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=top-banner)**: real browsers for AI agents and automation, in our cloud or yours.
 
 **[Get a free API key](https://www.browserless.io/signup/email?plan=free&utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=cta-api-key)** · **[Docs](https://docs.browserless.io/mcp/overview?utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=cta-docs)** · **[Setup guides for each client](https://docs.browserless.io/mcp/browserless-mcp-server/setup?utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=quickstart)**
 
