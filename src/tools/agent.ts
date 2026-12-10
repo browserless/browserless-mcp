@@ -1741,6 +1741,7 @@ export const runAgentCommands = async (
     }> = [];
     rawResults = results;
     let closedDuringBatch = false;
+    let deferredCommands: string[] = [];
     // Cross-origin baseline: prefer the URL from the previous snapshot,
     // else the first URL seen this batch — so [goto A, goto B, snapshot]
     // still detects the A→snapshot cross-origin transition.
@@ -2273,6 +2274,24 @@ export const runAgentCommands = async (
           ? { pageUrl: agentSession.mediaPageUrl }
           : {}),
       });
+      // A download leaves the tab unchanged; surface its handle before reading.
+      const nextCommand = commands[commandIndex + 1];
+      if (
+        options.extras &&
+        cmd.method === 'goto' &&
+        (resp.result as { download?: boolean } | undefined)?.download ===
+          true &&
+        nextCommand?.method === 'readPdf' &&
+        !nextCommand.params.documentId &&
+        (!nextCommand.params.url ||
+          nextCommand.params.url === outboundParams.url ||
+          nextCommand.params.url === observedUrl)
+      ) {
+        deferredCommands = commands
+          .slice(commandIndex + 1)
+          .map((c) => c.method);
+        break;
+      }
     }
 
     // If the batch ended with close, format the result around the
@@ -2374,7 +2393,9 @@ export const runAgentCommands = async (
       ).filter((download) => download.inProgress),
     ];
     downloadsPending =
-      !closedDuringBatch && downloads.some((download) => download.inProgress);
+      !closedDuringBatch &&
+      (deferredCommands.length > 0 ||
+        downloads.some((download) => download.inProgress));
 
     // Surface a site-recipe pointer for the URL this batch landed on — the
     // tool-description prose gate gets skipped/clipped, so push it as a
@@ -2429,7 +2450,15 @@ export const runAgentCommands = async (
         : '',
       siteNotice,
       repeatWarning,
+      deferredCommands.length
+        ? `Deferred commands: ${deferredCommands.join(', ')}. ` +
+          'goto started a download, not a PDF page. The session remains open. ' +
+          'Use the downloaded PDF documentId with readPdf; if it is still in progress, ' +
+          'call getDownloads with this sessionId first. Do not repeat goto. ' +
+          'After reading, run any remaining commands and close the session.'
+        : '',
       downloadsPending &&
+      !deferredCommands.length &&
       !keepAlive &&
       !createProfile &&
       !attachSessionId &&

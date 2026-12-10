@@ -2999,6 +2999,122 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  for (const downloadState of [
+    'completed',
+    'inProgress',
+    'inline',
+    'documentId',
+    'otherUrl',
+  ]) {
+    it(`keeps downloaded PDF batches resumable: ${downloadState}`, async () => {
+      const downloading = downloadState !== 'inline';
+      const deferred =
+        downloading && !['documentId', 'otherUrl'].includes(downloadState);
+      let pending = downloadState === 'inProgress';
+      let navigations = 0;
+      const srv = await makeRespondingServer((method, params) => {
+        if (method === 'goto') {
+          navigations++;
+          return {
+            url: 'https://example.com/report.pdf',
+            status: 200,
+            ...(downloading
+              ? { download: true, text: 'Download started' }
+              : {}),
+          };
+        }
+        if (method === 'getDownloads')
+          return {
+            downloads: !downloading
+              ? []
+              : pending
+                ? [
+                    {
+                      filename: 'report.pdf',
+                      inProgress: true,
+                      receivedBytes: 10,
+                    },
+                  ]
+                : [{ filename: 'report.pdf', pdfDocumentId: 'downloaded-pdf' }],
+          };
+        if (method === 'readPdf')
+          return !downloading ||
+            (params as { documentId?: string }).documentId ===
+              'downloaded-pdf' ||
+            (params as { url?: string }).url === 'https://example.com/other.pdf'
+            ? {
+                documentId: 'downloaded-pdf',
+                pages: [{ page: 1, text: 'PDF evidence' }],
+              }
+            : new AgentErrorFrame({
+                message: 'PDF URL must use http or https',
+              });
+        return {};
+      });
+      const context = {
+        ...mockContext,
+        sessionId: `batch-pdf-${downloadState}`,
+      };
+      try {
+        const execute = getAgentExecute(srv.url);
+        const first = await execute(
+          {
+            commands: [
+              {
+                method: 'goto',
+                params: { url: 'https://example.com/report.pdf' },
+              },
+              {
+                method: 'readPdf',
+                params:
+                  downloadState === 'documentId'
+                    ? { documentId: 'downloaded-pdf' }
+                    : downloadState === 'otherUrl'
+                      ? { url: 'https://example.com/other.pdf' }
+                      : downloadState === 'inProgress'
+                        ? { url: 'https://example.com/report.pdf' }
+                        : {},
+              },
+            ],
+            keepSessionAlive: !deferred,
+          },
+          context,
+        );
+        const text = JSON.stringify(first);
+        if (!deferred) {
+          expect(text).to.include('PDF evidence');
+          expect(text).not.to.include('Deferred commands');
+          return;
+        }
+        expect(text).to.include('Deferred commands: readPdf');
+        expect(text).to.include('report.pdf');
+        expect(text).not.to.include('Browser session closed');
+        if (pending) expect(text).to.include('in progress');
+        else expect(text).to.include('downloaded-pdf');
+        const sessionId = /sessionId: (s:[a-f0-9-]+)/.exec(text)![1];
+        pending = false;
+        const files = await execute(
+          { method: 'getDownloads', sessionId },
+          context,
+        );
+        expect(JSON.stringify(files)).to.include('downloaded-pdf');
+        const read = await execute(
+          {
+            method: 'readPdf',
+            params: { documentId: 'downloaded-pdf' },
+            sessionId,
+          },
+          context,
+        );
+        expect(JSON.stringify(read)).to.include('PDF evidence');
+        expect(navigations).to.equal(1);
+      } finally {
+        clearSession(context.sessionId);
+        await srv.close();
+      }
+    });
+  }
+
   for (const documentId of ['downloaded-pdf', 'other-pdf']) {
     it(`only offers the retained PDF after a batch reads ${documentId}`, async () => {
       let polls = 0;
