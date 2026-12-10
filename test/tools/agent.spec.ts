@@ -3012,7 +3012,9 @@ describe('browserless_agent one-shot sessions', () => {
         downloading && !['documentId', 'otherUrl'].includes(downloadState);
       let pending = downloadState === 'inProgress';
       let navigations = 0;
+      const received: string[] = [];
       const srv = await makeRespondingServer((method, params) => {
+        received.push(method);
         if (method === 'goto') {
           navigations++;
           return {
@@ -3075,8 +3077,11 @@ describe('browserless_agent one-shot sessions', () => {
                         ? { url: 'https://example.com/report.pdf' }
                         : {},
               },
+              ...(deferred
+                ? [{ method: 'snapshot' }, { method: 'close' }]
+                : []),
             ],
-            keepSessionAlive: !deferred,
+            ...(!deferred ? { keepSessionAlive: true } : {}),
           },
           context,
         );
@@ -3086,7 +3091,9 @@ describe('browserless_agent one-shot sessions', () => {
           expect(text).not.to.include('Deferred commands');
           return;
         }
-        expect(text).to.include('Deferred commands: readPdf');
+        expect(text).to.include('Deferred commands: readPdf, snapshot, close');
+        expect(received).not.to.include('snapshot');
+        expect(received).not.to.include('close');
         expect(text).to.include('report.pdf');
         expect(text).not.to.include('Browser session closed');
         if (pending) expect(text).to.include('in progress');
