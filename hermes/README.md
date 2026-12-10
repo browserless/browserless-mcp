@@ -1,28 +1,24 @@
 # Browserless plugin for Hermes Agent
 
-Run [Hermes Agent](https://github.com/NousResearch/hermes-agent)'s browser tools on
+Run [Hermes Agent](https://github.com/NousResearch/hermes-agent)'s browser on
 [Browserless](https://browserless.io) cloud browsers: stealth mode, residential proxies, ad blocking and
 captcha solving, with no local Chrome needed.
 
-This is a Hermes **browser provider** plugin. Hermes keeps its own browser tools (navigate, snapshot, click,
-type, screenshot, …); the plugin supplies the browser they drive.
+This is a Hermes **browser provider** plugin. Hermes keeps its own browser tool (`browser_exec` in Hermes 1.0);
+the plugin supplies the browser it drives.
 
 ## Installation
 
-Requires Hermes Agent 0.21.6 or later.
+Requires Hermes Agent 0.21.6 or later. These steps are for Hermes 1.0; see
+[Hermes 0.x](#hermes-0x) if you haven't upgraded.
 
 ```bash
 hermes plugins install browserless/browserless-mcp/hermes --enable
 hermes config set browser.cloud_provider browserless
-hermes config set browser.backend off
 ```
 
-`browser.backend off` makes Hermes use its built-in browser tools (otherwise Browser Use mode takes over when
-`uvx` or `browser-use` is on your PATH). You can also pick **Browserless** under _Browser Automation_ in
-`hermes tools`.
-
-Hermes drives the browser with [agent-browser](https://www.npmjs.com/package/agent-browser). Install it with
-`npm install -g agent-browser`, or Hermes falls back to `npx`.
+You can also pick **Browserless** under _Browser Automation_ in `hermes tools`. There's nothing else to install:
+Hermes 1.0 drives the browser with its `browser_exec` tool, which runs on browser-harness, bundled with Hermes.
 
 Only install plugins from sources you trust. Start a new Hermes session after installation.
 
@@ -38,10 +34,22 @@ BROWSERLESS_TOKEN=your-token
 ## Try it
 
 ```bash
-hermes -t browser -z 'Open https://news.ycombinator.com and tell me the top 3 story titles'
+hermes -t browser,terminal -z 'Open https://news.ycombinator.com and tell me the top 3 story titles'
 ```
 
-`-t browser` makes Hermes use its browser tools (and so Browserless) rather than its web search/extract tools.
+`-t browser,terminal` makes Hermes use its browser tool (and so Browserless) rather than its web search/extract
+tools. Include `terminal`: Hermes 1.0 only offers `browser_exec` when the `terminal` toolset is on.
+
+### Hermes 0.x
+
+Hermes before 1.0 has separate browser tools (navigate, snapshot, click, …) driven by
+[agent-browser](https://www.npmjs.com/package/agent-browser). Also run
+`hermes config set browser.backend off` (otherwise Browser Use mode takes over when `uvx` or `browser-use` is
+on your PATH), install agent-browser with `npm install -g agent-browser` (or Hermes falls back to `npx`), and
+use `-t browser` in the example above.
+
+When you upgrade to Hermes 1.0, the plugin and its settings carry over. Hermes drops `browser.backend` with a
+one-time notice, and agent-browser is no longer used.
 
 ## Settings
 
@@ -67,9 +75,9 @@ Set these in `~/.hermes/.env` or the environment.
 ## How it works
 
 For each Hermes browser task the plugin starts one Browserless browser and a small local CDP multiplexer
-(`ws://127.0.0.1:<random port>/devtools/browser/<secret>`). Hermes connects its clients (the agent-browser
-daemon and its CDP supervisor) to that local address, and they all share a single connection to Browserless.
-Your token is sent only to Browserless; Hermes' own clients never see it.
+(`ws://127.0.0.1:<random port>/devtools/browser/<secret>`). Hermes connects its clients (`browser_exec`'s
+browser-harness, or the agent-browser daemon in Hermes 0.x, plus its CDP supervisor) to that local address, and
+they all share a single connection to Browserless. Your token is sent only to Browserless; Hermes' own clients never see it.
 
 The local listener accepts CDP commands up to 16 MiB per WebSocket message (UTF-8 bytes for text,
 including all fragments), with compression disabled. Larger commands close only the sending client's
@@ -106,7 +114,8 @@ a local browser**. Set `BROWSERLESS_MUX_LOG=/tmp/browserless.log` and check it:
 - `create_session ... upstream=reconnect options=stealth` means Browserless is in use;
 - `create_session ... FAILED: <reason>` explains why it isn't.
 
-To test the plugin without an LLM, run the smoke test with the Python interpreter of your Hermes install:
+To test the plugin without an LLM on Hermes 0.x, run the smoke test with the Python interpreter of your Hermes
+install (it imports Hermes 0.x browser modules and doesn't run on 1.0 yet):
 
 ```bash
 BROWSERLESS_TOKEN=your-token HERMES_HOME=~/.hermes /path/to/hermes/venv/bin/python hermes/scripts/smoke_test.py --drop-upstream
