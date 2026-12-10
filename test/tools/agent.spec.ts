@@ -236,6 +236,11 @@ describe('agent secret-capture preflight', () => {
           method: 'loadSecret',
           params: { ref: 'op://v/i/password', selector: '#password' },
         },
+        { method: 'findSecrets', params: { query: 'example' } },
+        {
+          method: 'updateSecret',
+          params: { vaultId: 'v', itemId: 'i', title: 't' },
+        },
         {
           method: 'saveSecret',
           params: {
@@ -409,6 +414,23 @@ describe('formatAgentCommandLog', () => {
     }
     expect(params.website).to.equal(website);
     expect(params.password).to.equal('synthetic-password');
+  });
+
+  it('redacts updateSecret password and website independently of length', () => {
+    for (const password of ['x', 'x'.repeat(64)]) {
+      const message = formatAgentCommandLog({
+        method: 'updateSecret',
+        params: {
+          vaultId: 'v',
+          itemId: 'i',
+          password,
+          website: 'https://example.test/?token=fixture',
+        },
+      });
+      expect(message).to.equal(
+        'agent: updateSecret {"vaultId":"v","itemId":"i","password":"[REDACTED]","website":"[REDACTED]"}',
+      );
+    }
   });
 
   it('leaves non-saveSecret command parameters unchanged', () => {
@@ -4345,6 +4367,33 @@ describe('browserless_agent retry-guard (runCommands)', () => {
 
   afterEach(() => sinon.restore());
 
+  for (const [method, params] of [
+    ['updateSecret', { vaultId: 'v', password: 'synthetic-password' }],
+    ['findSecrets', { query: '   ' }],
+    ['findSecrets', { query: 'example', limit: 51 }],
+  ] as const) {
+    it(`rejects invalid single ${method} params before connecting`, async () => {
+      const srv = await makeRespondingServer(() => ({ ok: true }));
+      try {
+        const execute = getAgentExecute(srv.url);
+        let failure: unknown;
+        try {
+          await execute(
+            { method, params },
+            ctx(`single-command-validation-${JSON.stringify(params)}`),
+          );
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).to.be.instanceOf(UserError);
+        expect((failure as { code?: string }).code).to.equal('INVALID_PARAMS');
+        expect(srv.hits()).to.equal(0);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
   it('rejects an incomplete single saveSecret before connecting', async () => {
     const srv = await makeRespondingServer(() => ({ ok: true }));
     try {
@@ -4373,11 +4422,18 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
-  for (const failingMethod of ['saveSecret', 'click']) {
-    it(`does not replay a vault write after ${failingMethod} fails`, async () => {
+  for (const [writeMethod, failingMethod, loseReply] of [
+    ['saveSecret', 'saveSecret'],
+    ['saveSecret', 'click'],
+    ['updateSecret', 'click'],
+    ['saveSecret', 'saveSecret', true],
+    ['updateSecret', 'updateSecret', true],
+  ] as const) {
+    it(`does not replay ${writeMethod} after ${failingMethod} ${loseReply ? 'loses its reply' : 'fails'}`, async () => {
       let saves = 0;
-      const srv = await makeRespondingServer((method) => {
-        if (method === 'saveSecret') saves++;
+      const srv = await makeRespondingServer((method, _params, ws) => {
+        if (method === writeMethod) saves++;
+        if (method === failingMethod && loseReply) return ws.terminate();
         return method === failingMethod
           ? new AgentErrorFrame({ code: 'BROWSER_CRASHED', message: 'crashed' })
           : { ok: true, ref: 'op://vault/item/password' };
@@ -4390,18 +4446,25 @@ describe('browserless_agent retry-guard (runCommands)', () => {
             {
               commands: [
                 {
-                  method: 'saveSecret',
-                  params: {
-                    vault: 'Automation',
-                    title: 'Login',
-                    username: 'test@example.com',
-                    password: 'synthetic-password',
-                  },
+                  method: writeMethod,
+                  params:
+                    writeMethod === 'updateSecret'
+                      ? {
+                          vaultId: 'v',
+                          itemId: 'i',
+                          password: 'synthetic-password',
+                        }
+                      : {
+                          vault: 'Automation',
+                          title: 'Login',
+                          username: 'test@example.com',
+                          password: 'synthetic-password',
+                        },
                 },
                 { method: 'click', params: { selector: '#next' } },
               ],
             },
-            ctx(`save-no-retry-${failingMethod}`),
+            ctx(`${writeMethod}-no-retry-${failingMethod}`),
           );
         } catch (error) {
           failure = error;
@@ -4409,6 +4472,57 @@ describe('browserless_agent retry-guard (runCommands)', () => {
         expect(failure).to.be.instanceOf(UserError);
         expect(saves).to.equal(1);
         expect(srv.hits()).to.equal(1);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  for (const supported of [false, true]) {
+    it(`dispatches a duplicate-protected save only when supported (${supported})`, async () => {
+      sinon.stub(globalThis, 'fetch').resolves(
+        new Response(
+          JSON.stringify({
+            version: 1,
+            route: '/chromium/agent',
+            capabilities: supported
+              ? { 'save-secret-reject-duplicate': { available: true } }
+              : {},
+          }),
+        ),
+      );
+      const methods: string[] = [];
+      const srv = await makeRespondingServer((method) => {
+        methods.push(method);
+        return { ok: true, ref: 'op://v/i/password' };
+      });
+      try {
+        const result = getAgentExecute(srv.url)(
+          {
+            method: 'saveSecret',
+            params: {
+              title: 'Login',
+              username: 'u',
+              password: 'fixture',
+              rejectDuplicate: true,
+            },
+          },
+          ctx(`duplicate-support-${supported}`),
+        );
+        if (supported) await result;
+        else {
+          const failure = await Promise.resolve(result).catch(
+            (error: unknown) => error,
+          );
+          expect(failure).to.be.instanceOf(UserError);
+          expect((failure as Error).message).to.include(
+            'save-secret-reject-duplicate',
+          );
+        }
+        expect(srv.hits()).to.equal(supported ? 1 : 0);
+        expect(
+          methods.filter((method) => method.startsWith('saveSecret')),
+        ).to.deep.equal(supported ? ['saveSecretRejectDuplicate'] : []);
       } finally {
         await srv.close();
       }

@@ -268,6 +268,17 @@ describe('skills/registry', () => {
     expect(login).to.include('it may follow `clearSecrets`');
     expect(login).not.to.include('`clearSecrets` and before any `close`');
   });
+
+  it('preserves existing vault passwords during registration', () => {
+    const body = renderSkill('autonomous-registration', false);
+    expect(body).not.to.include('`updateSecret`');
+    expect(body).to.match(
+      /Write it to the vault first[^\n]*rejectDuplicate: true/,
+    );
+    expect(body).to.match(
+      /ItemExists[^\n]*separate item[^\n]*STOP this turn[^\n]*rejectDuplicate: true/,
+    );
+  });
 });
 
 describe('skills/isCloudApi', () => {
