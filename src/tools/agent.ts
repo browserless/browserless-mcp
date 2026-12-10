@@ -571,10 +571,15 @@ export const formatDownloads = async (
       lines.push(`- ${describeInProgressDownload(d)}`);
       continue;
     }
-    const record = await persistDownload(d, opts.token, opts.sessionId);
-    lines.push(
-      `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
-    );
+    try {
+      const record = await persistDownload(d, opts.token, opts.sessionId);
+      lines.push(
+        `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
+      );
+    } catch {
+      // A drained invalid file must not hide handles for the other files.
+      lines.push(`- ${d.filename ?? 'unknown'}: download persistence failed.`);
+    }
     if (
       !opts.compliant &&
       d.pdfDocumentId &&
@@ -1905,6 +1910,10 @@ export const runAgentCommands = async (
 
       if (resp.error) {
         const err = resp.error;
+        // Navigation may capture a new PDF even when it reports a timeout.
+        if (MEDIA_URL_CHANGING_METHODS.has(cmd.method))
+          for (const download of completedDownloads)
+            delete download.pdfDocumentId;
         const fatal = !!err.code && FATAL_CODES.has(err.code);
         if (fatal) {
           destroySession(

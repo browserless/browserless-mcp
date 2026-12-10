@@ -2753,6 +2753,125 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  it('invalidates earlier PDF guidance when navigation times out after capturing another PDF', async () => {
+    let polls = 0;
+    const srv = await makeRespondingServer((method) => {
+      if (method === 'goto')
+        return new AgentErrorFrame({
+          code: 'NAVIGATION_TIMEOUT',
+          message: 'navigation fixture timeout',
+        });
+      return {
+        downloads: [
+          ++polls === 1
+            ? { filename: 'old.pdf', pdfDocumentId: 'expired-pdf-a' }
+            : { filename: 'new.pdf', pdfDocumentId: 'retained-pdf-b' },
+        ],
+      };
+    });
+    try {
+      let failure: unknown;
+      try {
+        await getAgentExecute(srv.url)(
+          {
+            commands: [
+              { method: 'getDownloads' },
+              {
+                method: 'goto',
+                params: { url: 'https://example.com/new.pdf' },
+              },
+            ],
+            keepSessionAlive: true,
+          },
+          mockContext,
+        );
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).to.be.instanceOf(UserError);
+      expect(String(failure)).to.include('navigation fixture timeout');
+      expect(String(failure)).to.include('old.pdf');
+      expect(String(failure)).to.include('retained-pdf-b');
+      expect(String(failure)).not.to.include('expired-pdf-a');
+      expect(polls).to.equal(2);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  for (const phase of ['earlier', 'recovery']) {
+    it(`preserves valid ${phase} download handles around a persistence failure after navigation timeout`, async () => {
+      let polls = 0;
+      const handles: string[] = [];
+      const srv = await makeRespondingServer((method) => {
+        if (method === 'goto')
+          return new AgentErrorFrame({
+            code: 'NAVIGATION_TIMEOUT',
+            message: 'navigation fixture timeout',
+          });
+        return {
+          downloads:
+            ++polls === (phase === 'earlier' ? 1 : 2)
+              ? ['first.txt', 'invalid\u0000.txt', 'last.txt'].map(
+                  (filename) => ({
+                    filename,
+                    mimeType: 'text/plain',
+                    data: Buffer.from('download fixture bytes').toString(
+                      'base64',
+                    ),
+                  }),
+                )
+              : [],
+        };
+      });
+      try {
+        let failure: unknown;
+        try {
+          await getAgentExecute(srv.url, 'httpStream')(
+            {
+              commands: [
+                { method: 'getDownloads' },
+                { method: 'goto', params: { url: 'https://example.com/file' } },
+              ],
+              keepSessionAlive: true,
+            },
+            mockContext,
+          );
+        } catch (error) {
+          failure = error;
+        }
+        const message = String(failure);
+        handles.push(
+          ...(message.match(/browserless-download:\/\/[a-f0-9]+/g) ?? []),
+        );
+        expect(failure).to.be.instanceOf(UserError);
+        expect(message).to.include('navigation fixture timeout');
+        expect(handles).to.have.length(2);
+        expect(new Set(handles).size).to.equal(2);
+        expect(
+          handles.map(
+            (handle) =>
+              getDownload(handle, downloadOwner('test-token'))?.filename,
+          ),
+        ).to.deep.equal(['first.txt', 'last.txt']);
+        for (const handle of handles) {
+          const record = getDownload(handle, downloadOwner('test-token'))!;
+          expect(await fsReadFile(record.path, 'utf8')).to.equal(
+            'download fixture bytes',
+          );
+        }
+        expect(message).not.to.include(
+          Buffer.from('download fixture bytes').toString('base64'),
+        );
+        expect(polls).to.equal(2);
+      } finally {
+        for (const handle of handles)
+          consumeDownload(handle, downloadOwner('test-token'));
+        await srv.close();
+      }
+    });
+  }
+
   for (const documentId of ['downloaded-pdf', 'other-pdf']) {
     it(`only offers the retained PDF after a batch reads ${documentId}`, async () => {
       let polls = 0;
