@@ -55,7 +55,7 @@ Anything missing → `FORM_NOT_FOUND` (say what's missing).
 
 ## Submit
 
-One batched call (type username, type password, click submit) with Gate-2 values → `waitForNavigation` (10000ms) or `waitForResponse` on `*`. Both time out → verify anyway (page may update in place). Re-snapshot only when capture protection is not armed. **Never retype the same credentials to retry** — caller's call. For `loadSecret`, unless you narrowed a fill selector, keep the batch as fill → click submit → `waitForNavigation`. Navigation and response waits are allowed while armed, but navigation alone does not unlock snapshots. A completed redirect does not require a signed-in marker before checking removal; it is eligibility for the safe-clear checks below, not proof of clearance or login success. After a completed redirect and successful safe-clear checks, explicitly send `{ method: "clearSecrets" }`, request a fresh snapshot of the destination, and apply Verify success (including challenge/error handling).
+One batched call (type username, type password, click submit) with Gate-2 values → `waitForNavigation` (10000ms) or `waitForResponse` on `*`. Both time out → verify anyway (page may update in place). Re-snapshot only when capture protection is not armed. **Never retry the same credentials after a failed submit** — caller's call. For `loadSecret`, unless you narrowed a fill selector, keep the batch as fill → click submit → `waitForNavigation`. Navigation and response waits are allowed while armed, but navigation alone does not unlock snapshots. A completed redirect does not require a signed-in marker before checking removal; it is eligibility for the safe-clear checks below, not proof of clearance or login success. After a completed redirect and successful safe-clear checks, explicitly send `{ method: "clearSecrets" }`, request a fresh snapshot of the destination, and apply Verify success (including challenge/error handling).
 
 For a form that shows the password field upfront, narrow a bare tag-and-type fill selector with the field's snapshot `autocomplete` value if it contains only letters, digits, hyphens, and spaces. If any selector is narrowed, send one `loadSecret` per call with no other commands and check each result. If a narrowed fill fails, retry it once with the original selector, also alone. Submit separately only after all fills return `ok: true`. Leave the identifier-first flow and its selectors unchanged.
 
@@ -133,7 +133,7 @@ Only when your instructions or the task ask for a machine-readable final result 
 
 - Log in just because a form is visible — gates first.
 - Re-authenticate to fix an apparent logout before confirming you passed `profile`/`proxy` (Gate 0).
-- Use credentials whose names don't unambiguously belong to this site; guess among plausible pairs (→ `MISSING_CONTEXT`); or retry the same credentials after failure.
+- Use credentials whose names don't unambiguously belong to this site; guess among plausible pairs (→ `MISSING_CONTEXT`); or retry the same credentials after a failed submit.
 - Try SSO buttons unless the task names that provider.
 - `evaluate` to set input `value` — use `type` so real keystrokes fire.
 - Leak credentials into narration, errors, or non-`type.params.text` fields.
