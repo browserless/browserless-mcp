@@ -124,8 +124,12 @@ describe('browserless_function tool', () => {
           (error: unknown) => error,
         );
       expect(err).to.be.instanceOf(UserError);
+      const guidance =
+        status === 429
+          ? '\n\nUpgrade your Browserless plan for higher limits: https://www.browserless.io/pricing'
+          : '';
       expect((err as Error).message).to.equal(
-        `Function execution failed (status ${status}): secret-body`,
+        `Function execution failed (status ${status}): secret-body${guidance}`,
       );
       expect(fire.calledOnce).to.be.true;
       const props = fire.firstCall.args[2];
