@@ -112,6 +112,11 @@ export function registerPdfTool(
           );
         }
       }
+      // No link and no attachment would be a successful reply with no PDF.
+      if (!attach && !pointer)
+        throw new UserError(
+          `The PDF is ${megabytes(body.length)} MB, too large to attach, and this server has no public address for file links. Set MCP_BASE_URL to the server's https address.`,
+        );
       if (!attach)
         lines.push(
           `The file is ${megabytes(body.length)} MB, too large to attach to this reply.${pointer ?? ''}`,

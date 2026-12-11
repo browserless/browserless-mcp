@@ -196,6 +196,23 @@ describe('file-link store', () => {
     assert.ok(await store.put('a', file(10)));
   });
 
+  it('S8b keeps the reservation while a failed write cannot be removed', async () => {
+    const store = create({ maxBytes: 10 });
+    const made = sinon.spy(fs, 'mkdir');
+    sinon.stub(fs, 'writeFile').rejects(new Error('disk full'));
+    sinon.stub(fs, 'rm').rejects(new Error('busy'));
+    syncBuiltinESMExports();
+    assert.equal(await store.put('a', file(10)), undefined);
+    const directory = made
+      .getCalls()
+      .map((call) => String(call.args[0]))
+      .find((path) => basename(path).startsWith(`${process.pid}-file_`));
+    sinon.restore();
+    syncBuiltinESMExports();
+    assert.equal(await store.put('a', file(1)), undefined);
+    if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
   it('S9 removes own-process and exited-process file directories on first use', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'file-link-startup-'));
     try {

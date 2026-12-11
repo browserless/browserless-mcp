@@ -201,15 +201,17 @@ describe('browserless_pdf tool', () => {
     expect(content[0].text).to.contain('Use the link above.');
   });
 
-  it('P7 says the file is too large without pointing at a missing link', async () => {
+  it('P7 refuses a PDF too large to attach when the server has no public address', async () => {
     respond(pdfBytes(PDF_ATTACH_MAX_BYTES + 1));
-    const { content } = await register({
+    const error = await register({
       mcpBaseUrl: 'http://example.com',
-    }).call({ url: 'https://example.com' });
-    expect(content).to.have.length(1);
-    expect(content[0].text).to.contain('too large to attach');
-    expect(content[0].text).not.to.match(CAP);
-    expect(content[0].text).not.to.contain('Use the link above');
+    })
+      .call({ url: 'https://example.com' })
+      .catch((e: unknown) => e);
+    expect(error).to.be.instanceOf(UserError);
+    expect((error as Error).message).to.equal(
+      "The PDF is 1.0 MB, too large to attach, and this server has no public address for file links. Set MCP_BASE_URL to the server's https address.",
+    );
   });
 
   it('P8 attaches the file without a link when the server has no public address', async () => {

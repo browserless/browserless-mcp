@@ -638,8 +638,15 @@ export class FileLinkStore {
       await mkdir(directory, { mode: 0o700 });
       await writeFile(path, file.body, { mode: 0o600, flag: 'wx' });
     } catch {
-      this.bytes -= size;
-      await rm(directory, { recursive: true, force: true }).catch(() => {});
+      // Like drop(), hold the reservation until the partial file is gone.
+      await rm(directory, { recursive: true, force: true }).then(
+        () => {
+          this.bytes -= size;
+        },
+        () => {
+          /* Keep failed-deletion bytes reserved until restart cleanup. */
+        },
+      );
       return undefined;
     } finally {
       this.pending--;
