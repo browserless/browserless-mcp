@@ -61,6 +61,8 @@ const node = (tag, className, text) => {
   return element;
 };
 
+const PERFORMANCE_POLL_MS = 2000;
+
 function mountPerformanceAudit(root, rawPayload, app, onResult) {
   const pending = PerformancePendingSchema.parse(rawPayload);
   const controller = new AbortController();
@@ -71,72 +73,63 @@ function mountPerformanceAudit(root, rawPayload, app, onResult) {
   cancel.textContent = 'Cancel audit';
   cancel.dataset.role = 'cancel-audit';
   root.querySelector('.perf-preview').append(cancel);
+  const fail = (text) =>
+    onResult({ isError: true, content: [{ type: 'text', text }] });
   cancel.addEventListener(
     'click',
     () => {
       controller.abort();
-      onResult({
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text: 'Performance audit was cancelled.',
-          },
-        ],
-      });
+      fail('Performance audit was cancelled.');
     },
     { signal: controller.signal },
   );
-  // A separate task lets the shell render before starting the long request.
-  const timer = setTimeout(async () => {
+  const deadline = Date.now() + pending.requestTimeoutMs;
+  let timer;
+  const poll = async () => {
     try {
       const result = await app.callServerTool(
         {
-          name: 'browserless_performance_run',
+          name: 'browserless_performance_result',
           arguments: { auditRef: pending.auditRef },
         },
-        { signal: controller.signal, timeout: pending.requestTimeoutMs },
+        { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
-      if (!result.isError) {
-        const report = PerformanceViewSchema.parse(result.structuredContent);
-        void app
-          .updateModelContext({
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  auditRef: pending.auditRef,
-                  ...report,
-                  url: previewPerformanceInput({ url: report.url }).target,
-                }),
-              },
-            ],
-          })
-          .catch(() => {
-            /* Completed results remain readable through browserless_performance_result. */
-          });
-        onResult({
-          ...result,
-          _meta: { ...result._meta, auditRef: pending.auditRef },
-        });
+      if (result.isError) return onResult(result);
+      if (!result.structuredContent) {
+        if (Date.now() >= deadline)
+          return fail('The performance audit did not finish in time.');
+        timer = setTimeout(poll, PERFORMANCE_POLL_MS);
         return;
       }
-      onResult(result);
+      const report = PerformanceViewSchema.parse(result.structuredContent);
+      void app
+        .updateModelContext({
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                auditRef: pending.auditRef,
+                ...report,
+                url: previewPerformanceInput({ url: report.url }).target,
+              }),
+            },
+          ],
+        })
+        .catch(() => {
+          /* Completed results remain readable through browserless_performance_result. */
+        });
+      onResult({
+        ...result,
+        _meta: { ...result._meta, auditRef: pending.auditRef },
+      });
     } catch (error) {
       if (controller.signal.aborted) return;
-      onResult({
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text:
-              error.message || 'The performance audit could not be completed.',
-          },
-        ],
-      });
+      fail(error.message || 'The performance audit could not be completed.');
     }
-  }, 0);
+  };
+  // A separate task lets the shell render before the first read.
+  timer = setTimeout(poll, 0);
   return {
     acceptResult(result) {
       return (

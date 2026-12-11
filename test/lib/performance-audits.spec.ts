@@ -5,71 +5,82 @@ import {
   PERFORMANCE_AUDIT_TTL_MS,
 } from '../../src/lib/performance-audits.js';
 
-describe('prepared performance audits', () => {
+const params = { url: 'https://example.com' };
+const never = () => new Promise<never>(() => {});
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('server-started performance audits', () => {
+  it('starts after returning and retains the result for its owner', async () => {
+    const audits = new PerformanceAudits();
+    const execute = sinon.stub().resolves({ content: [] });
+    const ref = audits.start(params, 'alice', execute);
+    expect(execute.callCount).to.equal(0);
+    expect(audits.read(ref, 'alice')).to.equal(undefined);
+    await settle();
+    expect(execute.callCount).to.equal(1);
+    expect(execute.firstCall.args[0]).to.deep.equal(params);
+    expect(audits.read(ref, 'alice')).to.deep.equal({ content: [] });
+    expect(() => audits.read(ref, 'bob')).to.throw('unavailable');
+  });
+
+  it('retains failures, including synchronous throws, without rejecting unhandled', async () => {
+    const audits = new PerformanceAudits();
+    const rejected = audits.start(params, 'alice', () =>
+      Promise.reject(new Error('Audit backend unavailable')),
+    );
+    const thrown = audits.start(params, 'alice', () => {
+      throw new Error('Synchronous failure');
+    });
+    await settle();
+    expect(() => audits.read(rejected, 'alice')).to.throw(
+      'Audit backend unavailable',
+    );
+    expect(() => audits.read(thrown, 'alice')).to.throw('Synchronous failure');
+  });
+
+  it('rejects oversized reports', async () => {
+    const audits = new PerformanceAudits();
+    const ref = audits.start(params, 'alice', async () => ({
+      content: [{ type: 'text', text: 'x'.repeat(1024 * 1024) }],
+    }));
+    await settle();
+    expect(() => audits.read(ref, 'alice')).to.throw('size limit');
+  });
+
   it('evicts old completed results instead of blocking new audits', async () => {
     const audits = new PerformanceAudits();
-    const first = audits.prepare({ url: 'https://example.com' }, 'alice');
-    await audits.run(first, 'alice', undefined, async () => ({ content: [] }));
-    for (let i = 1; i < 16; i++)
-      audits.prepare({ url: 'https://example.com' }, 'alice');
-    expect(() =>
-      audits.prepare({ url: 'https://example.com' }, 'alice'),
-    ).not.to.throw();
+    const first = audits.start(params, 'alice', async () => ({ content: [] }));
+    await settle();
+    for (let i = 1; i < 16; i++) audits.start(params, 'alice', never);
+    expect(() => audits.start(params, 'alice', never)).not.to.throw();
     expect(() => audits.read(first, 'alice')).to.throw('unavailable');
   });
-  it('binds references to owners, expires them, and bounds retained input', async () => {
+
+  it('bounds running audits and input, and aborts expired audits', async () => {
     const clock = sinon.useFakeTimers();
     try {
       const audits = new PerformanceAudits();
-      const params = { url: 'https://example.com' };
-      const ref = audits.prepare(params, 'alice');
-      expect(() => audits.read(ref, 'bob')).to.throw('unavailable');
+      let signal!: AbortSignal;
+      const ref = audits.start(params, 'alice', (_params, s) => {
+        signal = s;
+        return never();
+      });
+      await clock.tickAsync(0);
       expect(() =>
-        audits.run(ref, 'bob', undefined, async () => ({ content: [] })),
-      ).to.throw('unavailable');
-      expect(() =>
-        audits.prepare(
+        audits.start(
           { ...params, config: { value: 'x'.repeat(65536) } },
           'alice',
+          never,
         ),
       ).to.throw('size limit');
-      for (let i = 1; i < 16; i++) audits.prepare(params, 'alice');
-      expect(() => audits.prepare(params, 'alice')).to.throw('Too many');
+      for (let i = 1; i < 16; i++) audits.start(params, 'alice', never);
+      expect(() => audits.start(params, 'alice', never)).to.throw('Too many');
       await clock.tickAsync(PERFORMANCE_AUDIT_TTL_MS);
+      expect(signal.aborted).to.equal(true);
       expect(() => audits.read(ref, 'alice')).to.throw('expired');
-      expect(() => audits.prepare(params, 'alice')).not.to.throw();
+      expect(() => audits.start(params, 'alice', never)).not.to.throw();
     } finally {
       clock.restore();
     }
-  });
-
-  it('propagates cancellation and retains the failure instead of running again', async () => {
-    const audits = new PerformanceAudits();
-    const ref = audits.prepare({ url: 'https://example.com' }, 'alice');
-    const controller = new AbortController();
-    const execute = sinon
-      .stub()
-      .callsFake(
-        (_params, signal: AbortSignal) =>
-          new Promise((_resolve, reject) =>
-            signal.addEventListener(
-              'abort',
-              () => reject(new Error('Audit cancelled')),
-              { once: true },
-            ),
-          ),
-      );
-    const result = audits
-      .run(ref, 'alice', controller.signal, execute)
-      .catch((error) => error);
-    await Promise.resolve();
-    controller.abort();
-    expect((await result).message).to.equal('Audit cancelled');
-    expect(() => audits.read(ref, 'alice')).to.throw('Audit cancelled');
-    const repeated = await audits
-      .run(ref, 'alice', undefined, execute)
-      .catch((error) => error);
-    expect(repeated.message).to.equal('Audit cancelled');
-    expect(execute.callCount).to.equal(1);
   });
 });

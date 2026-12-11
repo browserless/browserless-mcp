@@ -99,11 +99,12 @@ describe('performance scorecard over real MCP HTTP', () => {
           ui: { resourceUri: PERFORMANCE_URI },
           'openai/outputTemplate': PERFORMANCE_URI,
         });
-        if (compliant) expect(tools).to.have.length(7);
-        expect(
-          tools.find((tool) => tool.name === 'browserless_performance_run')!
-            ._meta,
-        ).to.deep.include({ ui: { visibility: ['app'] } });
+        if (compliant) expect(tools).to.have.length(6);
+        // Hosts such as Codex refuse widget calls to app-only tools.
+        for (const tool of tools.filter((tool) =>
+          tool.name.startsWith('browserless_performance'),
+        ))
+          expect(JSON.stringify(tool._meta ?? {})).not.to.include('visibility');
         const resource = (await ui.readResource({ uri: PERFORMANCE_URI }))
           .contents[0];
         expect(resource.mimeType).to.equal('text/html;profile=mcp-app');
@@ -119,36 +120,28 @@ describe('performance scorecard over real MCP HTTP', () => {
           arguments: args,
         });
         const pending = PerformancePendingSchema.parse(shell.structuredContent);
-        expect(calls).to.equal(0);
-        const foreign = await connect(true, 'another-token');
-        for (const name of [
-          'browserless_performance_run',
-          'browserless_performance_result',
-        ]) {
-          const denied = await foreign.callTool({
-            name,
+        await backendStarted;
+        expect(calls).to.equal(1);
+        const read = () =>
+          ui.callTool({
+            name: 'browserless_performance_result',
             arguments: { auditRef: pending.auditRef },
           });
-          expect(denied.isError).to.equal(true);
-        }
-        expect(calls).to.equal(0);
-        const completion = ui.callTool({
-          name: 'browserless_performance_run',
-          arguments: { auditRef: pending.auditRef },
-        });
-        await backendStarted;
-        const duplicate = ui.callTool({
-          name: 'browserless_performance_run',
-          arguments: { auditRef: pending.auditRef },
-        });
-        const waiting = await ui.callTool({
+        const foreign = await connect(true, 'another-token');
+        const denied = await foreign.callTool({
           name: 'browserless_performance_result',
           arguments: { auditRef: pending.auditRef },
         });
+        expect(denied.isError).to.equal(true);
+        const waiting = await read();
+        expect(waiting).not.to.have.property('structuredContent');
         expect(JSON.stringify(waiting)).to.include('still pending');
         release();
-        const visual = await completion;
-        expect(await duplicate).to.deep.equal(visual);
+        let visual = waiting;
+        while (!visual.structuredContent) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          visual = await read();
+        }
         expect(visual.isError).not.to.equal(true);
         const summary = PerformanceViewSchema.parse(visual.structuredContent);
         expect(summary.categories.map((category) => category.id)).to.deep.equal(
@@ -156,11 +149,7 @@ describe('performance scorecard over real MCP HTTP', () => {
         );
         expect(summary.metrics).to.deep.equal([]);
         expect(calls).to.equal(1);
-        const retained = await ui.callTool({
-          name: 'browserless_performance_result',
-          arguments: { auditRef: pending.auditRef },
-        });
-        expect(retained).to.deep.equal(visual);
+        expect(await read()).to.deep.equal(visual);
         expect(calls).to.equal(1);
         const legacy = await connect(false);
         const plain = await legacy.callTool({
@@ -199,7 +188,6 @@ describe('performance scorecard over real MCP HTTP', () => {
           expect(JSON.stringify(privateInput)).not.to.match(
             /password|QUERY_SECRET|FRAGMENT_SECRET|PRIVATE_PROFILE|CONFIG_SECRET/,
           );
-          expect(calls).to.equal(2);
         }
       } finally {
         release();
