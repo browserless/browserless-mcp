@@ -69,7 +69,10 @@ describe('full agent prompt consistency', () => {
 
   it('allows only the original-selector fill fallback without a new snapshot', () => {
     expect(section('Rules')).to.include(
-      'Re-snapshot before retries, except retry a failed narrowed `loadSecret` once, alone, with its grounded original selector.',
+      'Re-snapshot before retries, except retry a failed narrowed `loadSecret` once, alone, with its grounded original selector if session and page are unchanged.',
+    );
+    expect(section('Rules')).to.include(
+      'On `SESSION_LOST`, re-goto and snapshot.',
     );
   });
 

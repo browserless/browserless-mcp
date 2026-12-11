@@ -31,7 +31,7 @@ Set \`rationale\` on every call: a progress label of 50 characters or fewer, in 
 3. When a read needs an agent session, batch \`goto\` and a selector-free whole-page \`text\` or \`html\` read, or end on \`snapshot\`. If you need a targeted \`evaluate\` afterward, set \`keepSessionAlive: true\` on the first call and send it in a second call.
 4. **Until you snapshot a page you cannot click, type, select, hover or check** — snapshot first.
 5. Order a batch: optional \`goto\` first, then known actions (\`type\`, \`hover\`, \`scroll\`, \`select\`, \`checkbox\`, read-only \`evaluate\`), then **at most one page-changing command** (e.g. \`click\` or a second \`goto\`), followed only by \`wait*\` and one final read for page work. Example: with both controls visible in the snapshot, batch \`type\` in the form and \`click\` submit.
-6. Snapshots go stale after \`click\`, \`goto\`, \`select\`, navigation or page changes. **A click that reveals new controls needs a fresh snapshot before you use them** — do not batch the follow-up click. Re-snapshot before retries, except retry a failed narrowed \`loadSecret\` once, alone, with its grounded original selector.
+6. A click that reveals new controls needs a fresh snapshot. Navigation, \`select\` and page changes also invalidate snapshots. Re-snapshot before retries, except retry a failed narrowed \`loadSecret\` once, alone, with its grounded original selector if session and page are unchanged. On \`SESSION_LOST\`, re-goto and snapshot.
 
 ## Session lifetime and close
 Sessions are **one-shot by default**: the browser closes after the batch and download drain. Decide on your FIRST call:
