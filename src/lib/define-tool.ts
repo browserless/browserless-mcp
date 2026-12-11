@@ -36,6 +36,7 @@ import {
 } from './session-reaper.js';
 import { recordToolRequest, noteAccountRequest } from './metrics-recorders.js';
 import { FEEDBACK_HINT, FEEDBACK_TOOL_NAME } from './feedback-hint.js';
+import { accountLimitGuidance } from './account-limit-guidance.js';
 
 /**
  * Minimal log surface tools use. Tools only call the level methods with a
@@ -448,14 +449,15 @@ export function defineTool<P, R>(
               )
             : err;
 
+        const declared = def.failureStatus;
+        const status =
+          declared &&
+          resultProps?.ok === false &&
+          typeof resultProps.status_code === 'number'
+            ? resultProps.status_code
+            : undefined;
+
         if (!fired) {
-          const declared = def.failureStatus;
-          const status =
-            declared &&
-            resultProps?.ok === false &&
-            typeof resultProps.status_code === 'number'
-              ? resultProps.status_code
-              : undefined;
           const details =
             !declared || status === undefined
               ? failureDetails(
@@ -498,12 +500,20 @@ export function defineTool<P, R>(
           error.message += FEEDBACK_HINT;
         }
 
-        if (
-          config.complianceMode &&
-          error instanceof Error &&
-          isAccountLimitMessage(error.message)
-        ) {
-          throw new UserError(ACCOUNT_LIMIT_MESSAGE);
+        if (error instanceof Error) {
+          const guidance = accountLimitGuidance(
+            ('apiStatus' in error ? error.apiStatus : undefined) ??
+              (declared?.origin === 'api' ? status : undefined),
+            'apiCode' in error ? error.apiCode : undefined,
+            'apiDetail' in error && typeof error.apiDetail === 'string'
+              ? error.apiDetail
+              : error.message,
+          );
+          const hint = guidance ? `\n\n${guidance}` : '';
+          if (config.complianceMode && isAccountLimitMessage(error.message)) {
+            throw new UserError(ACCOUNT_LIMIT_MESSAGE + hint);
+          }
+          error.message += hint;
         }
         throw error;
       }
