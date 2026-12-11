@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.55.0](https://github.com/browserless/browserless-mcp/compare/v1.54.1...v1.55.0) (2026-12-10)
+
+
+### Features
+
+* add vault item commands to the browser agent ([#634](https://github.com/browserless/browserless-mcp/issues/634)) ([8cd4dc6](https://github.com/browserless/browserless-mcp/commit/8cd4dc6ec4d5e76f147e2e453f69555902a32cc6))
+
+
+### Bug Fixes
+
+* keep the agent prompt within its size budget ([#660](https://github.com/browserless/browserless-mcp/issues/660)) ([3affc3b](https://github.com/browserless/browserless-mcp/commit/3affc3b15e4e80b7cde86802ac7501d23abd8d38))
+* steer agent read tasks to the snapshot before evaluate ([#657](https://github.com/browserless/browserless-mcp/issues/657)) ([dd2789d](https://github.com/browserless/browserless-mcp/commit/dd2789d07979a519a8338369e5fa6555a477d761))
+
 ## [1.54.1](https://github.com/browserless/browserless-mcp/compare/v1.54.0...v1.54.1) (2026-12-09)
 
 

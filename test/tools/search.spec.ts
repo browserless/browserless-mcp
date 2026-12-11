@@ -278,8 +278,8 @@ describe('browserless_search tool', () => {
     expect(props).to.include({
       error_reason: 'unknown',
       error_message: 'Unclassified search failure.',
+      error_code: 'UNKNOWN',
     });
-    expect(props).not.to.have.property('error_code');
   });
 
   it('returns web search results', async () => {

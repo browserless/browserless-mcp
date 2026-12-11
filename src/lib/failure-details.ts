@@ -139,7 +139,9 @@ export function failureDetails(
       0,
       500,
     ),
-    ...(code === undefined ? {} : { error_code: code }),
+    // A failure without a published code reports its category name, so every
+    // failed event carries a stable code; `UNKNOWN` covers anything unmapped.
+    error_code: code ?? category,
     ...(typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {}),
     ...(status === undefined
       ? {}

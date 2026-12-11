@@ -29,9 +29,9 @@ const section = (heading: string) =>
 
 describe('full agent prompt consistency', () => {
   it('does not grow beyond its baseline sizes', () => {
-    // Retain the simplified baseline budget plus early PDF guidance (1639 chars).
-    expect(AGENT_SYSTEM_PROMPT.length).to.be.at.most(24635);
-    expect(FULL.length).to.be.at.most(27376);
+    // Baseline plus early PDF guidance (1639 chars) and the trust rule (526).
+    expect(AGENT_SYSTEM_PROMPT.length).to.be.at.most(25161);
+    expect(FULL.length).to.be.at.most(27902);
   });
 
   it('contains no untrue or circular statements', () => {

@@ -345,7 +345,49 @@ const SaveSecretCommandSchema = z.object({
       .string()
       .optional()
       .describe('Optional website associated with the saved login'),
+    rejectDuplicate: z
+      .boolean()
+      .optional()
+      .describe(
+        'Refuse with ItemExists and existingRef when a login with this title already exists in the vault',
+      ),
   }),
+});
+
+const FindSecretsCommandSchema = z.object({
+  method: z.literal('findSecrets'),
+  params: z.object({
+    query: z.string().trim().min(1).max(256),
+    vault: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  }),
+});
+
+const UpdateSecretCommandSchema = z.object({
+  method: z.literal('updateSecret'),
+  params: z
+    .object({
+      vaultId: z.string().min(1),
+      itemId: z.string().min(1),
+      title: z.string().min(1).optional(),
+      username: z.string().min(1).optional(),
+      password: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('New password; never repeat it in other commands'),
+      website: z.string().min(1).optional(),
+    })
+    .refine(
+      ({ title, username, password, website }) =>
+        title !== undefined ||
+        username !== undefined ||
+        password !== undefined ||
+        website !== undefined,
+      {
+        message: 'Set at least one of title, username, password or website',
+      },
+    ),
 });
 
 const SelectCommandSchema = z.object({
@@ -895,6 +937,8 @@ const specificCommandSchemas = [
   SignInStatusCommandSchema,
   ClearSecretsCommandSchema,
   SaveSecretCommandSchema,
+  FindSecretsCommandSchema,
+  UpdateSecretCommandSchema,
   SelectCommandSchema,
   CheckboxCommandSchema,
   HoverCommandSchema,
