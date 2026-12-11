@@ -31,7 +31,7 @@ const previewCases = {
     await pending();
     await wait(() => auditCalls === 1);
     $('[data-role="cancel-audit"]').click();
-    await wait(() => text('[role="alert"]').includes('Performance audit was cancelled.'));
+    await wait(() => text('[role="alert"]').includes('Stopped waiting for the performance audit. It keeps running on the server.'));
     await wait(() => auditAborted);
     check(!$('.perf-preview') && !$('.perf-progress'), 'cancel button retained progress');
   `,
@@ -124,6 +124,23 @@ const previewCases = {
     $(send).click();
     await wait(() => text('[data-role="chat-status"]') === 'Sent to chat.');
     check(!contexts[3].content[0].text.includes('zyxwvuts12345678'), 'metric record or analysis request leaked a title secret');
+  `,
+  'pending audit reads again while the server audit is still running': `
+    await pending();
+    await wait(() => auditCalls === 1);
+    resolveAudit({ content: [{ type: 'text', text: 'This audit is still pending in its widget.' }] });
+    await wait(() => auditCalls === 2);
+    check($('.perf-preview') && $('.perf-progress') && !$('[role="alert"]'), 'pending read ended the loading state');
+    resolveAudit({ content: [], structuredContent: report });
+    await wait(() => $('.perf-scores') && contexts.length === 1);
+  `,
+  'pending audit stops reading at its deadline': `
+    await bridge.sendToolResult({ content: [], structuredContent: {
+      kind: 'performance-pending', auditRef: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', requestTimeoutMs: 1,
+      input: { url: 'https://example.com' },
+    } });
+    await wait(() => /time/i.test(text('[role="alert"]')));
+    check(!$('.perf-progress') && !$('.perf-scores'), 'expired audit kept loading');
   `,
   'pending audit execution error removes loading state': `
     await pending();
@@ -290,7 +307,7 @@ describe('performance widget input preview', () => {
               bridge[handler] = async () => { calls.push(handler); return {}; };
             bridge.oncalltool = async (params, extra) => {
               calls.push(params.name);
-              if (params.name !== 'browserless_performance_run') throw new Error('Unexpected tool');
+              if (params.name !== 'browserless_performance_result') throw new Error('Unexpected tool');
               auditCalls++;
               return new Promise((resolve, reject) => {
                 resolveAudit = resolve;
@@ -320,7 +337,7 @@ describe('performance widget input preview', () => {
             await open();
             ${scenario}
             await theme(frame.contentDocument.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
-            check(${name.startsWith('pending audit') ? "calls.length === 1 && calls[0] === 'browserless_performance_run'" : 'calls.length === 0'}, 'Unexpected host action: ' + calls.join(','));
+            check(${name.startsWith('pending audit') ? "calls.length === auditCalls && calls.every(call => call === 'browserless_performance_result')" : 'calls.length === 0'}, 'Unexpected host action: ' + calls.join(','));
             check(errors.length === 0, 'Browser error: ' + errors.join(','));
             output.textContent = 'PASS';
           } catch (error) { output.textContent = 'FAIL: ' + error.message; }

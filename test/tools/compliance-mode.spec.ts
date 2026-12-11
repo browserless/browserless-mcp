@@ -12,7 +12,6 @@ import {
   COMPLIANT_EXPORT_DESCRIPTION,
   COMPLIANT_MAP_DESCRIPTION,
   COMPLIANT_PERFORMANCE_DESCRIPTION,
-  PERFORMANCE_RUN_DESCRIPTION,
   PERFORMANCE_RESULT_DESCRIPTION,
   COMPLIANT_SEARCH_DESCRIPTION,
   READ_PAGE_DESCRIPTION,
@@ -254,20 +253,19 @@ describe('compliance mode — compliant tool surface', () => {
     }
   });
 
-  it('registers exactly the seven connector tools including inline audit readers', () => {
+  it('registers exactly the six connector tools including inline audit readers', () => {
     const { names } = captureTools(true);
     expect(names).to.deep.equal([
       'browserless_export',
       'browserless_map',
       'browserless_performance',
       'browserless_performance_result',
-      'browserless_performance_run',
       'browserless_read_page',
       'browserless_search',
     ]);
   });
 
-  it('full stdio mode registers exactly the 23 tools (regression guard)', () => {
+  it('full stdio mode registers exactly the 22 tools (regression guard)', () => {
     const { names } = captureTools(false);
     expect(names).to.deep.equal([
       'browserless_account',
@@ -284,7 +282,6 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_map',
       'browserless_performance',
       'browserless_performance_result',
-      'browserless_performance_run',
       'browserless_profiles',
       'browserless_search',
       'browserless_sessions',
@@ -324,10 +321,10 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 26 tools', () => {
+  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 25 tools', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(26);
+    expect(http).to.have.length(25);
     expect(http).to.deep.equal(
       [
         ...stdio,
@@ -389,7 +386,7 @@ describe('compliance mode — compliant tool surface', () => {
       expect(resourceUris).to.deep.equal([
         'ui://browserless/performance/v3.html',
         'ui://browserless/performance/v4.html',
-        'ui://browserless/performance/v5.html',
+        'ui://browserless/performance/v6.html',
       ]);
     });
 
@@ -934,7 +931,6 @@ describe('compliance mode — compliant tool surface', () => {
         'waitForTimeout',
       ],
       browserless_performance: ['categories', 'device', 'timeout', 'url'],
-      browserless_performance_run: ['auditRef'],
       browserless_performance_result: ['auditRef'],
       browserless_search: [
         'categories',
@@ -1017,7 +1013,6 @@ describe('compliance mode — compliant tool surface', () => {
         browserless_export: COMPLIANT_EXPORT_DESCRIPTION,
         browserless_map: COMPLIANT_MAP_DESCRIPTION,
         browserless_performance: COMPLIANT_PERFORMANCE_DESCRIPTION,
-        browserless_performance_run: PERFORMANCE_RUN_DESCRIPTION,
         browserless_performance_result: PERFORMANCE_RESULT_DESCRIPTION,
         browserless_read_page: READ_PAGE_DESCRIPTION,
         browserless_search: COMPLIANT_SEARCH_DESCRIPTION,

@@ -12,7 +12,6 @@ type Audit = {
   params: PerformanceParams;
   controller: AbortController;
   timer: ReturnType<typeof setTimeout>;
-  promise?: Promise<ContentResult>;
   result?: ContentResult;
   error?: unknown;
 };
@@ -21,7 +20,16 @@ type Audit = {
 export class PerformanceAudits {
   private audits = new Map<string, Audit>();
 
-  prepare(params: PerformanceParams, owner: string): string {
+  // Starts on the server so the widget only reads results through the
+  // model-visible result tool: some hosts refuse widget calls to app-only tools.
+  start(
+    params: PerformanceParams,
+    owner: string,
+    execute: (
+      params: PerformanceParams,
+      signal: AbortSignal,
+    ) => Promise<ContentResult>,
+  ): string {
     if (Buffer.byteLength(JSON.stringify(params)) > 64 * 1024)
       throw new UserError(
         'Performance audit input exceeds the inline size limit.',
@@ -48,12 +56,26 @@ export class PerformanceAudits {
       this.audits.delete(ref);
     }, PERFORMANCE_AUDIT_TTL_MS);
     timer.unref();
-    this.audits.set(ref, {
+    const audit: Audit = {
       owner,
       params: structuredClone(params),
       controller,
       timer,
-    });
+    };
+    this.audits.set(ref, audit);
+    void Promise.resolve()
+      .then(() => execute(audit.params, controller.signal))
+      .then((result) => {
+        controller.signal.throwIfAborted();
+        if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024)
+          throw new UserError(
+            'Performance report exceeds the inline size limit. Try fewer audit categories.',
+          );
+        audit.result = result;
+      })
+      .catch((error: unknown) => {
+        audit.error = error ?? new UserError('The performance audit failed.');
+      });
     return ref;
   }
 
@@ -61,40 +83,6 @@ export class PerformanceAudits {
     const audit = this.audits.get(ref);
     if (!audit || audit.owner !== owner) throw unavailable();
     return audit;
-  }
-
-  run(
-    ref: string,
-    owner: string,
-    signal: AbortSignal | undefined,
-    execute: (
-      params: PerformanceParams,
-      signal: AbortSignal,
-    ) => Promise<ContentResult>,
-  ): Promise<ContentResult> {
-    const audit = this.require(ref, owner);
-    signal?.throwIfAborted();
-    audit.promise ??= Promise.resolve()
-      .then(async () => {
-        audit.controller.signal.throwIfAborted();
-        const result = await execute(audit.params, audit.controller.signal);
-        audit.controller.signal.throwIfAborted();
-        if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024)
-          throw new UserError(
-            'Performance report exceeds the inline size limit. Try fewer audit categories.',
-          );
-        audit.result = result;
-        return result;
-      })
-      .catch((error: unknown) => {
-        audit.error = error ?? new UserError('The performance audit failed.');
-        throw audit.error;
-      });
-    const abort = () => audit.controller.abort(signal?.reason);
-    signal?.addEventListener('abort', abort, { once: true });
-    return audit.promise.finally(() =>
-      signal?.removeEventListener('abort', abort),
-    );
   }
 
   read(ref: string, owner: string): ContentResult | undefined {
