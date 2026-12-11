@@ -239,7 +239,10 @@ describe('skills/registry', () => {
     expect(submit).to.include(
       '`signInStatus` never authorizes `clearSecrets` on its own.',
     );
-    expect(submit).to.include('body:not(:has(<filled-field-selector>))');
+    expect(submit).to.include('body:not(:has(<original-fill-selector>))');
+    expect(submit).to.include(
+      'Any match blocks clearing, including a hidden field or a read-only display.',
+    );
     expect(submit).to.match(
       /`form_gone`[^\n]*require a newly visible signed-in control/,
     );
