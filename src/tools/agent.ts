@@ -111,6 +111,7 @@ import {
   pageSnapshot,
   shownBaseline,
   SNAPSHOT_CHAR_BUDGET,
+  normalizeBody,
   sanitizeUpgradeBody,
 } from '../lib/agent-format.js';
 
@@ -121,6 +122,7 @@ export {
   formatConnectError,
   formatErrorMessage,
   formatSnapshot,
+  normalizeBody,
   sanitizeUpgradeBody,
 } from '../lib/agent-format.js';
 
@@ -957,6 +959,7 @@ export class AgentRunError extends UserError {
       detail: string;
       status?: number;
       code?: string;
+      classifyDetail?: string;
     },
   ) {
     super(message);
@@ -971,19 +974,24 @@ export class AgentRunError extends UserError {
   }
 
   get apiDetail(): string {
-    return this.reason.detail;
+    return this.reason.classifyDetail ?? this.reason.detail;
   }
 
   static fromConnectError(error: unknown): AgentRunError {
+    const normalized =
+      error instanceof UpgradeError
+        ? normalizeBody(error.body)
+        : error instanceof Error
+          ? error.message
+          : String(error);
     return new AgentRunError(formatConnectError(error), {
       kind: 'connect',
       status: error instanceof UpgradeError ? error.statusCode : undefined,
       detail:
         error instanceof UpgradeError
           ? sanitizeUpgradeBody(error.body)
-          : error instanceof Error
-            ? error.message
-            : String(error),
+          : normalized,
+      classifyDetail: normalized,
     });
   }
 }

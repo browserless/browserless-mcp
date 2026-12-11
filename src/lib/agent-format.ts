@@ -69,16 +69,25 @@ const COLLAPSE_WS = /\s+/g;
 const SANITIZED_BODY_MAX_LEN = 200;
 
 /**
+ * Strip HTML tags and collapse whitespace, returning the full text.
+ * Used for classification so regex matching works on the complete,
+ * tag-free body even when the displayed detail is truncated.
+ */
+export const normalizeBody = (body: string): string => {
+  const trimmed = body.trim();
+  if (!trimmed) return '';
+  return HTML_BODY_PROBE.test(trimmed)
+    ? trimmed.replace(HTML_TAG, ' ').replace(COLLAPSE_WS, ' ').trim()
+    : trimmed;
+};
+
+/**
  * Sanitize a server-returned error body for a UserError. Nginx default error
  * pages (502/503/504) arrive as full HTML that bloats the message and
  * confuses the LLM — strip tags and cap the length to keep it readable.
  */
 export const sanitizeUpgradeBody = (body: string): string => {
-  const trimmed = body.trim();
-  if (!trimmed) return '';
-  const cleaned = HTML_BODY_PROBE.test(trimmed)
-    ? trimmed.replace(HTML_TAG, ' ').replace(COLLAPSE_WS, ' ').trim()
-    : trimmed;
+  const cleaned = normalizeBody(body);
   return cleaned.length > SANITIZED_BODY_MAX_LEN
     ? `${cleaned.slice(0, SANITIZED_BODY_MAX_LEN)}…`
     : cleaned;
@@ -102,12 +111,13 @@ export const formatConnectError = (err: unknown): string => {
     );
   }
   if (err instanceof UpgradeError) {
+    const normalized = normalizeBody(err.body);
     const detail = sanitizeUpgradeBody(err.body);
     switch (err.statusCode) {
       case 400:
         return `Bad request (400) — the server rejected the agent connection parameters${detail ? `: ${detail}` : ''}. Common causes: invalid proxy preset, malformed externalProxyServer URL, or unsupported combination of options.`;
       case 401:
-        if (accountLimitGuidance(err.statusCode, undefined, err.body)) {
+        if (accountLimitGuidance(err.statusCode, undefined, normalized)) {
           return `Browserless account limit reached (401)${detail ? `: ${detail}` : ''}`;
         }
         return `Authentication failed (401) — verify the Browserless API token (BROWSERLESS_TOKEN env var or per-request Authorization header) is set correctly${detail ? ` (server says: ${detail})` : ''}.`;
