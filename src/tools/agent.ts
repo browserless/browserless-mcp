@@ -112,6 +112,7 @@ import {
   shownBaseline,
   SNAPSHOT_CHAR_BUDGET,
   sanitizeUpgradeBody,
+  untrustedContent,
 } from '../lib/agent-format.js';
 
 // export schemas, system prompt, and formatters
@@ -325,6 +326,7 @@ type DownloadEntry = {
   error?: string;
   maxBytes?: number;
   sourceUrl?: string;
+  pdfDocumentId?: string;
   inProgress?: boolean;
   receivedBytes?: number;
   totalBytes?: number;
@@ -523,6 +525,8 @@ type FormatOpts = {
   sessionId?: string;
   mcpBaseUrl?: string;
   token?: string;
+  sessionOpen?: boolean;
+  compliant?: boolean;
   artifactDelivery?: ArtifactDelivery;
 };
 
@@ -579,15 +583,34 @@ export const formatDownloads = async (
   opts: FormatOpts,
 ): Promise<Content[]> => {
   const lines: string[] = [];
+  const retainedPdfId = [...downloads]
+    .reverse()
+    .find((d) => d.pdfDocumentId)?.pdfDocumentId;
   for (const d of downloads) {
     if (d.inProgress) {
       lines.push(`- ${describeInProgressDownload(d)}`);
       continue;
     }
-    const record = await persistDownload(d, opts.token, opts.sessionId);
-    lines.push(
-      `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
-    );
+    try {
+      const record = await persistDownload(d, opts.token, opts.sessionId);
+      lines.push(
+        `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
+      );
+    } catch {
+      // A drained invalid file must not hide handles for the other files.
+      lines.push(`- ${d.filename ?? 'unknown'}: download persistence failed.`);
+    }
+    if (
+      !opts.compliant &&
+      d.pdfDocumentId &&
+      d.pdfDocumentId === retainedPdfId
+    ) {
+      lines.push(
+        opts.sessionOpen
+          ? `  Embedded PDF text: readPdf ${JSON.stringify({ documentId: d.pdfDocumentId })}. Keep this session open; the ID expires on close or when another PDF is captured.`
+          : '  PDF reading requires `keepSessionAlive: true` on the initial call; this browser session is closed and its PDF ID has expired.',
+      );
+    }
   }
   const header =
     opts.transport === 'stdio' || opts.artifactDelivery === 'mcp-resource'
@@ -1252,13 +1275,14 @@ export const runAgentCommands = async (
   // import accepts it; re-validate a provided batch against the full
   // per-command contract here (the method/key guards above own their
   // specific messages). Legacy single-command calls stay loose except for
-  // outcome reports and selected credential commands.
+  // outcome reports, selected credential commands and PDF reads.
   if (
     params.commands?.length ||
     params.method === 'reportOutcome' ||
     params.method === 'reportSkillOutcome' ||
     params.method === 'reportProfileAuthentication' ||
     params.method === 'saveSecret' ||
+    params.method === 'readPdf' ||
     params.method === 'signInStatus' ||
     params.method === 'findSecrets' ||
     params.method === 'updateSecret'
@@ -1643,6 +1667,12 @@ export const runAgentCommands = async (
   let lastSession: ActiveSession | undefined;
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
+  const onSendSession = (reused: boolean, ageMs: number) => {
+    // send can replace the socket without starting a new runCommands attempt.
+    if (!reused)
+      for (const download of completedDownloads) delete download.pdfDocumentId;
+    onSession(reused, ageMs);
+  };
   // Retain accepted reports even if a later command restarts the browser.
   const savedLoginNotices = new Map<string | undefined, string>();
   const runCommands = async (
@@ -1711,6 +1741,8 @@ export const runAgentCommands = async (
       );
       return runCommands(true, retryPersona);
     }
+    // A retry may preserve downloaded files, but not references into its old browser.
+    for (const download of completedDownloads) delete download.pdfDocumentId;
     lastSession = agentSession;
     agentSessionHandle = agentSession.handle;
     const repetition = detectRepetition(agentSession.repeatState, commands);
@@ -1729,6 +1761,7 @@ export const runAgentCommands = async (
     }> = [];
     rawResults = results;
     let closedDuringBatch = false;
+    let deferredCommands: string[] = [];
     // Cross-origin baseline: prefer the URL from the previous snapshot,
     // else the first URL seen this batch — so [goto A, goto B, snapshot]
     // still detects the A→snapshot cross-origin transition.
@@ -1804,7 +1837,7 @@ export const runAgentCommands = async (
             cmd.method,
             params,
             undefined,
-            onSession,
+            onSendSession,
           );
           if (cmd.method === 'reportOutcome' && !response.error) {
             verdict = {
@@ -1901,7 +1934,7 @@ export const runAgentCommands = async (
             : cmd.method,
           outboundParams,
           undefined,
-          onSession,
+          onSendSession,
         );
       } catch (sendErr: unknown) {
         if (protectedTabOperation) {
@@ -1972,6 +2005,10 @@ export const runAgentCommands = async (
 
       if (resp.error) {
         const err = resp.error;
+        // Navigation may capture a new PDF even when it reports a timeout.
+        if (MEDIA_URL_CHANGING_METHODS.has(cmd.method))
+          for (const download of completedDownloads)
+            delete download.pdfDocumentId;
         const fatal = !!err.code && FATAL_CODES.has(err.code);
         if (fatal) {
           destroySession(
@@ -2011,6 +2048,49 @@ export const runAgentCommands = async (
             ? err.suggestion
             : undefined;
         const secretCaptureBlocked = !!captureBlockedSuggestion;
+        let downloadRecovery: Content[] = [];
+        if (
+          options.extras &&
+          !fatal &&
+          !secretCaptureBlocked &&
+          cmd.method === 'goto' &&
+          lastCategory === 'TIMEOUT' &&
+          agentSession.ws.readyState === agentSession.ws.OPEN
+        ) {
+          try {
+            // A download can finish without a page load; do not repeat navigation.
+            const dl = await send(
+              agentSession,
+              'getDownloads',
+              {},
+              undefined,
+              onSendSession,
+            );
+            const downloads =
+              (dl.result as { downloads?: DownloadEntry[] } | undefined)
+                ?.downloads ?? [];
+            if (!dl.error && downloads.length > 0) {
+              downloadRecovery = await formatDownloads(downloads, '', '', {
+                transport: config.transport,
+                sessionId: mcpSessionId,
+                mcpBaseUrl: config.mcpBaseUrl,
+                token,
+                sessionOpen: options.closeAfter !== 'always',
+                compliant,
+                artifactDelivery,
+              });
+              downloadRecovery.push({
+                type: 'text',
+                text:
+                  'The browser captured a download despite the navigation timeout. ' +
+                  'Use the downloaded file instead of repeating goto. ' +
+                  'If it is still in progress, call getDownloads with this sessionId.',
+              });
+            }
+          } catch {
+            // Preserve the navigation error if download recovery also fails.
+          }
+        }
         let suggestion: string | undefined;
         if (
           !secretCaptureBlocked &&
@@ -2037,8 +2117,10 @@ export const runAgentCommands = async (
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
           prefix,
           message: err.message,
-          suggestion,
-          recovery: captureBlockedSuggestion ?? classified.recovery,
+          suggestion: downloadRecovery.length ? undefined : suggestion,
+          recovery: downloadRecovery.length
+            ? 'Use the captured download below instead of retrying navigation.'
+            : (captureBlockedSuggestion ?? classified.recovery),
           snapshotText: errorPage?.text,
         });
 
@@ -2063,6 +2145,9 @@ export const runAgentCommands = async (
         const errorText = [
           options.extras ? appendSkills(body, triggered, compliant) : body,
           fatal ? '' : sessionLine(agentSession, compliant),
+          ...downloadRecovery
+            .filter((content) => content.type === 'text')
+            .map((content) => content.text),
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -2181,6 +2266,19 @@ export const runAgentCommands = async (
           ).filter((download) => !download.inProgress),
         );
       }
+      if (
+        cmd.method === 'readPdf' ||
+        MEDIA_URL_CHANGING_METHODS.has(cmd.method)
+      ) {
+        const documentId =
+          cmd.method === 'readPdf'
+            ? (resp.result as { documentId?: string } | undefined)?.documentId
+            : undefined;
+        for (const download of completedDownloads) {
+          if (download.pdfDocumentId !== documentId)
+            delete download.pdfDocumentId;
+        }
+      }
       const observedUrl = (resp.result as { url?: unknown } | undefined)?.url;
       const activeSnapshot =
         cmd.method === SNAPSHOT_METHOD &&
@@ -2202,6 +2300,24 @@ export const runAgentCommands = async (
           ? { pageUrl: agentSession.mediaPageUrl }
           : {}),
       });
+      // A download leaves the tab unchanged; surface its handle before reading.
+      const nextCommand = commands[commandIndex + 1];
+      if (
+        options.extras &&
+        cmd.method === 'goto' &&
+        (resp.result as { download?: boolean } | undefined)?.download ===
+          true &&
+        nextCommand?.method === 'readPdf' &&
+        !nextCommand.params.documentId &&
+        (!nextCommand.params.url ||
+          nextCommand.params.url === outboundParams.url ||
+          nextCommand.params.url === observedUrl)
+      ) {
+        deferredCommands = commands
+          .slice(commandIndex + 1)
+          .map((c) => c.method);
+        break;
+      }
     }
 
     // If the batch ended with close, format the result around the
@@ -2272,7 +2388,7 @@ export const runAgentCommands = async (
           'getDownloads',
           {},
           undefined,
-          onSession,
+          onSendSession,
         );
         if (dl.error) throw new Error('Download poll failed');
         autoDownloads =
@@ -2303,7 +2419,9 @@ export const runAgentCommands = async (
       ).filter((download) => download.inProgress),
     ];
     downloadsPending =
-      !closedDuringBatch && downloads.some((download) => download.inProgress);
+      !closedDuringBatch &&
+      (deferredCommands.length > 0 ||
+        downloads.some((download) => download.inProgress));
 
     // Surface a site-recipe pointer for the URL this batch landed on — the
     // tool-description prose gate gets skipped/clipped, so push it as a
@@ -2358,7 +2476,15 @@ export const runAgentCommands = async (
         : '',
       siteNotice,
       repeatWarning,
+      deferredCommands.length
+        ? `Deferred commands: ${deferredCommands.join(', ')}. ` +
+          'goto started a download, not a PDF page. The session remains open. ' +
+          'Use the downloaded PDF documentId with readPdf; if it is still in progress, ' +
+          'call getDownloads with this sessionId first. Do not repeat goto. ' +
+          'After reading, run any remaining commands and close the session.'
+        : '',
       downloadsPending &&
+      !deferredCommands.length &&
       !keepAlive &&
       !createProfile &&
       !attachSessionId &&
@@ -2375,10 +2501,20 @@ export const runAgentCommands = async (
     ]
       .filter(Boolean)
       .join('\n\n');
+    const sourceResult =
+      !!lastSnapshot ||
+      ['readPdf', 'text', 'html', 'evaluate', 'screenshot'].includes(
+        last.method,
+      );
     const appendExtra = (base: string): string =>
-      extraText ? `${base}\n\n${extraText}` : base;
+      extraText && !sourceResult ? `${base}\n\n${extraText}` : base;
 
-    const skillsText = extraText;
+    const skillsText = sourceResult ? '' : extraText;
+    const sessionOpen =
+      !closedDuringBatch &&
+      Boolean(
+        keepAlive || downloadsPending || createProfile || attachSessionId,
+      );
     let baseContent: Content[];
 
     if (lastSnapshot) {
@@ -2494,6 +2630,8 @@ export const runAgentCommands = async (
         sessionId: mcpSessionId,
         mcpBaseUrl: config.mcpBaseUrl,
         token,
+        sessionOpen,
+        compliant,
         artifactDelivery,
       });
     } else if (last.method === 'stopRecording') {
@@ -2550,6 +2688,8 @@ export const runAgentCommands = async (
       ];
     }
 
+    if (sourceResult) baseContent = untrustedContent(baseContent, extraText);
+
     // Append the captured-download notification (metadata only, no bytes).
     if (options.extras && downloads.length > 0) {
       const notice = await formatDownloads(downloads, '', '', {
@@ -2557,6 +2697,8 @@ export const runAgentCommands = async (
         sessionId: mcpSessionId,
         mcpBaseUrl: config.mcpBaseUrl,
         token,
+        sessionOpen,
+        compliant,
         artifactDelivery,
       });
       baseContent = [...baseContent, ...notice];
@@ -2665,6 +2807,11 @@ export const runAgentCommands = async (
           sessionId: mcpSessionId,
           mcpBaseUrl: config.mcpBaseUrl,
           token,
+          sessionOpen:
+            options.closeAfter !== 'always' &&
+            !!lastSession &&
+            lastSession.ws.readyState === lastSession.ws.OPEN,
+          compliant,
           artifactDelivery,
         });
         err.message += `\n\n${files
