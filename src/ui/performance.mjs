@@ -70,7 +70,7 @@ function mountPerformanceAudit(root, rawPayload, app, onResult) {
   preview.update(pending.input, { complete: true });
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.textContent = 'Cancel audit';
+  cancel.textContent = 'Stop waiting';
   cancel.dataset.role = 'cancel-audit';
   root.querySelector('.perf-preview').append(cancel);
   const fail = (text) =>
@@ -79,26 +79,29 @@ function mountPerformanceAudit(root, rawPayload, app, onResult) {
     'click',
     () => {
       controller.abort();
-      fail('Performance audit was cancelled.');
+      fail(
+        'Stopped waiting for the performance audit. It keeps running on the server.',
+      );
     },
     { signal: controller.signal },
   );
   const deadline = Date.now() + pending.requestTimeoutMs;
   let timer;
   const poll = async () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0)
+      return fail('The performance audit did not finish in time.');
     try {
       const result = await app.callServerTool(
         {
           name: 'browserless_performance_result',
           arguments: { auditRef: pending.auditRef },
         },
-        { signal: controller.signal },
+        { signal: controller.signal, timeout: remaining },
       );
       if (controller.signal.aborted) return;
       if (result.isError) return onResult(result);
       if (!result.structuredContent) {
-        if (Date.now() >= deadline)
-          return fail('The performance audit did not finish in time.');
         timer = setTimeout(poll, PERFORMANCE_POLL_MS);
         return;
       }

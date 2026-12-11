@@ -31,7 +31,7 @@ const previewCases = {
     await pending();
     await wait(() => auditCalls === 1);
     $('[data-role="cancel-audit"]').click();
-    await wait(() => text('[role="alert"]').includes('Performance audit was cancelled.'));
+    await wait(() => text('[role="alert"]').includes('Stopped waiting for the performance audit. It keeps running on the server.'));
     await wait(() => auditAborted);
     check(!$('.perf-preview') && !$('.perf-progress'), 'cancel button retained progress');
   `,
@@ -133,6 +133,14 @@ const previewCases = {
     check($('.perf-preview') && $('.perf-progress') && !$('[role="alert"]'), 'pending read ended the loading state');
     resolveAudit({ content: [], structuredContent: report });
     await wait(() => $('.perf-scores') && contexts.length === 1);
+  `,
+  'pending audit stops reading at its deadline': `
+    await bridge.sendToolResult({ content: [], structuredContent: {
+      kind: 'performance-pending', auditRef: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', requestTimeoutMs: 1,
+      input: { url: 'https://example.com' },
+    } });
+    await wait(() => /time/i.test(text('[role="alert"]')));
+    check(!$('.perf-progress') && !$('.perf-scores'), 'expired audit kept loading');
   `,
   'pending audit execution error removes loading state': `
     await pending();
