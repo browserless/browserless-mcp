@@ -101,6 +101,15 @@ export function registerPdfTool(
             `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`,
           );
           pointer = ' Use the link above.';
+        } else if (!attach) {
+          // No link and no attachment would be a successful reply with no PDF.
+          throw new UserError(
+            `The PDF is ${megabytes(body.length)} MB, too large to attach, and the server couldn't store it for a link right now. Try again later.`,
+          );
+        } else {
+          lines.push(
+            "The server couldn't store the PDF for a link right now, so it is only attached to this reply.",
+          );
         }
       }
       if (!attach)

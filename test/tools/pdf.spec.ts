@@ -233,6 +233,21 @@ describe('browserless_pdf tool', () => {
       'resource',
     ]);
     expect(content[0].text).not.to.match(CAP);
+    expect(content[0].text).to.contain(
+      "couldn't store the PDF for a link right now, so it is only attached",
+    );
+  });
+
+  it('P9b reports an error when the store is full and the PDF is too large to attach', async () => {
+    respond(pdfBytes(PDF_ATTACH_MAX_BYTES + 1));
+    sinon.stub(fileLinks, 'put').resolves(undefined);
+    const error = await register()
+      .call({ url: 'https://example.com' })
+      .catch((e: unknown) => e);
+    expect(error).to.be.instanceOf(UserError);
+    expect((error as Error).message).to.equal(
+      "The PDF is 1.0 MB, too large to attach, and the server couldn't store it for a link right now. Try again later.",
+    );
   });
 
   it('P10 refuses a PDF over the 50 MB transfer limit', async () => {
