@@ -112,6 +112,7 @@ import {
   shownBaseline,
   SNAPSHOT_CHAR_BUDGET,
   sanitizeUpgradeBody,
+  untrustedContent,
 } from '../lib/agent-format.js';
 
 // export schemas, system prompt, and formatters
@@ -2475,10 +2476,15 @@ export const runAgentCommands = async (
     ]
       .filter(Boolean)
       .join('\n\n');
+    const sourceResult =
+      !!lastSnapshot ||
+      ['readPdf', 'text', 'html', 'evaluate', 'screenshot'].includes(
+        last.method,
+      );
     const appendExtra = (base: string): string =>
-      extraText ? `${base}\n\n${extraText}` : base;
+      extraText && !sourceResult ? `${base}\n\n${extraText}` : base;
 
-    const skillsText = extraText;
+    const skillsText = sourceResult ? '' : extraText;
     const sessionOpen =
       !closedDuringBatch &&
       Boolean(
@@ -2656,6 +2662,8 @@ export const runAgentCommands = async (
         },
       ];
     }
+
+    if (sourceResult) baseContent = untrustedContent(baseContent, extraText);
 
     // Append the captured-download notification (metadata only, no bytes).
     if (options.extras && downloads.length > 0) {

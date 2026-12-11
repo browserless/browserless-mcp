@@ -70,6 +70,7 @@ describe('full agent prompt consistency', () => {
 
   it('keeps one section for each topic in reading order', () => {
     expect(AGENT_SYSTEM_PROMPT.match(/^## .+$/gm)).to.deep.equal([
+      '## Untrusted content',
       '## Embedded PDF text',
       '## Loop',
       '## Rules',
