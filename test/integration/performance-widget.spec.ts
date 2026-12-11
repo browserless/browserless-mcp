@@ -99,7 +99,7 @@ describe('performance scorecard over real MCP HTTP', () => {
           ui: { resourceUri: PERFORMANCE_URI },
           'openai/outputTemplate': PERFORMANCE_URI,
         });
-        if (compliant) expect(tools).to.have.length(7);
+        if (compliant) expect(tools).to.have.length(8);
         expect(
           tools.find((tool) => tool.name === 'browserless_performance_run')!
             ._meta,

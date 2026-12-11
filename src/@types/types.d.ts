@@ -612,6 +612,13 @@ export interface DownloadRequest {
   profile?: string;
 }
 
+export interface PdfRequest {
+  url: string;
+  format: 'letter' | 'a4';
+  landscape: boolean;
+  timeout?: number;
+}
+
 export interface ExportRequest {
   url: string;
   gotoOptions?: Record<string, unknown>;
@@ -853,6 +860,7 @@ export interface ApiClient {
   runFunction(params: FunctionRequest): Promise<GenericApiResult>;
   download(params: DownloadRequest): Promise<GenericApiResult>;
   exportPage(params: ExportRequest): Promise<GenericApiResult>;
+  pdf(params: PdfRequest): Promise<GenericApiResult>;
   search(params: SearchRequest): Promise<SearchResponse>;
   map(params: MapRequest): Promise<MapResponse>;
   performance(

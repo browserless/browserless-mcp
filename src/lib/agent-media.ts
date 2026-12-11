@@ -38,6 +38,17 @@ export const mediaOrigin = (
   return undefined;
 };
 
+/** Public link to a stored file, on the path each surface is served under. */
+export const fileLinkUrl = (
+  config: Pick<McpConfig, 'transport' | 'mcpBaseUrl' | 'complianceMode'>,
+  capability: string,
+): string | undefined => {
+  const origin = mediaOrigin(config);
+  return origin
+    ? `${origin}${config.complianceMode ? '/mcp/connector' : '/mcp'}/files/${capability}`
+    : undefined;
+};
+
 export function matchesMediaType(
   body: Buffer,
   mime: MediaInput['mimeType'],

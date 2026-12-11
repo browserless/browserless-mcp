@@ -12,6 +12,7 @@ import {
   VIEW_UNAVAILABLE,
 } from '../../src/lib/view-store.js';
 import {
+  fileLinkUrl,
   mediaOrigin,
   prepareAgentMedia,
   matchesMediaType,
@@ -108,6 +109,56 @@ describe('agent media views and preview transport', () => {
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  it('builds file links under the path each surface is served on', () => {
+    const cap = 'c'.repeat(43);
+    const cases: Array<
+      [Parameters<typeof fileLinkUrl>[0], string | undefined]
+    > = [
+      [
+        {
+          transport: 'httpStream',
+          mcpBaseUrl: 'https://mcp.example',
+          complianceMode: true,
+        },
+        `https://mcp.example/mcp/connector/files/${cap}`,
+      ],
+      [
+        {
+          transport: 'httpStream',
+          mcpBaseUrl: 'https://mcp.example',
+          complianceMode: false,
+        },
+        `https://mcp.example/mcp/files/${cap}`,
+      ],
+      [
+        {
+          transport: 'httpStream',
+          mcpBaseUrl: 'http://127.0.0.1:8080',
+          complianceMode: false,
+        },
+        `http://127.0.0.1:8080/mcp/files/${cap}`,
+      ],
+      [
+        {
+          transport: 'stdio',
+          mcpBaseUrl: 'https://mcp.example',
+          complianceMode: false,
+        },
+        undefined,
+      ],
+      [
+        {
+          transport: 'httpStream',
+          mcpBaseUrl: 'http://example.com',
+          complianceMode: false,
+        },
+        undefined,
+      ],
+    ];
+    for (const [config, expected] of cases)
+      assert.equal(fileLinkUrl(config, cap), expected);
   });
 
   it('validates media origins and rejects script/HTML masquerading as captures', () => {

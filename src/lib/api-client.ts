@@ -22,6 +22,7 @@ import type {
   MapRequest,
   MapResponse,
   McpConfig,
+  PdfRequest,
   PerformanceRequest,
   PerformanceResponse,
   ProfileSummary,
@@ -592,6 +593,22 @@ export function createApiClient(
         }),
         timeout,
         profile: params.profile,
+        handleResponse: readGeneric,
+      });
+    },
+
+    async pdf(params: PdfRequest): Promise<GenericApiResult> {
+      const timeout = params.timeout ?? config.requestTimeout;
+      // A closed list: never spread caller input into this body.
+      return apiFetch<GenericApiResult>(config, {
+        path: '/pdf',
+        query: { timeout },
+        body: {
+          url: params.url,
+          options: { format: params.format, landscape: params.landscape },
+          blockConsentModals: true,
+        },
+        timeout,
         handleResponse: readGeneric,
       });
     },
