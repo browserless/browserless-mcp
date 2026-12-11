@@ -67,6 +67,12 @@ describe('full agent prompt consistency', () => {
     }
   });
 
+  it('allows only the original-selector fill fallback without a new snapshot', () => {
+    expect(section('Rules')).to.include(
+      'Re-snapshot before retries, except retry a failed narrowed `loadSecret` once, alone, with its grounded original selector.',
+    );
+  });
+
   it('keeps one section for each topic in reading order', () => {
     expect(AGENT_SYSTEM_PROMPT.match(/^## .+$/gm)).to.deep.equal([
       '## Loop',
