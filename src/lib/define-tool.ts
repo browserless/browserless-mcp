@@ -35,6 +35,7 @@ import {
   endSessionExec,
 } from './session-reaper.js';
 import { recordToolRequest, noteAccountRequest } from './metrics-recorders.js';
+import { FEEDBACK_HINT, FEEDBACK_TOOL_NAME } from './feedback-hint.js';
 
 /**
  * Minimal log surface tools use. Tools only call the level methods with a
@@ -482,6 +483,19 @@ export function defineTool<P, R>(
                 ? 'user_error'
                 : categorizeThrown(error),
           });
+        }
+
+        // Only failures on our side: user- or site-caused errors aren't
+        // feedback-worthy. Mutated in place so the class and apiStatus survive.
+        if (
+          !config.complianceMode &&
+          def.name !== FEEDBACK_TOOL_NAME &&
+          error instanceof Error &&
+          ['server_error', 'session_lost'].includes(
+            String(failureDetails(error).error_reason),
+          )
+        ) {
+          error.message += FEEDBACK_HINT;
         }
 
         if (

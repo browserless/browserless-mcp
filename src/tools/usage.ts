@@ -147,7 +147,12 @@ const formatUsage = (usage: UsageResponse, params: UsageParams): string => {
   }
 
   for (const [label, value] of counters) {
-    if (value) lines.push(`- ${label}: ${value}`);
+    if (
+      value ||
+      (value === 0 && ['Successful', 'Errored', 'Timed out'].includes(label))
+    ) {
+      lines.push(`- ${label}: ${value}`);
+    }
   }
 
   const completed =

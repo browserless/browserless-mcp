@@ -180,6 +180,17 @@ describe('direct agent human handoff over MCP', () => {
         httpStream: { host: '127.0.0.1', port },
       });
       const alice = await connect();
+      const { tools } = await alice.listTools();
+      const lifecycle = tools.find(
+        (tool) => tool.name === 'browserless_live_url',
+      )!;
+      const show = tools.find((tool) => tool.name === 'browserless_show')!;
+      // The host allocates app containers from tool metadata before rendering.
+      // Hiding the producer's DOM cannot prevent an extra empty container.
+      assert.equal(lifecycle._meta?.ui, undefined);
+      assert.equal(lifecycle._meta?.['openai/outputTemplate'], undefined);
+      assert.ok((show._meta?.ui as any)?.resourceUri);
+      assert.ok(show._meta?.['openai/outputTemplate']);
       const opened = await alice.callTool({
         name: 'browserless_agent',
         arguments: {

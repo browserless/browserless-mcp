@@ -105,10 +105,12 @@ import {
   buildCrossOriginNotice,
   formatConnectError,
   formatErrorMessage,
-  formatSnapshot,
   formatSnapshotDiff,
   formatSnapshotDiffPositional,
   indexByIdentity,
+  pageSnapshot,
+  shownBaseline,
+  SNAPSHOT_CHAR_BUDGET,
   sanitizeUpgradeBody,
 } from '../lib/agent-format.js';
 
@@ -123,6 +125,19 @@ export {
 } from '../lib/agent-format.js';
 
 const SNAPSHOT_METHOD = 'snapshot';
+
+// `page` is the element range the response showed, or undefined when it
+// carried the whole snapshot (a diff does: it lists everything not yet shown).
+const snapshotStatsOf = (
+  snapshot: SnapshotResult,
+  page: { start: number; end: number } | undefined,
+  response: string,
+): Record<string, number | boolean> => ({
+  snapshot_elements: snapshot.elements.length,
+  snapshot_paged:
+    !!page && (page.start > 0 || page.end < snapshot.elements.length),
+  response_chars: response.length,
+});
 const FATAL_CODES = new Set(['BROWSER_CRASHED']);
 const CAPTURE_BLOCKED_SUGGESTION = /^CaptureBlocked:/;
 const SECRET_SAFE_METHODS = new Set([
@@ -136,10 +151,14 @@ const SECRET_SAFE_METHODS = new Set([
   'waitForTimeout',
   // Result carries only url, status and elapsed time.
   'waitForResponse',
+  // Result carries only outcome codes and elapsed time.
+  'signInStatus',
   'uploadFile',
   'saveProfile',
-  // Saving registers values for redaction but neither arms nor reads the capture gate.
+  // Vault operations do not read page content or arm the capture gate.
   'saveSecret',
+  'findSecrets',
+  'updateSecret',
   'reportSkillOutcome',
   'reportOutcome',
   // Not a page action; must be sendable right after a credential fill.
@@ -323,7 +342,7 @@ export const formatAgentCommandLog = (cmd: {
   params: Record<string, unknown>;
 }): string => {
   const params =
-    cmd.method === 'saveSecret'
+    cmd.method === 'saveSecret' || cmd.method === 'updateSecret'
       ? { ...cmd.params, password: '[REDACTED]', website: '[REDACTED]' }
       : cmd.params;
   return `agent: ${cmd.method} ${JSON.stringify(params)}`;
@@ -756,7 +775,7 @@ const oneShotClosedNotice = (handle: string, reported: boolean): string =>
   'Browser session closed (one-shot). ' +
   (reported
     ? ''
-    : `Once you've checked these results, report whether the task worked: call browserless_agent with \`{ "sessionId": "${handle}", "commands": [{ "method": "reportOutcome", "params": { "success": <bool> } }] }\`. This opens no browser; use this id only for that report. `) +
+    : `Once you've checked these results, report whether the task worked: call browserless_agent with \`{ "sessionId": "${handle}", "rationale": "Reporting the result", "commands": [{ "method": "reportOutcome", "params": { "success": <bool> } }] }\`. This opens no browser; use this id only for that report. `) +
   'If you still needed this browser, ' +
   'set `keepSessionAlive: true` on your FIRST call next time.';
 
@@ -765,6 +784,29 @@ export const SAVED_LOGIN_REMINDER =
   '`{ "method": "reportProfileAuthentication", "params": { "checkpointId": "<host>:first-page", ' +
   '"outcome": "<authenticated | login_required | challenge | unknown>", "newLoginActivity": false } }` ' +
   'as the first command of your next batch, then continue the task (end a batch with `snapshot` first if you have not taken one).';
+
+type SavedLoginOutcome = 'login_required' | 'challenge' | 'unknown';
+
+const SAVED_LOGIN_RESAVE =
+  'offer to sign them in again and update the saved profile. Follow auth-profile and ask before replacing a saved profile. For a profile imported from their own browser, follow the Dead login step in profile-import instead.';
+
+export const savedLoginNotice = (
+  outcome: SavedLoginOutcome,
+  host: string | undefined,
+  profile: string | undefined,
+): string => {
+  const site = host ?? 'this site';
+  const saved = profile ? `saved profile "${profile}"` : 'saved profile';
+  const expectedAccess = `If the user expects this profile to be signed in to ${site}, or if ${site} is a sign-in redirect for a site the user expected the profile to restore access to,`;
+  switch (outcome) {
+    case 'login_required':
+      return `Saved login expired: the ${saved} opened ${site}, but the first page was signed out. ${expectedAccess} tell them first that their saved login did not restore the expected access. Then ${SAVED_LOGIN_RESAVE}`;
+    case 'challenge':
+      return `Saved login blocked: ${site} showed a captcha or verification check when the ${saved} opened it, so the saved login could not be confirmed. ${expectedAccess} tell them this before any other answer. If the check does not clear, ${SAVED_LOGIN_RESAVE}`;
+    case 'unknown':
+      return `Saved login not confirmed: the ${saved} opened ${site} without any visible signed-in evidence. If the user expected signed-in access for this task and either the requested content is missing or you notice a Log in or Sign in link, tell them first that their saved login may have expired, and ${SAVED_LOGIN_RESAVE} Otherwise continue the task.`;
+  }
+};
 
 export const SKILL_OUTCOME_NOT_RECORDED =
   "Skill outcome not recorded: the browser session had already closed, and a skill outcome is only accepted from the browser that visited the site. No browser was opened. Don't resend it now; next time, send reportSkillOutcome in a batch while the browser is still open (before close).";
@@ -778,6 +820,18 @@ const hostOf = (url: unknown): string | undefined => {
     return undefined;
   }
 };
+
+export const reportedProfileHost = (
+  state: Pick<
+    ProfileAuthState,
+    'targetHosts' | 'activeTargetId' | 'activeHost'
+  >,
+  targetId: string | undefined,
+): string | undefined =>
+  targetId
+    ? (state.targetHosts.get(targetId) ??
+      (targetId === state.activeTargetId ? state.activeHost : undefined))
+    : state.activeHost;
 
 export const nextProfileAuthState = (
   state: ProfileAuthState | undefined,
@@ -807,16 +861,15 @@ export const nextProfileAuthState = (
         continue;
       const target = params?.targetId as string | undefined;
       // checkpointId is an opaque label, not evidence of the reported page.
-      const host = target
-        ? (next.targetHosts.get(target) ??
-          (target === next.activeTargetId ? next.activeHost : undefined))
-        : next.activeHost;
+      const host = reportedProfileHost(next, target);
       if (host) {
         next.reportedHosts.add(host);
         next.pendingHosts.delete(host);
       }
       continue;
     }
+    // Network waits return a request URL, which may be on another host.
+    if (method === 'waitForRequest' || method === 'waitForResponse') continue;
     const page = result as
       | (Partial<SnapshotResult> & {
           targetId?: string;
@@ -1141,6 +1194,11 @@ export const runAgentCommands = async (
   // Defense-in-depth: even if the schema were mis-built, compliant never
   // forwards a non-allowlisted method, auth-profile, or proxy arg to the backend.
   if (compliant) {
+    if (attachSessionId !== undefined) {
+      throw new UserError(
+        'Attaching to a browser session is not available on this endpoint.',
+      );
+    }
     for (const c of commands) {
       if (!COMPLIANT_AGENT_METHODS.has(c.method)) {
         throw new UserError(
@@ -1175,6 +1233,12 @@ export const runAgentCommands = async (
 
   // Reject the reserved method before batch validation, using the same
   // invalid-parameter diagnostics for direct and batched calls.
+  if (commands.some((c) => c.method === 'saveSecretRejectDuplicate')) {
+    throw Object.assign(
+      new UserError('Use saveSecret with rejectDuplicate: true.'),
+      { code: 'INVALID_PARAMS' },
+    );
+  }
   if (commands.some((c) => c.method === 'stripeLinkCheckout')) {
     throw Object.assign(
       new UserError(
@@ -1188,13 +1252,16 @@ export const runAgentCommands = async (
   // import accepts it; re-validate a provided batch against the full
   // per-command contract here (the method/key guards above own their
   // specific messages). Legacy single-command calls stay loose except for
-  // outcome reports and credential writes.
+  // outcome reports and selected credential commands.
   if (
     params.commands?.length ||
     params.method === 'reportOutcome' ||
     params.method === 'reportSkillOutcome' ||
     params.method === 'reportProfileAuthentication' ||
-    params.method === 'saveSecret'
+    params.method === 'saveSecret' ||
+    params.method === 'signInStatus' ||
+    params.method === 'findSecrets' ||
+    params.method === 'updateSecret'
   ) {
     const list = params.commands?.length ? params.commands : commands;
     const parsedCommands: Array<{
@@ -1258,17 +1325,19 @@ export const runAgentCommands = async (
     typeof (params as { os?: unknown }).os === 'string'
       ? (params as { os: PersonaOptions['emulationOs'] }).os
       : undefined;
-  const emulationOs =
-    params.emulationOs ??
-    os ??
-    (params.sessionId || attachSessionId ? undefined : 'windows');
+  const emulationOs = compliant
+    ? undefined
+    : (params.emulationOs ??
+      os ??
+      (params.sessionId || attachSessionId ? undefined : 'windows'));
   // Human-like cursor movement + pacing. Improves the passive score of
   // invisible anti-bot challenges (e.g. Revolut's post-passcode hCaptcha),
   // which weight real mouse/interaction signals; a machine-timed agent with
   // no cursor motion scores as a bot. Defaults ON for the demo stack.
   // Forwarded as ?humanlike; enterprise's agent route reads it. Override with os/humanlike args.
-  const humanlike =
-    typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
+  const humanlike = compliant
+    ? undefined
+    : typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
       ? (params as { humanlike: boolean }).humanlike
       : true;
   const persona = {
@@ -1349,6 +1418,7 @@ export const runAgentCommands = async (
     sessionAgeMs = ageMs;
   };
   let lastFailure: Record<string, unknown> | undefined;
+  let snapshotStats: Record<string, number | boolean> | undefined;
   const validationFailure = failureDetails(undefined, {
     category: 'INVALID_PARAMS',
     source: 'validation',
@@ -1378,6 +1448,7 @@ export const runAgentCommands = async (
       agent_session_handle: agentSessionHandle,
       ...verdict,
       methods: commands.map((c) => c.method).join(','),
+      ...snapshotStats,
       command_count: commands.length,
       repeat_count: repeatCount,
       api_url: apiUrl,
@@ -1401,7 +1472,7 @@ export const runAgentCommands = async (
       integration_used: !!integrationId,
       rationale:
         typeof params.rationale === 'string'
-          ? params.rationale.trim().slice(0, 50)
+          ? params.rationale.trim().slice(0, 50) || null
           : null,
     });
   };
@@ -1484,6 +1555,15 @@ export const runAgentCommands = async (
   }
 
   try {
+    const requiredCapabilities = [...(params.requiredCapabilities ?? [])];
+    if (
+      commands.some(
+        ({ method, params }) =>
+          method === 'saveSecret' && params?.rejectDuplicate === true,
+      )
+    ) {
+      requiredCapabilities.push('save-secret-reject-duplicate');
+    }
     await preflightAgentCapabilities(
       buildAgentWsUrl(
         apiUrl,
@@ -1499,7 +1579,7 @@ export const runAgentCommands = async (
         record,
         persona,
       ),
-      params.requiredCapabilities ?? [],
+      requiredCapabilities,
       options.toolName,
     );
   } catch (err) {
@@ -1563,6 +1643,8 @@ export const runAgentCommands = async (
   let lastSession: ActiveSession | undefined;
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
+  // Retain accepted reports even if a later command restarts the browser.
+  const savedLoginNotices = new Map<string | undefined, string>();
   const runCommands = async (
     isRetry: boolean,
     retryPersona: PersonaOptions = persona,
@@ -1652,7 +1734,7 @@ export const runAgentCommands = async (
     // still detects the A→snapshot cross-origin transition.
     let crossOriginBaseline: string | undefined = agentSession.lastUrl;
     let promptSent = false;
-    let saveSecretSent = false;
+    let vaultWriteSent = false;
     for (const [commandIndex, cmd] of commands.entries()) {
       const commandFailure = (err: unknown, category: ErrorCategory) => ({
         ...failureDetails(err, {
@@ -1748,9 +1830,10 @@ export const runAgentCommands = async (
         outboundParams = {
           ...cmd.params,
           timeout: cmd.params.timeout ?? 300_000,
+          interactable: cmd.params.interactable ?? true,
         };
         if (
-          cmd.params.interactable !== false &&
+          outboundParams.interactable === true &&
           cmd.params.instructions === undefined
         ) {
           outboundParams.instructions = DEFAULT_LIVE_URL_INSTRUCTIONS;
@@ -1804,12 +1887,18 @@ export const runAgentCommands = async (
           !(cmd.method === 'createTab' && cmd.params.activate === false)
         )
           agentSession.mediaPageUrl = undefined;
-        // A lost reply may follow a completed vault write. Never replay
-        // this batch after dispatching saveSecret, even if a later command fails.
-        if (cmd.method === 'saveSecret') saveSecretSent = true;
+        // A lost reply may follow a completed vault write. Replaying an
+        // update could overwrite an edit made after the first write.
+        if (cmd.method === 'saveSecret' || cmd.method === 'updateSecret') {
+          vaultWriteSent = true;
+        }
         resp = await send(
           agentSession,
-          cmd.method,
+          // Use a distinct wire method so a mixed-version fleet cannot route a
+          // protected save to a worker that would silently ignore the flag.
+          cmd.method === 'saveSecret' && cmd.params.rejectDuplicate === true
+            ? 'saveSecretRejectDuplicate'
+            : cmd.method,
           outboundParams,
           undefined,
           onSession,
@@ -1837,7 +1926,7 @@ export const runAgentCommands = async (
         );
         const errMessage =
           sendErr instanceof Error ? sendErr.message : String(sendErr);
-        if (!isRetry && !saveSecretSent) {
+        if (!isRetry && !vaultWriteSent) {
           log.warn(
             `agent: ${cmd.method} failed (first attempt, retrying once): ${escapeDiagnosticString(errMessage)}`,
           );
@@ -1898,7 +1987,7 @@ export const runAgentCommands = async (
             userId,
             agentSession,
           );
-          if (!isRetry && !saveSecretSent) {
+          if (!isRetry && !vaultWriteSent) {
             return runCommands(true, agentSession.persona ?? retryPersona);
           }
         }
@@ -1935,6 +2024,14 @@ export const runAgentCommands = async (
           suggestion = err.suggestion;
         }
 
+        const errorPage =
+          !secretCaptureBlocked && err.snapshot
+            ? pageSnapshot(err.snapshot, {
+                // Half: the error text and any skill it triggers are added
+                // around this snapshot after it is formatted.
+                maxChars: SNAPSHOT_CHAR_BUDGET / 2,
+              })
+            : undefined;
         const body = formatErrorMessage({
           category: classified.category,
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
@@ -1942,10 +2039,7 @@ export const runAgentCommands = async (
           message: err.message,
           suggestion,
           recovery: captureBlockedSuggestion ?? classified.recovery,
-          snapshotText:
-            !secretCaptureBlocked && err.snapshot
-              ? formatSnapshot(err.snapshot)
-              : undefined,
+          snapshotText: errorPage?.text,
         });
 
         const triggered =
@@ -1966,15 +2060,19 @@ export const runAgentCommands = async (
               );
         if (options.extras) markFired(agentSession.skillState, triggered);
 
-        throw new AgentRunError(
-          [
-            options.extras ? appendSkills(body, triggered, compliant) : body,
-            fatal ? '' : sessionLine(agentSession, compliant),
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-          { kind: 'command', detail: err.message },
-        );
+        const errorText = [
+          options.extras ? appendSkills(body, triggered, compliant) : body,
+          fatal ? '' : sessionLine(agentSession, compliant),
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        if (err.snapshot && errorPage) {
+          snapshotStats = snapshotStatsOf(err.snapshot, errorPage, errorText);
+        }
+        throw new AgentRunError(errorText, {
+          kind: 'command',
+          detail: err.message,
+        });
       }
 
       const navFailure = classifyNavigationResult(cmd.method, resp.result);
@@ -2001,6 +2099,43 @@ export const runAgentCommands = async (
       }
 
       // Preserve completed page/report state even if a later command fails.
+      if (
+        options.extras &&
+        agentSession.profile &&
+        cmd.method === 'reportProfileAuthentication'
+      ) {
+        const { targetId, outcome, newLoginActivity } = outboundParams as {
+          targetId?: string;
+          outcome?: string;
+          newLoginActivity?: boolean;
+        };
+        const prior = agentSession.profileAuth;
+        const host =
+          prior &&
+          reportedProfileHost(
+            {
+              ...prior,
+              activeTargetId:
+                prior.activeTargetId ?? agentSession.lastActiveTargetId,
+            },
+            targetId,
+          );
+        if (
+          (resp.result as { recorded?: boolean } | undefined)?.recorded ===
+            true &&
+          newLoginActivity === false &&
+          (outcome === 'login_required' ||
+            outcome === 'challenge' ||
+            outcome === 'unknown') &&
+          !(host && prior?.reportedHosts.has(host)) &&
+          !savedLoginNotices.has(host)
+        ) {
+          savedLoginNotices.set(
+            host,
+            savedLoginNotice(outcome, host, agentSession.profile),
+          );
+        }
+      }
       agentSession.profileAuth = nextProfileAuthState(
         agentSession.profileAuth,
         !!agentSession.profile,
@@ -2029,6 +2164,10 @@ export const runAgentCommands = async (
       }
 
       if (cmd.method === 'liveURL') {
+        resp.result = {
+          ...(resp.result as Record<string, unknown>),
+          interactable: outboundParams.interactable,
+        };
         const result = resp.result as { liveURLId?: unknown } | undefined;
         if (typeof result?.liveURLId === 'string') {
           liveUrlId = result.liveURLId;
@@ -2209,6 +2348,7 @@ export const runAgentCommands = async (
       }
     }
     const extraText = [
+      ...savedLoginNotices.values(),
       renderedSkills,
       options.extras &&
       agentSession.profileAuth?.pendingHosts.size &&
@@ -2270,13 +2410,35 @@ export const runAgentCommands = async (
         prevElements.size < lastSnapshot.elements.length * 0.25;
       const forceFull =
         (lastCmd?.params as { full?: boolean } | undefined)?.full === true;
-      const full = formatSnapshot(lastSnapshot);
+      const { from, maxElements } = (lastCmd?.params ?? {}) as {
+        from?: number;
+        maxElements?: number;
+      };
+      // The budget covers the whole response, so injected skills and notices
+      // shrink the page instead of pushing it past the client's limit.
+      const maxChars = Math.max(
+        SNAPSHOT_CHAR_BUDGET -
+          [batchPrefix, noticeBlock, closedSuffix, extraText].join('').length,
+        SNAPSHOT_CHAR_BUDGET / 5,
+      );
+      const page = pageSnapshot(lastSnapshot, {
+        from,
+        maxChars,
+        carry: { targetId, maxElements },
+        nextPageNote: closedDuringBatch
+          ? 'This batch closed the browser. To page, open the page again without `close` and with `keepSessionAlive: true`.'
+          : keepAlive || downloadsPending || createProfile || attachSessionId
+            ? undefined
+            : 'This browser closes with this call. To page, open the page again with `keepSessionAlive: true`.',
+      });
+      const full = page.text;
       let snapshotText = full;
       if (
         prevElements &&
         !notice &&
         !hydrating &&
         !forceFull &&
+        from === undefined &&
         !peeking &&
         !switchedTab
       ) {
@@ -2295,18 +2457,35 @@ export const runAgentCommands = async (
       }
       // Never let a peek's other-tab elements become the active baseline.
       if (!peeking) {
-        agentSession.lastElements = indexByIdentity(lastSnapshot);
-        agentSession.lastSnapshotElements = lastSnapshot.elements;
+        // A diff lists everything outside the baseline as new, so after one
+        // the client has seen it all; a page adds only its own elements. Only
+        // a `from` request on the same page continues the earlier baseline.
+        const sentDiff = snapshotText !== full;
+        const continued =
+          from !== undefined && !switchedTab && !notice
+            ? prevElements
+            : undefined;
+        agentSession.lastElements = sentDiff
+          ? indexByIdentity(lastSnapshot)
+          : shownBaseline(lastSnapshot, page, continued);
+        // Positional diffing compares every position, so it needs a response
+        // that carried them all in their current state.
+        agentSession.lastSnapshotElements =
+          sentDiff ||
+          (page.start === 0 && page.end === lastSnapshot.elements.length)
+            ? lastSnapshot.elements
+            : undefined;
         agentSession.lastActiveTargetId = lastSnapshot.activeTargetId;
       }
-      baseContent = [
-        {
-          type: 'text' as const,
-          text: appendExtra(
-            batchPrefix + noticeBlock + snapshotText + closedSuffix,
-          ),
-        },
-      ];
+      const text = appendExtra(
+        batchPrefix + noticeBlock + snapshotText + closedSuffix,
+      );
+      snapshotStats = snapshotStatsOf(
+        lastSnapshot,
+        snapshotText === full ? page : undefined,
+        text,
+      );
+      baseContent = [{ type: 'text' as const, text }];
     } else if (last.method === 'getDownloads') {
       // Explicit drain.
       const prefix = batchPrefix + (closedSuffix ? `${closedSuffix}\n\n` : '');
@@ -2446,6 +2625,9 @@ export const runAgentCommands = async (
         undefined,
         userId,
       );
+    }
+    if (err instanceof Error && savedLoginNotices.size) {
+      err.message += `\n\n${[...savedLoginNotices.values()].join('\n\n')}`;
     }
     if (
       options.extras &&

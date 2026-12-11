@@ -28,17 +28,22 @@ export const accountQuery = async <T>(
     variables: { ...compact(variables ?? {}), apiToken: token },
   });
 
-  const response = await retryWithBackoff(
+  const { response, payload } = await retryWithBackoff(
     async () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), config.requestTimeout);
       try {
-        return await fetch(url, {
+        const response = await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body,
           signal: controller.signal,
         });
+        const payload = (await response.json().catch((error: unknown) => {
+          if (error instanceof SyntaxError) return undefined;
+          throw error;
+        })) as { data?: T; errors?: unknown } | undefined;
+        return { response, payload };
       } finally {
         clearTimeout(timer);
       }
@@ -50,18 +55,22 @@ export const accountQuery = async <T>(
     },
   );
 
-  const payload = (await response.json().catch(() => undefined)) as
-    { data?: T; errors?: Array<{ message?: string }> } | undefined;
+  const errors = payload?.errors;
+  const serverMessage = Array.isArray(errors) ? errors[0]?.message : undefined;
 
-  const serverMessage = payload?.errors?.[0]?.message;
-
-  if (serverMessage && isMeaningfulBody(serverMessage)) {
+  if (typeof serverMessage === 'string' && isMeaningfulBody(serverMessage)) {
     throw new UserError(serverMessage);
   }
 
   if (!response.ok) {
     throw new UserError(
       `The Browserless account API returned ${response.status}. Check that your token is valid and still active.`,
+    );
+  }
+
+  if (errors !== undefined && (!Array.isArray(errors) || errors.length > 0)) {
+    throw new UserError(
+      'The Browserless account API returned a GraphQL error.',
     );
   }
 

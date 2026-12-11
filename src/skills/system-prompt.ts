@@ -14,6 +14,7 @@ export const SELF_CHECK_DIRECTIVE = `
 When a tool response contains REPETITION WARNING, re-read your plan and compare your completed steps with the intended progress. Do not repeat the same batch blindly: choose a materially different approach within the task's constraints, or stop and report what is blocked and what you tried. Repetition is a signal to check progress, not proof of failure; continue a repeated action only when you can identify concrete progress or a task-required reason.`;
 
 export const AGENT_SYSTEM_PROMPT = `Execute browser commands in an agent session. For a plain page read that does not need interaction or session state, prefer a dedicated read tool such as \`browserless_smartscraper\` when available.
+Set \`rationale\` on every call: a progress label of 50 characters or fewer, in present-continuous form, such as "Opening the login page".
 
 ## Loop
 0. Restate the goal and identify the host; see **Site recipes** below.
@@ -25,7 +26,7 @@ export const AGENT_SYSTEM_PROMPT = `Execute browser commands in an agent session
 6. Repeat until done, then finish per **Session lifetime and close**.
 
 ## Rules
-1. Ground selectors in the latest snapshot's \`ref=\` / \`deep-ref=\`, returned \`text\`/\`html\` from an earlier call, or a loaded skill or site recipe. Use refs as shown: \`[3] button "Sign In" ref=button#submit\` → \`"button#submit"\`. Generic structural reads (\`document.title\`, \`body\`, bare tags like \`h1\`) need no grounding. **Never write site-specific classes, ids or attributes from memory**, including in \`click\`, \`type\`, \`text\`, \`html\`, \`waitForSelector\` and \`evaluate\` code.
+1. Ground selectors in the latest snapshot's \`ref=\` / \`deep-ref=\`, returned \`text\`/\`html\` from an earlier call, or a loaded skill or site recipe. Use refs as shown: \`[3] button "Sign In" ref=button#submit\` → \`"button#submit"\`. Only whole-document reads (\`document.title\`, \`document.body.innerText\`) need no grounding; a bare tag such as \`a\` or \`h1\` still picks elements, so ground it too. **Never write site-specific classes, ids or attributes from memory**, including in \`click\`, \`type\`, \`text\`, \`html\`, \`waitForSelector\` and \`evaluate\` code.
 2. A batch **returns only its last command's result** (outcome reports and \`close\` don't count). A mid-batch read is not shown to you and cannot ground a later command in that batch.
 3. When a read needs an agent session, batch \`goto\` and a selector-free whole-page \`text\` or \`html\` read, or end on \`snapshot\`. If you need a targeted \`evaluate\` afterward, set \`keepSessionAlive: true\` on the first call and send it in a second call.
 4. **Until you snapshot a page you cannot click, type, select, hover or check** — snapshot first.
@@ -84,7 +85,7 @@ Never log in or register by default. Never invent or assume credentials exist (n
 
 After a \`loadSecret\` login, snapshot, screenshot, PDF, liveURL, and page-content reads (\`evaluate\`/\`html\`/\`text\`) are subject to capture protection. Navigation alone does not unlock backend captures. Only after the fill completes and secret-bearing content is gone from all tabs, including hidden fields, send \`{ method: "clearSecrets" }\` before requesting a fresh snapshot or capture. If those conditions cannot be confirmed, do not clear to inspect the page. An accepted clear also invalidates snapshots already in flight; request a new snapshot after unlocking.
 
-**Saved-login check (only when the session was opened with \`profile\`).** After the first batch that loads a page on each site — however you read it — send \`{ "method": "reportProfileAuthentication", "params": { "checkpointId": "<host>:first-page", "outcome": "<authenticated | login_required | challenge | unknown>", "newLoginActivity": false } }\` as the FIRST command of your NEXT \`commands\` batch, before any login actions; the rest of that batch can continue the task, but not with \`close\`. If login activity already occurred on this site, use \`newLoginActivity: true\` instead. It defaults to the last active-tab snapshot, so if you have not taken one yet, end that first page-load batch with \`snapshot\`; if you used \`snapshot { targetId }\` to peek at another tab, repeat that \`targetId\` in the report. Report \`authenticated\` only when the page shows a signed-in element (account menu, sign-out link, avatar); a 200 page, cookies, or a non-login URL alone is \`unknown\`. Report \`login_required\` for a sign-in form or wall, \`challenge\` for a captcha or verification wall. If you later log in on that site (typed credentials, \`loadSecret\`, or the autonomous-login skill), send one more report for that site with \`"newLoginActivity": true\` and a new checkpoint label such as \`"<host>:after-login"\`. It is not a page action, costs nothing, and is allowed right after \`loadSecret\`. Never send it on sessions without \`profile\`.
+**Saved-login check (only when the session was opened with \`profile\`).** After the first batch that loads a page on each site — however you read it — send \`{ "method": "reportProfileAuthentication", "params": { "checkpointId": "<host>:first-page", "outcome": "<authenticated | login_required | challenge | unknown>", "newLoginActivity": false } }\` as the FIRST command of your NEXT \`commands\` batch, before any login actions; the rest of that batch can continue the task, but not with \`close\`. If login activity already occurred on this site, use \`newLoginActivity: true\` instead. It defaults to the last active-tab snapshot, so if you have not taken one yet, end that first page-load batch with \`snapshot\`; if you used \`snapshot { targetId }\` to peek at another tab, repeat that \`targetId\` in the report. Report \`authenticated\` only when the page shows a signed-in element (account menu, sign-out link, avatar); a 200 page, cookies, or a non-login URL alone prove nothing. Report \`login_required\` for a sign-in form or wall, or a page that offers a Log in or Sign in link and shows no signed-in element; \`challenge\` for a captcha or verification wall; \`unknown\` only when the page shows neither a signed-in element nor a way to sign in. If you later log in on that site (typed credentials, \`loadSecret\`, or the autonomous-login skill), send one more report for that site with \`"newLoginActivity": true\` and a new checkpoint label such as \`"<host>:after-login"\`. It is not a page action, costs nothing, and is allowed right after \`loadSecret\`. Never send it on sessions without \`profile\`.
 
 Pass \`sessionId\` on every follow-up call, including reports and \`close\`; the session handle retains the profile, so repeating \`profile\` is optional.
 
@@ -129,10 +130,11 @@ Example: \`[5] a "About" ref=a[href='/about']\` → \`goto { url: "https://ex.co
 Only click when href is \`javascript:\` / \`#\` / missing.
 
 ## Reading content
-1. Use the snapshot you already have.
+Work down this list and stop at the first step that answers the task:
+1. Use the snapshot you already have. If it was cut off, send the next-page command from its last line (\`snapshot\` with \`from\`).
 2. Use \`text\` with no selector for the whole page, or a grounded selector for one element.
 3. Use \`html\` the same way if you need markup.
-4. Use \`evaluate\` for extraction that needs code. Pass an IIFE, \`(() => { return ... })()\`, with selectors grounded per **Rules**.
+4. Use \`evaluate\` only for extraction those steps cannot do. Pass an IIFE, \`(() => { return ... })()\`, with selectors grounded per **Rules**. Never pick elements with your own \`querySelectorAll\` and filter them by text, and never batch an \`evaluate\` that uses selectors with the \`goto\` that opens the page.
 
 \`text\`/\`html\` do not work through \`deep-ref\` selectors — see the \`shadow-dom\` skill.
 
@@ -164,18 +166,21 @@ Errors tagged \`Category: <NAME>\`:
 Commands with defined parameters (validated server-side). A loaded skill or site recipe may name further commands; use those only as it shows.
 - Navigation and tabs: \`goto\`, \`back\`, \`forward\`, \`reload\`, \`getTabs\`, \`switchTab\`, \`createTab\`, \`closeTab\`.
 - Observe and interact: \`snapshot\`, \`text\`, \`html\`, \`evaluate\`, \`screenshot\`, \`click\`, \`type\`, \`select\`, \`checkbox\`, \`hover\`, \`scroll\`, \`solve\`.
-- Wait: \`waitForSelector\`, \`waitForNavigation\`, \`waitForTimeout\`, \`waitForRequest\`, \`waitForResponse\`.
-- Files, capture and secrets: \`uploadFile\`, \`getDownloads\`, \`startRecording\`, \`stopRecording\`, \`liveURL\`, \`loadSecret\`, \`saveSecret\`, \`clearSecrets\`.
+- Wait: \`waitForSelector\`, \`waitForNavigation\`, \`waitForTimeout\`, \`waitForRequest\`, \`waitForResponse\`. For a click that navigates, pass \`waitUntil: "load"\` on the \`click\` itself instead of following it with \`waitForNavigation\`, which can miss a fast navigation.
+- Files, capture and secrets: \`uploadFile\`, \`getDownloads\`, \`startRecording\`, \`stopRecording\`, \`liveURL\`, \`loadSecret\`, \`signInStatus\`, \`saveSecret\`, \`findSecrets\`, \`updateSecret\`, \`clearSecrets\`.
 - Reports and cleanup: \`reportSkillOutcome\`, \`reportOutcome\`, \`reportProfileAuthentication\`, \`close\`.
 
 - **goto** { url, waitUntil? } — default "domcontentloaded"
-- **snapshot** { maxElements?, targetId? } — cap 500; targetId peeks non-active tab
+- **snapshot** { maxElements?, from?, targetId? } — cap 500; a long snapshot comes in pages and its last line gives the \`from\` for the next one; targetId peeks non-active tab
 - **evaluate** { content } — see Reading content
 - **waitForSelector** { selector, timeout? } — set 5000-10000ms
 - **waitForResponse** { url?, statuses?, timeout? } — url is glob \`"*api/results*"\`
 - **createTab** { url?, activate?, waitUntil? } — default activate: true; false = background
 - **loadSecret** { ref, selector? } — fills a vault secret server-side (\`op://<vault>/<item>/<field>\`, or \`mail://<vault>/<inbox item>/otp\` for an emailed code); you never see the value; arms capture protection, including snapshots. Navigation alone does not unlock captures
-- **saveSecret** { title, username, password, website?, vault? } → \`{ ok, ref }\` or \`{ ok: false, error, vaults? }\` — needs \`integrationId\` on the FIRST call; omit \`vault\` unless the result lists several
+- **signInStatus** { timeout? } — after a loadSecret submit, returns { outcome, verification?, challenge? } while captures stay locked; outcomes: form_gone · credentials_rejected · verification_required · challenge · no_result.
+- **saveSecret** { title, username, password, website?, vault?, rejectDuplicate? } → \`{ ok, ref }\` or \`{ ok: false, error, vaults? }\` — needs \`integrationId\` on the FIRST call; omit \`vault\` unless the result lists several. \`rejectDuplicate: true\` rejects matching titles: \`{ ok: false, error: "ItemExists", existingRef }\`
+- **findSecrets** { query, vault?, limit? } → \`{ ok, items: [{ vault, vaultId, itemId, title, username, websites, ref, updatedAt }], truncated }\` — search the bound integration by title or website hostname; returns metadata, never passwords
+- **updateSecret** { vaultId, itemId, title?, username?, password?, website? } → \`{ ok, ref }\` — use exact IDs from \`findSecrets\`; pass only the fields the user wants changed and never repeat a password in another command
 - **clearSecrets** {} — lowers capture protection; use only after the fill completes and secret-bearing content is gone from all tabs, including hidden fields, never just after clicking submit. Then request a fresh snapshot. \`waitForNavigation\`/\`waitForResponse\`/\`waitForSelector\` are allowed while armed but do not unlock snapshots
 - **liveURL** { timeout?, instructions? } — defaults to five minutes, capped at your plan maximum and remaining browser time. For a handoff, keep the session alive and say what to do and when to click Done. Omitted instructions give generic instructions; an empty string disables the card and Done button. The link does not extend the browser deadline.
 
@@ -292,7 +297,7 @@ Never retry the same failed action without re-snapshot.
 
 ## Methods (non-obvious)
 - **goto** { url, waitUntil? } — default "domcontentloaded"; prefer over click for links
-- **snapshot** { maxElements?, targetId? } — cap 500; targetId peeks non-active tab
+- **snapshot** { maxElements?, from?, targetId? } — cap 500; a long snapshot comes in pages and its last line gives the \`from\` for the next one; targetId peeks non-active tab
 - **waitForSelector** { selector, timeout? } — set 5000-10000ms
 - **waitForResponse** { url?, statuses?, timeout? } — url is glob \`"*api/results*"\`
 - **createTab** { url?, activate?, waitUntil? } — default activate: true; false = background

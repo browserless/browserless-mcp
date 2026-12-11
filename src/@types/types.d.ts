@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type WebSocket from 'ws';
 import type {
+  ScrapeActionSchema,
   ScrapeFormatSchema,
   SmartScraperParamsSchema,
   SmartScraperResponseSchema,
@@ -235,6 +236,10 @@ export interface ActiveSession {
   // The creation session id returned by POST /profile. Reconnects attach to it
   // via /chromium/agent?sessionId rather than launching a new browser.
   creationSessionId?: string;
+  // Base URL for /chromium/agent: the worker route POST /profile's `connect`
+  // URL names (e.g. `<api>/e/<pin>`), since only that worker holds the
+  // creation session. Defaults to apiUrl, which keeps keying the session.
+  readonly attachApiUrl?: string;
   // Origin tag forwarded to the browser WS as `x-browserless-mcp-source` so the
   // server can attribute captured skills (mcp_client, cli_agent, …).
   readonly source?: string;
@@ -510,9 +515,16 @@ export interface MapLink {
   description?: string;
 }
 
+export interface MapCoverage {
+  sitemapUrls: number | null;
+  pagesScanned: string[];
+  timedOut: boolean;
+}
+
 export interface MapResponse {
   success: boolean;
   links?: MapLink[];
+  coverage?: MapCoverage;
   error?: string;
 }
 
@@ -566,6 +578,8 @@ export interface CrawlStatusResponse {
 /*  API client requests, results, and interface                        */
 /* ------------------------------------------------------------------ */
 
+export type ScrapeAction = z.infer<typeof ScrapeActionSchema>;
+
 export interface SmartScrapeRequest {
   url: string;
   formats?: ScrapeFormat[];
@@ -577,6 +591,9 @@ export interface SmartScrapeRequest {
   excludeTags?: string[];
   headers?: Record<string, string>;
   waitFor?: number;
+  actions?: ScrapeAction[];
+  location?: { country?: string };
+  maxAge?: number;
 }
 
 export type SmartScrapeResult = SmartScraperResponse & { cacheHit: boolean };
@@ -845,6 +862,12 @@ export interface ApiClient {
   crawl(params: CrawlRequest): Promise<CrawlStartResponse>;
   getCrawl(crawlId: string, skip?: number): Promise<CrawlStatusResponse>;
   cancelCrawl(crawlId: string): Promise<CrawlCancelResponse>;
+  getAgentRun(runId: string): Promise<unknown>;
+  listAgentRuns(params: {
+    limit?: number;
+    cursor?: string;
+    status?: string;
+  }): Promise<unknown>;
   listProfiles(params?: ListProfilesRequest): Promise<ProfileSummary[]>;
   stripeLinkConnection(
     action: StripeLinkAction,

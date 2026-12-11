@@ -144,6 +144,18 @@ describe('reportProfileAuthentication schema', () => {
     },
   };
 
+  it('documents sign-in links without signed-in evidence as signed out', () => {
+    const report = TypedAgentCommandSchema.options.find(
+      (option) => option.shape.method.value === 'reportProfileAuthentication',
+    )! as Extract<
+      (typeof TypedAgentCommandSchema.options)[number],
+      { shape: { method: { value: 'reportProfileAuthentication' } } }
+    >;
+    expect(report.shape.params.shape.outcome.description).to.include(
+      'Log in or Sign in link',
+    );
+  });
+
   it('accepts all outcomes, optional targets and the checkpoint boundary', () => {
     expect(isTypedAgentMethod(command.method)).to.equal(true);
     for (const outcome of [
@@ -657,6 +669,18 @@ describe('AgentParamsSchema persona', () => {
     expect(json.properties.deviceType.enum).to.deep.equal(['phone', 'tablet']);
   });
 
+  it('advertises rationale as required but still accepts calls without it', () => {
+    const json = z.toJSONSchema(AgentToolParamsSchema, { io: 'input' }) as {
+      required?: string[];
+    };
+    expect(json.required).to.deep.equal(['rationale']);
+    for (const schema of [AgentParamsSchema, AgentToolParamsSchema]) {
+      const parsed = schema.safeParse({ method: 'goto', params: {} });
+      expect(parsed.success).to.equal(true);
+      expect(parsed.data?.rationale).to.equal('');
+    }
+  });
+
   it('enforces iOS and device-kind persona relationships on both agent surfaces', () => {
     const cases: Array<[string, Record<string, unknown>, boolean, string?]> = [
       ['iOS device', { emulationOs: 'ios', emulatedDevice: 'iphone-16' }, true],
@@ -1052,6 +1076,44 @@ describe('loadSecret command', () => {
   });
 });
 
+describe('signInStatus command', () => {
+  it('defaults omitted params and accepts integer timeouts at both bounds', () => {
+    expect(
+      TypedAgentCommandSchema.parse({ method: 'signInStatus' }),
+    ).to.deep.equal({
+      method: 'signInStatus',
+      params: {},
+    });
+    for (const timeout of [0, 10000, 30000]) {
+      const command = { method: 'signInStatus', params: { timeout } };
+      expect(AgentCommandSchema.parse(command)).to.deep.equal(command);
+    }
+  });
+
+  it('rejects invalid params without falling back to generic dispatch', () => {
+    for (const params of [
+      { timeout: -1 },
+      { timeout: 30001 },
+      { timeout: 0.5 },
+      { timeout: '10000' },
+      { selector: 'input' },
+    ]) {
+      const command = { method: 'signInStatus', params };
+      expect(
+        AgentCommandSchema.safeParse(command).success,
+        JSON.stringify(params),
+      ).to.equal(false);
+    }
+  });
+
+  it('does not expose the vault sign-in check on the compliant surface', () => {
+    expect(COMPLIANT_AGENT_METHODS.has('signInStatus')).to.equal(false);
+    expect(
+      CompliantAgentCommandSchema.safeParse({ method: 'signInStatus' }).success,
+    ).to.equal(false);
+  });
+});
+
 describe('clearSecrets command', () => {
   it('accepts clearSecrets with params omitted or empty', () => {
     for (const command of [
@@ -1151,6 +1213,7 @@ describe('saveSecret command', () => {
             ...requiredParams,
             vault: 'Automation',
             website: 'https://example.com',
+            rejectDuplicate: true,
           },
         },
       ],
@@ -1158,6 +1221,7 @@ describe('saveSecret command', () => {
     const cmd = parsed.commands?.[0];
     expect(cmd?.method).to.equal('saveSecret');
     expect((cmd?.params as { vault?: string })?.vault).to.equal('Automation');
+    expect(cmd?.params).to.have.property('rejectDuplicate', true);
   });
 
   it('accepts a saveSecret command without a website', () => {
@@ -1230,6 +1294,44 @@ describe('saveSecret command', () => {
   });
 });
 
+describe('vault item commands', () => {
+  it('accepts typed vault commands but excludes them from the compliant agent', () => {
+    for (const command of [
+      { method: 'findSecrets', params: { query: 'example', limit: 50 } },
+      {
+        method: 'updateSecret',
+        params: { vaultId: 'v', itemId: 'i', website: 'https://example.test' },
+      },
+    ]) {
+      expect(TypedAgentCommandSchema.parse(command)).to.deep.equal(command);
+      expect(CompliantAgentCommandSchema.safeParse(command).success).to.equal(
+        false,
+      );
+    }
+  });
+
+  it('rejects malformed vault commands without a generic fallback', () => {
+    for (const command of [
+      ...[0, 51].map((limit) => ({
+        method: 'findSecrets',
+        params: { query: 'example', limit },
+      })),
+      { method: 'updateSecret', params: { vaultId: 'v', title: 't' } },
+      { method: 'updateSecret', params: { itemId: 'i', title: 't' } },
+      { method: 'updateSecret', params: { vaultId: 'v', itemId: 'i' } },
+      {
+        method: 'updateSecret',
+        params: { vaultId: 'v', itemId: 'i', website: '' },
+      },
+    ]) {
+      expect(
+        AgentCommandSchema.safeParse(command).success,
+        JSON.stringify(command),
+      ).to.equal(false);
+    }
+  });
+});
+
 describe('createProfile field', () => {
   it('accepts a createProfile object on its own', () => {
     const parsed = AgentParamsSchema.parse({
@@ -1263,6 +1365,20 @@ describe('AgentParamsSchema click coordinates', () => {
       rationale: 'test',
       commands: [{ method: 'click', params }],
     }).success;
+
+  it('keeps waitUntil and timeout through per-command validation', () => {
+    const command = {
+      method: 'click',
+      params: { selector: 'button#go', waitUntil: 'load', timeout: 10000 },
+    };
+    expect(TypedAgentCommandSchema.parse(command)).to.deep.equal(command);
+  });
+
+  it('rejects a waitUntil the server does not accept on click', () => {
+    expect(
+      parseClick({ selector: 'button#go', waitUntil: 'domcontentloaded' }),
+    ).to.equal(false);
+  });
 
   it('accepts a selector alone', () => {
     expect(parseClick({ selector: 'button#go' })).to.equal(true);

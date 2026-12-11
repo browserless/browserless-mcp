@@ -270,6 +270,14 @@ describe('OAuthProxy with RedisTokenStorage', () => {
   });
 
   describe('exchangeAuthorizationCode', () => {
+    async function registerTokenClient(p: OAuthProxy) {
+      const { client_id, client_secret } = await p.registerClient({
+        redirect_uris: [LEGIT_REDIRECT],
+        token_endpoint_auth_method: 'client_secret_post',
+      });
+      return { client_id, client_secret };
+    }
+
     it('rejects an unknown client_id with invalid_client', async () => {
       try {
         await proxy.exchangeAuthorizationCode({
@@ -285,12 +293,10 @@ describe('OAuthProxy with RedisTokenStorage', () => {
       }
     });
 
-    async function runToAuthorizationCode(
-      p: OAuthProxy,
-    ): Promise<{ clientId: string; code: string }> {
-      const clientId = await dcr(p);
+    async function runToAuthorizationCode(p: OAuthProxy) {
+      const client = await registerTokenClient(p);
       const authResp = await p.authorize(
-        baseAuthorizeParams({ client_id: clientId }),
+        baseAuthorizeParams({ client_id: client.client_id }),
       );
       const txId = new URL(authResp.headers.get('Location')!).searchParams.get(
         'state',
@@ -302,18 +308,18 @@ describe('OAuthProxy with RedisTokenStorage', () => {
       const code = new URL(cbResp.headers.get('Location')!).searchParams.get(
         'code',
       )!;
-      return { clientId, code };
+      return { ...client, code };
     }
 
     async function mintPkceCode(
       p: OAuthProxy,
       challenge: string,
       method = 'S256',
-    ): Promise<{ clientId: string; code: string }> {
-      const clientId = await dcr(p);
+    ) {
+      const client = await registerTokenClient(p);
       const authResp = await p.authorize(
         baseAuthorizeParams({
-          client_id: clientId,
+          client_id: client.client_id,
           code_challenge: challenge,
           code_challenge_method: method,
         } as Parameters<OAuthProxy['authorize']>[0]),
@@ -329,16 +335,15 @@ describe('OAuthProxy with RedisTokenStorage', () => {
       const code = new URL(cbResp.headers.get('Location')!).searchParams.get(
         'code',
       )!;
-      return { clientId, code };
+      return { ...client, code };
     }
 
     it('non-PKCE happy path returns the upstream access token', async () => {
       mockUpstreamTokenFetch();
-      const { clientId, code } = await runToAuthorizationCode(proxy);
+      const grant = await runToAuthorizationCode(proxy);
 
       const tokens = await proxy.exchangeAuthorizationCode({
-        client_id: clientId,
-        code,
+        ...grant,
         grant_type: 'authorization_code',
         redirect_uri: LEGIT_REDIRECT,
       });
@@ -350,19 +355,17 @@ describe('OAuthProxy with RedisTokenStorage', () => {
 
     it('non-PKCE redemption is one-time use — second call throws invalid_grant', async () => {
       mockUpstreamTokenFetch();
-      const { clientId, code } = await runToAuthorizationCode(proxy);
+      const grant = await runToAuthorizationCode(proxy);
 
       await proxy.exchangeAuthorizationCode({
-        client_id: clientId,
-        code,
+        ...grant,
         grant_type: 'authorization_code',
         redirect_uri: LEGIT_REDIRECT,
       });
 
       try {
         await proxy.exchangeAuthorizationCode({
-          client_id: clientId,
-          code,
+          ...grant,
           grant_type: 'authorization_code',
           redirect_uri: LEGIT_REDIRECT,
         });
@@ -378,20 +381,18 @@ describe('OAuthProxy with RedisTokenStorage', () => {
       // the same code. Exactly one should succeed; the other should see
       // invalid_grant. Without GETDEL (plain GET + DEL) both would succeed.
       mockUpstreamTokenFetch();
-      const { clientId, code } = await runToAuthorizationCode(proxy);
+      const grant = await runToAuthorizationCode(proxy);
 
       const proxyB = makeProxy(redis);
       try {
         const results = await Promise.allSettled([
           proxy.exchangeAuthorizationCode({
-            client_id: clientId,
-            code,
+            ...grant,
             grant_type: 'authorization_code',
             redirect_uri: LEGIT_REDIRECT,
           }),
           proxyB.exchangeAuthorizationCode({
-            client_id: clientId,
-            code,
+            ...grant,
             grant_type: 'authorization_code',
             redirect_uri: LEGIT_REDIRECT,
           }),
@@ -413,11 +414,10 @@ describe('OAuthProxy with RedisTokenStorage', () => {
 
     it('passes through an upstream id_token (OIDC)', async () => {
       mockUpstreamTokenFetch({ id_token: 'UP_ID_TOKEN' });
-      const { clientId, code } = await runToAuthorizationCode(proxy);
+      const grant = await runToAuthorizationCode(proxy);
 
       const tokens = await proxy.exchangeAuthorizationCode({
-        client_id: clientId,
-        code,
+        ...grant,
         grant_type: 'authorization_code',
         redirect_uri: LEGIT_REDIRECT,
       });
@@ -429,13 +429,13 @@ describe('OAuthProxy with RedisTokenStorage', () => {
       // Auth-code-injection defense: a code minted for client A must not be
       // redeemable by a different (also registered) client B.
       mockUpstreamTokenFetch();
-      const { clientId: clientA, code } = await runToAuthorizationCode(proxy);
-      const clientB = await dcr(proxy, ['https://client.example.com/b']);
-      expect(clientB).to.not.equal(clientA);
+      const { client_id: clientA, code } = await runToAuthorizationCode(proxy);
+      const clientB = await registerTokenClient(proxy);
+      expect(clientB.client_id).to.not.equal(clientA);
 
       try {
         await proxy.exchangeAuthorizationCode({
-          client_id: clientB,
+          ...clientB,
           code,
           grant_type: 'authorization_code',
           redirect_uri: LEGIT_REDIRECT,
@@ -443,13 +443,13 @@ describe('OAuthProxy with RedisTokenStorage', () => {
         expect.fail('should have thrown');
       } catch (err) {
         expect(err).to.be.instanceOf(OAuthProxyError);
-        expect((err as OAuthProxyError).code).to.equal('invalid_client');
+        expect((err as OAuthProxyError).code).to.equal('invalid_grant');
       }
     });
 
     it('PKCE happy path validates the verifier across instances', async () => {
       const { createHash } = await import('node:crypto');
-      const verifier = 'test-code-verifier-abc123';
+      const verifier = 'test-code-verifier-abc123'.padEnd(43, 'x');
       const challenge = createHash('sha256')
         .update(verifier)
         .digest('base64url');
@@ -458,14 +458,13 @@ describe('OAuthProxy with RedisTokenStorage', () => {
       // Mint on instance A, redeem on instance B — the code (with its PKCE
       // challenge) round-trips through shared Redis.
       const proxyA = makeProxy(redis);
-      const { clientId, code } = await mintPkceCode(proxyA, challenge);
+      const grant = await mintPkceCode(proxyA, challenge);
       proxyA.destroy();
 
       const proxyB = makeProxy(redis);
       try {
         const tokens = await proxyB.exchangeAuthorizationCode({
-          client_id: clientId,
-          code,
+          ...grant,
           code_verifier: verifier,
           grant_type: 'authorization_code',
           redirect_uri: LEGIT_REDIRECT,
@@ -479,17 +478,16 @@ describe('OAuthProxy with RedisTokenStorage', () => {
     it('PKCE rejects a wrong code_verifier with invalid_grant', async () => {
       const { createHash } = await import('node:crypto');
       const challenge = createHash('sha256')
-        .update('the-real-verifier')
+        .update('the-real-verifier'.padEnd(43, 'x'))
         .digest('base64url');
 
       mockUpstreamTokenFetch();
-      const { clientId, code } = await mintPkceCode(proxy, challenge);
+      const grant = await mintPkceCode(proxy, challenge);
 
       try {
         await proxy.exchangeAuthorizationCode({
-          client_id: clientId,
-          code,
-          code_verifier: 'the-WRONG-verifier',
+          ...grant,
+          code_verifier: 'the-WRONG-verifier'.padEnd(43, 'x'),
           grant_type: 'authorization_code',
           redirect_uri: LEGIT_REDIRECT,
         });
@@ -503,16 +501,15 @@ describe('OAuthProxy with RedisTokenStorage', () => {
     it('PKCE rejects a missing code_verifier with invalid_request', async () => {
       const { createHash } = await import('node:crypto');
       const challenge = createHash('sha256')
-        .update('the-real-verifier')
+        .update('the-real-verifier'.padEnd(43, 'x'))
         .digest('base64url');
 
       mockUpstreamTokenFetch();
-      const { clientId, code } = await mintPkceCode(proxy, challenge);
+      const grant = await mintPkceCode(proxy, challenge);
 
       try {
         await proxy.exchangeAuthorizationCode({
-          client_id: clientId,
-          code,
+          ...grant,
           grant_type: 'authorization_code',
           redirect_uri: LEGIT_REDIRECT,
         });
@@ -526,12 +523,11 @@ describe('OAuthProxy with RedisTokenStorage', () => {
     it('PKCE plain method happy path (challenge equals verifier)', async () => {
       mockUpstreamTokenFetch();
       // For the "plain" method the challenge is the verifier verbatim.
-      const verifier = 'plain-code-verifier-value';
-      const { clientId, code } = await mintPkceCode(proxy, verifier, 'plain');
+      const verifier = 'plain-code-verifier-value'.padEnd(43, 'x');
+      const grant = await mintPkceCode(proxy, verifier, 'plain');
 
       const tokens = await proxy.exchangeAuthorizationCode({
-        client_id: clientId,
-        code,
+        ...grant,
         code_verifier: verifier,
         grant_type: 'authorization_code',
         redirect_uri: LEGIT_REDIRECT,
@@ -541,17 +537,16 @@ describe('OAuthProxy with RedisTokenStorage', () => {
 
     it('PKCE plain method rejects a wrong code_verifier with invalid_grant', async () => {
       mockUpstreamTokenFetch();
-      const { clientId, code } = await mintPkceCode(
+      const grant = await mintPkceCode(
         proxy,
-        'the-real-plain-verifier',
+        'the-real-plain-verifier'.padEnd(43, 'x'),
         'plain',
       );
 
       try {
         await proxy.exchangeAuthorizationCode({
-          client_id: clientId,
-          code,
-          code_verifier: 'the-WRONG-plain-verifier',
+          ...grant,
+          code_verifier: 'the-WRONG-plain-verifier'.padEnd(43, 'x'),
           grant_type: 'authorization_code',
           redirect_uri: LEGIT_REDIRECT,
         });

@@ -24,6 +24,8 @@ import {
   validateSecretCaptureOrdering,
   closeReminder,
   nextProfileAuthState,
+  reportedProfileHost,
+  savedLoginNotice,
   SAVED_LOGIN_REMINDER,
   SKILL_OUTCOME_NOT_RECORDED as skillNotRecorded,
 } from '../../src/tools/agent.js';
@@ -234,6 +236,11 @@ describe('agent secret-capture preflight', () => {
           method: 'loadSecret',
           params: { ref: 'op://v/i/password', selector: '#password' },
         },
+        { method: 'findSecrets', params: { query: 'example' } },
+        {
+          method: 'updateSecret',
+          params: { vaultId: 'v', itemId: 'i', title: 't' },
+        },
         {
           method: 'saveSecret',
           params: {
@@ -407,6 +414,23 @@ describe('formatAgentCommandLog', () => {
     }
     expect(params.website).to.equal(website);
     expect(params.password).to.equal('synthetic-password');
+  });
+
+  it('redacts updateSecret password and website independently of length', () => {
+    for (const password of ['x', 'x'.repeat(64)]) {
+      const message = formatAgentCommandLog({
+        method: 'updateSecret',
+        params: {
+          vaultId: 'v',
+          itemId: 'i',
+          password,
+          website: 'https://example.test/?token=fixture',
+        },
+      });
+      expect(message).to.equal(
+        'agent: updateSecret {"vaultId":"v","itemId":"i","password":"[REDACTED]","website":"[REDACTED]"}',
+      );
+    }
   });
 
   it('leaves non-saveSecret command parameters unchanged', () => {
@@ -2342,6 +2366,131 @@ describe('browserless_agent repetition self-check', () => {
 describe('browserless_agent one-shot sessions', () => {
   afterEach(() => sinon.restore());
 
+  // 600 links with long refs: well past one snapshot page.
+  const denseSnapshot = {
+    url: 'https://example.com/list',
+    title: 'List',
+    time: 1,
+    elements: Array.from({ length: 600 }, (_, i) => ({
+      ref: i + 1,
+      role: 'link',
+      name: `Item ${i + 1}`,
+      selector: `a[href='/item/${i + 1}/${'x'.repeat(120)}']`,
+      tag: 'a',
+    })),
+  };
+  const denseServer = () =>
+    makeRespondingServer((method) =>
+      method === 'snapshot' ? denseSnapshot : {},
+    );
+  const NEXT_PAGE =
+    /Next page: \{"method":"snapshot","params":\{"from":(\d+)\}\}\./;
+  const REOPEN =
+    'This browser closes with this call. To page, open the page again with `keepSessionAlive: true`.';
+  const REOPEN_WITHOUT_CLOSE =
+    'This batch closed the browser. To page, open the page again without `close` and with `keepSessionAlive: true`.';
+  const goto = { method: 'goto', params: { url: denseSnapshot.url } };
+
+  for (const [name, keepSessionAlive] of [
+    ['by default', undefined],
+    ['with keepSessionAlive: false', false],
+  ] as const) {
+    it(`says a paged snapshot cannot be continued when the browser closes ${name}`, async () => {
+      const srv = await denseServer();
+      try {
+        const text = JSON.stringify(
+          await getAgentExecute(srv.url)(
+            { keepSessionAlive, commands: [goto, { method: 'snapshot' }] },
+            mockContext,
+          ),
+        );
+        expect(text).to.match(
+          new RegExp(NEXT_PAGE.source.replace(/"/g, '\\\\"')),
+        );
+        expect(text).to.include(REOPEN);
+        expect(text).to.include('Browser session closed (one-shot)');
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  it('tells the caller to drop close when the batch itself closed the browser', async () => {
+    const srv = await denseServer();
+    try {
+      const text = JSON.stringify(
+        await getAgentExecute(srv.url)(
+          {
+            keepSessionAlive: true,
+            commands: [goto, { method: 'snapshot' }, { method: 'close' }],
+          },
+          mockContext,
+        ),
+      );
+      expect(text).to.include(REOPEN_WITHOUT_CLOSE);
+      expect(text).not.to.include(REOPEN);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('pages a kept-alive snapshot without a closing note and records each page as paged', async () => {
+    const srv = await denseServer();
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    const execute = getAgentExecute(srv.url, 'stdio', analytics);
+    const textOf = (result: unknown): string =>
+      (result as { content: Array<{ text: string }> }).content[0].text;
+    try {
+      const first = textOf(
+        await execute(
+          { keepSessionAlive: true, commands: [goto, { method: 'snapshot' }] },
+          mockContext,
+        ),
+      );
+      const sessionId = first.match(/sessionId: (\S+)/)?.[1];
+      const from = Number(first.match(NEXT_PAGE)?.[1]);
+
+      expect(first).not.to.include('To page, open the page again');
+      expect(first.length).to.be.at.most(50_000);
+      expect(from).to.be.greaterThan(1);
+
+      let last = first;
+      for (let next = from; next;) {
+        last = textOf(
+          await execute(
+            {
+              sessionId,
+              commands: [{ method: 'snapshot', params: { from: next } }],
+            },
+            mockContext,
+          ),
+        );
+        next = Number(last.match(NEXT_PAGE)?.[1] ?? 0);
+      }
+
+      expect(last).to.include('of 600');
+      expect(last).to.include('[600] a link "Item 600"');
+      expect(last).not.to.include('more elements not shown');
+      for (const call of fire.getCalls()) {
+        expect(call.args[2]).to.include({
+          snapshot_elements: 600,
+          snapshot_paged: true,
+        });
+        expect(
+          (call.args[2] as { response_chars?: unknown }).response_chars,
+        ).to.be.a('number');
+      }
+      expect(fire.callCount).to.be.greaterThan(1);
+      await execute(
+        { sessionId, commands: [{ method: 'close' }] },
+        mockContext,
+      );
+    } finally {
+      await srv.close();
+    }
+  });
+
   for (const row of [
     {
       name: 'dead handle',
@@ -3449,6 +3598,30 @@ describe('browserless_agent OAuth session ownership', () => {
 describe('browserless_agent integration binding guard', () => {
   afterEach(() => sinon.restore());
 
+  it('rejects compliant attachments before capability discovery', async () => {
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('Unexpected request'));
+    const execute = getAgentExecute(
+      'http://127.0.0.1:1',
+      'httpStream',
+      undefined,
+      true,
+    );
+    try {
+      await execute(
+        { method: 'snapshot', requiredCapabilities: ['vision'] },
+        { ...mockContext, session: { attachSessionId: 'fixture-browser' } },
+      );
+      expect.fail('expected UserError');
+    } catch (error) {
+      expect((error as Error).message).to.include(
+        'Attaching to a browser session is not available',
+      );
+    }
+    expect(fetchStub.callCount).to.equal(0);
+  });
+
   it('fails a missing declared capability before opening a WebSocket', async () => {
     const fetchStub = sinon.stub(globalThis, 'fetch').resolves(
       new Response(
@@ -3564,23 +3737,72 @@ describe('browserless_agent integration binding guard', () => {
     }
   });
 
-  it('rejects capture in a later call reusing a secret-bearing session', async () => {
-    const srv = await makeRespondingServer((method) =>
-      method === 'loadSecret' ? { ok: true } : {},
-    );
+  it('checks sign-in after a vault submit without unlocking later captures', async () => {
+    const status = { outcome: 'credentials_rejected', time: 500 };
+    const statusParams: unknown[] = [];
+    const srv = await makeRespondingServer((method, params) => {
+      if (method === 'loadSecret') return { ok: true };
+      if (method === 'waitForNavigation') {
+        return new AgentErrorFrame({
+          code: 'TIMEOUT',
+          message: 'Navigation timed out',
+        });
+      }
+      if (method === 'signInStatus') {
+        statusParams.push(params);
+        return status;
+      }
+      return {};
+    });
     const execute = getAgentExecute(srv.url);
     let handle: string | undefined;
     try {
-      const loaded = (await execute(
+      try {
+        await execute(
+          {
+            commands: [
+              { method: 'loadSecret', params: { ref: 'password' } },
+              { method: 'click', params: { selector: '#submit' } },
+              { method: 'waitForNavigation', params: { timeout: 10000 } },
+            ],
+            keepSessionAlive: true,
+          },
+          { ...mockContext, sessionId: 'secret-cross-call-1' },
+        );
+        expect.fail('expected navigation timeout');
+      } catch (err) {
+        const message = (err as Error).message;
+        handle = /sessionId: (\S+)/.exec(message)?.[1];
+        expect(message).to.include('Navigation timed out');
+      }
+      expect(handle).to.match(/^s:/);
+
+      try {
+        await execute(
+          {
+            method: 'signInStatus',
+            params: { selector: 'input' },
+            sessionId: handle,
+          },
+          { ...mockContext, sessionId: 'secret-cross-call-2' },
+        );
+        expect.fail('expected UserError');
+      } catch (err) {
+        expect(err).to.have.property('code', 'INVALID_PARAMS');
+      }
+
+      const checked = (await execute(
         {
-          method: 'loadSecret',
-          params: { ref: 'password' },
+          commands: [{ method: 'signInStatus', params: { timeout: 10000 } }],
+          sessionId: handle,
           keepSessionAlive: true,
         },
-        { ...mockContext, sessionId: 'secret-cross-call-1' },
+        { ...mockContext, sessionId: 'secret-cross-call-2' },
       )) as { content: Array<{ text?: string }> };
-      handle = /sessionId: (\S+)/.exec(loaded.content[0].text ?? '')?.[1];
-      expect(handle).to.match(/^s:/);
+      expect(statusParams).to.deep.equal([{ timeout: 10000 }]);
+      expect(checked.content[0].text).to.include(
+        JSON.stringify(status, null, 2),
+      );
 
       try {
         await execute(
@@ -4145,6 +4367,33 @@ describe('browserless_agent retry-guard (runCommands)', () => {
 
   afterEach(() => sinon.restore());
 
+  for (const [method, params] of [
+    ['updateSecret', { vaultId: 'v', password: 'synthetic-password' }],
+    ['findSecrets', { query: '   ' }],
+    ['findSecrets', { query: 'example', limit: 51 }],
+  ] as const) {
+    it(`rejects invalid single ${method} params before connecting`, async () => {
+      const srv = await makeRespondingServer(() => ({ ok: true }));
+      try {
+        const execute = getAgentExecute(srv.url);
+        let failure: unknown;
+        try {
+          await execute(
+            { method, params },
+            ctx(`single-command-validation-${JSON.stringify(params)}`),
+          );
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).to.be.instanceOf(UserError);
+        expect((failure as { code?: string }).code).to.equal('INVALID_PARAMS');
+        expect(srv.hits()).to.equal(0);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
   it('rejects an incomplete single saveSecret before connecting', async () => {
     const srv = await makeRespondingServer(() => ({ ok: true }));
     try {
@@ -4173,11 +4422,18 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
-  for (const failingMethod of ['saveSecret', 'click']) {
-    it(`does not replay a vault write after ${failingMethod} fails`, async () => {
+  for (const [writeMethod, failingMethod, loseReply] of [
+    ['saveSecret', 'saveSecret'],
+    ['saveSecret', 'click'],
+    ['updateSecret', 'click'],
+    ['saveSecret', 'saveSecret', true],
+    ['updateSecret', 'updateSecret', true],
+  ] as const) {
+    it(`does not replay ${writeMethod} after ${failingMethod} ${loseReply ? 'loses its reply' : 'fails'}`, async () => {
       let saves = 0;
-      const srv = await makeRespondingServer((method) => {
-        if (method === 'saveSecret') saves++;
+      const srv = await makeRespondingServer((method, _params, ws) => {
+        if (method === writeMethod) saves++;
+        if (method === failingMethod && loseReply) return ws.terminate();
         return method === failingMethod
           ? new AgentErrorFrame({ code: 'BROWSER_CRASHED', message: 'crashed' })
           : { ok: true, ref: 'op://vault/item/password' };
@@ -4190,18 +4446,25 @@ describe('browserless_agent retry-guard (runCommands)', () => {
             {
               commands: [
                 {
-                  method: 'saveSecret',
-                  params: {
-                    vault: 'Automation',
-                    title: 'Login',
-                    username: 'test@example.com',
-                    password: 'synthetic-password',
-                  },
+                  method: writeMethod,
+                  params:
+                    writeMethod === 'updateSecret'
+                      ? {
+                          vaultId: 'v',
+                          itemId: 'i',
+                          password: 'synthetic-password',
+                        }
+                      : {
+                          vault: 'Automation',
+                          title: 'Login',
+                          username: 'test@example.com',
+                          password: 'synthetic-password',
+                        },
                 },
                 { method: 'click', params: { selector: '#next' } },
               ],
             },
-            ctx(`save-no-retry-${failingMethod}`),
+            ctx(`${writeMethod}-no-retry-${failingMethod}`),
           );
         } catch (error) {
           failure = error;
@@ -4209,6 +4472,57 @@ describe('browserless_agent retry-guard (runCommands)', () => {
         expect(failure).to.be.instanceOf(UserError);
         expect(saves).to.equal(1);
         expect(srv.hits()).to.equal(1);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  for (const supported of [false, true]) {
+    it(`dispatches a duplicate-protected save only when supported (${supported})`, async () => {
+      sinon.stub(globalThis, 'fetch').resolves(
+        new Response(
+          JSON.stringify({
+            version: 1,
+            route: '/chromium/agent',
+            capabilities: supported
+              ? { 'save-secret-reject-duplicate': { available: true } }
+              : {},
+          }),
+        ),
+      );
+      const methods: string[] = [];
+      const srv = await makeRespondingServer((method) => {
+        methods.push(method);
+        return { ok: true, ref: 'op://v/i/password' };
+      });
+      try {
+        const result = getAgentExecute(srv.url)(
+          {
+            method: 'saveSecret',
+            params: {
+              title: 'Login',
+              username: 'u',
+              password: 'fixture',
+              rejectDuplicate: true,
+            },
+          },
+          ctx(`duplicate-support-${supported}`),
+        );
+        if (supported) await result;
+        else {
+          const failure = await Promise.resolve(result).catch(
+            (error: unknown) => error,
+          );
+          expect(failure).to.be.instanceOf(UserError);
+          expect((failure as Error).message).to.include(
+            'save-secret-reject-duplicate',
+          );
+        }
+        expect(srv.hits()).to.equal(supported ? 1 : 0);
+        expect(
+          methods.filter((method) => method.startsWith('saveSecret')),
+        ).to.deep.equal(supported ? ['saveSecretRejectDuplicate'] : []);
       } finally {
         await srv.close();
       }
@@ -4393,18 +4707,28 @@ describe('browserless_agent live URL handoff', () => {
             title: 'Sign in',
             steps: ['Sign in to your account', 'Click Done'],
           };
-          for (const params of [
-            undefined,
-            {},
-            { timeout: 120_000 },
-            { interactable: true },
-            { interactable: false },
-            { instructions: '' },
-            { instructions: '   ' },
-            { instructions },
-            { timeout: 120_000, instructions: 'Sign in, then click Done.' },
-            { timeout: 600_000, instructions },
-          ]) {
+          for (const [params, interactable] of [
+            [undefined, true],
+            [{}, true],
+            [{ timeout: 120_000 }, true],
+            [{ interactable: true }, true],
+            [{ interactable: false }, false],
+            [{ instructions: '' }, true],
+            [{ instructions: '   ' }, true],
+            [{ instructions: {} }, true],
+            [{ instructions: { title: '', summary: ' ', steps: [] } }, true],
+            [{ instructions: { title: 'Sign in' } }, true],
+            [{ instructions: { summary: 'Sign in' } }, true],
+            [{ instructions }, true],
+            [
+              { timeout: 120_000, instructions: 'Sign in, then click Done.' },
+              true,
+            ],
+            [{ timeout: 600_000, instructions }, true],
+            [{ interactable: false, instructions }, false],
+            [{ interactable: false, instructions: 'Sign in' }, false],
+            [{ interactable: true, instructions: '' }, true],
+          ] as Array<[Record<string, unknown> | undefined, boolean]>) {
             const command = { method: 'liveURL', params };
             const result = await execute(
               {
@@ -4416,14 +4740,19 @@ describe('browserless_agent live URL handoff', () => {
             expect(sent.at(-1)).to.deep.equal({
               ...params,
               timeout: params?.timeout ?? 300_000,
-              ...(params?.interactable !== false &&
-              params?.instructions === undefined
+              interactable,
+              ...(interactable && params?.instructions === undefined
                 ? {
                     instructions:
                       'Complete the step shown on screen, then use the completion button.',
                   }
                 : {}),
             });
+            expect(
+              (result as { content: Content[] }).content
+                .map((item: Content) => (item.type === 'text' ? item.text : ''))
+                .join('\n'),
+            ).to.include(`"interactable": ${interactable}`);
             expect(JSON.stringify(result)).not.to.include('closed (one-shot)');
             const handle = /sessionId: (\S+) /.exec(JSON.stringify(result))![1];
             const upgrades = srv.hits();
@@ -4684,8 +5013,10 @@ describe('browserless_agent _prompt capture', () => {
         expect(fire.firstCall.args[2]).not.to.have.property(
           'error_status_code',
         );
-        if (reason === 'unknown')
-          expect(fire.firstCall.args[2]).not.to.have.property('error_code');
+        // A private code is never published; the category name stands in.
+        expect(fire.firstCall.args[2].error_code).to.equal(
+          !code || code.startsWith('opaque') ? reason.toUpperCase() : code,
+        );
       } finally {
         await srv.close();
       }
@@ -5683,6 +6014,202 @@ describe('saved-login reminders through browserless_agent', () => {
       await srv.close();
     }
   });
+});
+
+describe('reportedProfileHost', () => {
+  it('attributes a report to its target without falling back to an unrelated active tab', () => {
+    const state = {
+      activeTargetId: 'active',
+      activeHost: 'shop.example.com',
+      targetHosts: new Map([['background', 'other.example.com']]),
+    };
+    expect(reportedProfileHost(state, 'background')).to.equal(
+      'other.example.com',
+    );
+    expect(reportedProfileHost(state, 'active')).to.equal('shop.example.com');
+    expect(reportedProfileHost(state, undefined)).to.equal('shop.example.com');
+    expect(reportedProfileHost(state, 'unobserved')).to.equal(undefined);
+    expect(reportedProfileHost({ targetHosts: new Map() }, undefined)).to.equal(
+      undefined,
+    );
+  });
+});
+
+describe('savedLoginNotice', () => {
+  it('offers the correct refresh guide without inventing a site or profile name', () => {
+    expect(savedLoginNotice('login_required', undefined, undefined))
+      .to.include('saved profile opened this site')
+      .and.include('auth-profile')
+      .and.include('profile-import')
+      .and.not.include('undefined');
+  });
+});
+
+describe('saved-login notices through browserless_agent', () => {
+  afterEach(() => sinon.restore());
+  beforeEach(async () => {
+    for (const host of ['shop.example.com', 'other.example.com']) {
+      await seedSiteSkill(host, 'saved-login-test', 'Read the page.');
+    }
+  });
+
+  const text = (result: any): string =>
+    result.content.map((c: { text?: string }) => c.text ?? '').join('\n');
+  const report = (outcome = 'login_required', newLoginActivity = false) => ({
+    method: 'reportProfileAuthentication',
+    params: { outcome, newLoginActivity, checkpointId: 'first-page' },
+  });
+
+  for (const scenario of [
+    'evaluate',
+    'close',
+    'challenge',
+    'unknown',
+    'authenticated',
+    'after login',
+    'rejected',
+    'second report',
+    'snapshot',
+    'error',
+    'second site',
+    'cross-host network wait',
+    'retry',
+  ]) {
+    it(`handles ${scenario} without losing or overstating the notice`, async () => {
+      let target = 'T1';
+      let clicks = 0;
+      const srv = await makeRespondingServer((method) => {
+        if (method === 'snapshot')
+          return {
+            url:
+              target === 'T1'
+                ? 'https://shop.example.com/'
+                : 'https://other.example.com/',
+            title: 'Shop',
+            elements: [],
+            time: 0,
+            activeTargetId: target,
+          };
+        if (method === 'waitForResponse')
+          return { url: 'https://api.example.net/data', status: 200 };
+        // The retry must preserve the earlier acceptance even if replay declines it.
+        if (method === 'reportProfileAuthentication')
+          return { recorded: scenario !== 'rejected' && clicks === 0 };
+        if (method === 'evaluate' && scenario === 'error') {
+          return new AgentErrorFrame({
+            code: 'INVALID_PARAMS',
+            message: 'evaluation failed',
+          });
+        }
+        if (method === 'click' && ++clicks === 1) {
+          return new AgentErrorFrame({
+            code: 'BROWSER_CRASHED',
+            message: 'browser crashed',
+          });
+        }
+        return { result: 'page result' };
+      });
+      try {
+        const execute = getAgentExecute(srv.url);
+        const opened = text(
+          await execute(
+            {
+              profile: 'shop-login',
+              keepSessionAlive: true,
+              commands: [{ method: 'snapshot' }],
+            },
+            mockContext,
+          ),
+        );
+        const sessionId = opened.match(/sessionId:\s*(\S+)/)![1];
+        const run = async (...commands: unknown[]) =>
+          text(await execute({ sessionId, commands }, mockContext));
+        if (scenario === 'cross-host network wait') {
+          await run({ method: 'waitForResponse', params: {} });
+        }
+        const outcome = ['challenge', 'unknown', 'authenticated'].includes(
+          scenario,
+        )
+          ? scenario
+          : 'login_required';
+        const evaluate = {
+          method: 'evaluate',
+          params: { content: 'document.title' },
+        };
+        const last =
+          scenario === 'close' || scenario === 'snapshot'
+            ? { method: scenario }
+            : scenario === 'retry'
+              ? { method: 'click', params: { selector: 'a' } }
+              : evaluate;
+        const first =
+          scenario === 'error'
+            ? await run(report(), last).then(
+                () => {
+                  throw new Error('expected evaluation to fail');
+                },
+                (error: Error) => error.message,
+              )
+            : await run(
+                ...(scenario === 'retry' ? [{ method: 'snapshot' }] : []),
+                report(outcome, scenario === 'after login'),
+                last,
+              );
+        const notices = /Saved login (expired|blocked|not confirmed):/g;
+        if (['authenticated', 'after login', 'rejected'].includes(scenario)) {
+          expect(first).not.to.match(notices);
+          return;
+        }
+        const marker =
+          outcome === 'challenge'
+            ? 'blocked'
+            : outcome === 'unknown'
+              ? 'not confirmed'
+              : 'expired';
+        expect(first.match(notices)).to.deep.equal([`Saved login ${marker}:`]);
+        expect(first)
+          .to.include('shop.example.com')
+          .and.include('"shop-login"');
+        if (marker === 'expired') {
+          expect(first).to.include('the first page was signed out');
+        }
+        if (scenario === 'cross-host network wait') {
+          expect(first).not.to.include('api.example.net');
+        }
+        if (outcome === 'unknown')
+          expect(first)
+            .to.include(
+              'If the user expected signed-in access for this task and',
+            )
+            .and.include('Log in or Sign in link')
+            .and.include('Otherwise continue the task');
+        else
+          expect(first)
+            .to.include('If the user expects this profile to be signed in to')
+            .and.include(
+              'or if shop.example.com is a sign-in redirect for a site the user expected the profile to restore access to',
+            );
+        if (scenario === 'error') expect(first).to.include('evaluation failed');
+        if (scenario === 'retry') expect(clicks).to.equal(2);
+        if (scenario === 'second report') {
+          const duplicate = report();
+          duplicate.params.checkpointId = 'different-label';
+          expect(await run(duplicate, evaluate)).not.to.match(notices);
+        }
+        if (scenario === 'second site') {
+          target = 'T2';
+          const second = await run({ method: 'snapshot' }, report(), evaluate);
+          expect(second.match(notices)).to.deep.equal(['Saved login expired:']);
+          expect(second).to.include(
+            'If the user expects this profile to be signed in to other.example.com',
+          );
+          expect(second).not.to.include('shop.example.com');
+        }
+      } finally {
+        await srv.close();
+      }
+    });
+  }
 });
 
 describe('browserless_agent reportProfileAuthentication', () => {

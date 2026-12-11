@@ -69,6 +69,17 @@ test('rejects npm package leakage', () => {
   assert.notEqual(result.status, 0);
 });
 
+test('rejects plugin-specific wording in the portable skill', () => {
+  const result = check((r) =>
+    fs.appendFileSync(
+      path.join(r, 'kiro/skills/browserless/SKILL.md'),
+      '\nUse the MCP server supplied by This Plugin.\n',
+    ),
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /skill must not refer to the plugin/i);
+});
+
 test('rejects a missing bundled skill reference', () => {
   const result = check((r) =>
     fs.unlinkSync(

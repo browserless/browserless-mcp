@@ -34,7 +34,11 @@ describe('registration and credential guidance', () => {
       AGENT_SYSTEM_PROMPT.split('## Commands')[1].split('\n## ')[0];
     for (const text of [
       '**loadSecret** { ref, selector? }',
-      '**saveSecret** { title, username, password, website?, vault? }',
+      '**signInStatus** { timeout? } — after a loadSecret submit',
+      'while captures stay locked; outcomes: form_gone · credentials_rejected · verification_required · challenge · no_result',
+      '**saveSecret** { title, username, password, website?, vault?, rejectDuplicate? }',
+      '**findSecrets** { query, vault?, limit? }',
+      '**updateSecret** { vaultId, itemId, title?, username?, password?, website? }',
       '**clearSecrets** {}',
       'mail://<vault>/<inbox item>/otp',
     ]) {
@@ -97,6 +101,19 @@ it('keeps profile reporting evidence and ordering explicit in login guidance', (
   expect(login).to.include('"challenge"');
   expect(login).to.include('"unknown"');
   expect(login).not.to.include('when a signal held');
+});
+
+it('treats sign-in links without signed-in evidence as signed out', () => {
+  const auth = AGENT_SYSTEM_PROMPT.split('## Auth')[1].split('\n## ')[0];
+  for (const id of [
+    'auth-profile',
+    'autonomous-login',
+    'profile-import',
+  ] as const) {
+    expect(renderSkill(id, false)).to.include('Log in or Sign in link');
+  }
+  expect(auth).to.include('Log in or Sign in link');
+  expect(auth).not.to.include('non-login URL alone is `unknown`');
 });
 
 describe('outcome reporting guidance', () => {
@@ -231,7 +248,10 @@ describe('agent system prompt contextual snapshot guidance', () => {
     for (const text of [
       'autonomous-registration',
       'loadSecret',
+      'signInStatus',
       'saveSecret',
+      'findSecrets',
+      'updateSecret',
       'clearSecrets',
     ]) {
       expect(COMPLIANT_AGENT_SYSTEM_PROMPT).to.not.include(text);

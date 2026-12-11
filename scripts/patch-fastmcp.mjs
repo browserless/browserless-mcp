@@ -184,17 +184,14 @@ if (mcpProxyEntry) {
   });
   // Node ignores a request listener's returned promise. Contain rejections at
   // that boundary for both HTTP and HTTPS, without a global rejection handler.
-  for (const createServer of [
-    'http.createServer(',
-    'https.createServer(options, ',
-  ]) {
-    patch({
-      name: `${createServer.startsWith('https') ? 'HTTPS' : 'HTTP'} request rejection containment`,
-      dist: dirname(mcpProxyEntry),
-      files: /\.(mjs|js)$/,
-      from: `${createServer}requestListener)`,
-      to: `${createServer}(req, res) => {
-        requestListener(req, res).catch((error) => {
+  // mcp-proxy 6.11.3 made its listener synchronous (it contains its own
+  // rejections), so adopt whatever the listener returns instead of assuming a
+  // promise. npm keeps an unchanged dependency's files across upgrades, so an
+  // install still carrying the earlier `requestListener(req, res).catch(`
+  // wrapper is rewritten in place rather than reported as a missing target.
+  const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const containRequest = (createServer, call) => `${createServer}(req, res) => {
+        ${call}.catch((error) => {
           console.error("[mcp-proxy] error handling request", error);
           if (res.writableEnded || res.destroyed) return;
           try {
@@ -209,7 +206,28 @@ if (mcpProxyEntry) {
             res.destroy();
           }
         });
-      })`,
+      })`;
+  for (const createServer of [
+    'http.createServer(',
+    'https.createServer(options, ',
+  ]) {
+    patch({
+      name: `${createServer.startsWith('https') ? 'HTTPS' : 'HTTP'} request rejection containment`,
+      dist: dirname(mcpProxyEntry),
+      files: /\.(mjs|js)$/,
+      from: new RegExp(
+        [
+          `${createServer}requestListener)`,
+          containRequest(createServer, 'requestListener(req, res)'),
+        ]
+          .map(escapeRegExp)
+          .join('|'),
+        'g',
+      ),
+      to: containRequest(
+        createServer,
+        'Promise.resolve(requestListener(req, res))',
+      ),
       required: requireSecurityPatches,
     });
   }
@@ -561,10 +579,10 @@ try {
   // without buffering history or deadlocking a valid replay's first write.
   patchReplay(edgeDist, 'activeSessionId', () => [
     [
-      'this._replaysInFlight += 1;\n    void (async () => {',
+      'this._replaysInFlight.add(stream);\n    void (async () => {',
       `let resolveReplayResponse;
     const replayResponse = new Promise(resolve => { resolveReplayResponse = resolve; });
-    this._replaysInFlight += 1;
+    this._replaysInFlight.add(stream);
     void (async () => {`,
     ],
     [
@@ -572,18 +590,20 @@ try {
       'send: async (eventId, message) => {\n            resolveReplayResponse();\n            await this.writeSSEEventWithId(writer, eventId, message);',
     ],
     [
-      'if (this._streamGeneration !== generation) {',
-      `if (!streamId) {
+      '        });\n        if (this._streamGeneration !== generation) {\n          return;',
+      `        });
+        if (!streamId) {
           resolveReplayResponse(this.createErrorResponse(400, -32000, "Invalid replay cursor"));
           await this.closeQuietly(writer);
           return;
         }
         resolveReplayResponse();
-        if (this._streamGeneration !== generation) {`,
+        if (this._streamGeneration !== generation) {
+          return;`,
     ],
     [
-      'this._replaysInFlight -= 1;',
-      'this._replaysInFlight -= 1;\n        resolveReplayResponse();',
+      'this._replaysInFlight.delete(stream);',
+      'this._replaysInFlight.delete(stream);\n        resolveReplayResponse();',
     ],
     [
       '})().catch(() => {\n    });\n    return new Response(readable, {',

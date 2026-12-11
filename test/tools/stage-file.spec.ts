@@ -149,14 +149,14 @@ describe('browserless_stage_file', () => {
         { download_url: 'https://example.com/file' },
         { file_id: 'file-1' },
       ]) {
-        const error = await client
-          .callTool({ name: tool!.name, arguments: { file } })
-          .then(
-            () => undefined,
-            (error: unknown) => error,
-          );
-        expect(error).to.be.instanceOf(Error);
-        expect((error as Error).message).to.match(/required|Invalid input/i);
+        const invalid = await client.callTool({
+          name: tool!.name,
+          arguments: { file },
+        });
+        expect(invalid.isError).to.equal(true);
+        expect(JSON.stringify(invalid.content)).to.include(
+          'download_url' in file ? 'file_id' : 'download_url',
+        );
         expect(fetchFile.called).to.equal(false);
       }
       const result = await client.callTool({

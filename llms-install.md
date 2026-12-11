@@ -4,7 +4,7 @@ Read this if you're an AI agent (Cline, Claude Desktop, etc.) installing Browser
 
 ## What this server does
 
-Browserless is a hosted MCP server for browser automation. Ten tools: smart scraping, web/news/image search, sitemap mapping, full-site crawling, Lighthouse audits, custom Puppeteer execution, file downloads, native exports, and a persistent agentic-browsing loop with ref-based snapshots, captcha solving, and residential proxies.
+Browserless is a hosted MCP server for browser automation. Its tools cover smart scraping, web/news/image search, sitemap mapping, full-site crawling, Lighthouse audits, custom Puppeteer execution, native exports, a browser agent that drives a cloud browser across turns (ref-based snapshots, captcha solving, residential proxies, file uploads and downloads), saved login profiles, and account, usage, session and log inspection. See the [Tools](README.md#tools) table in `README.md` for the full list.
 
 ## Install path: hosted (recommended)
 

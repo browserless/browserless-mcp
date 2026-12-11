@@ -8,6 +8,7 @@ import {
   buildAgentWsUrl,
   closeSession,
   closeSessionByHandle,
+  creationAttachBase,
   destroySession,
   createRepeatState,
   detectRepetition,
@@ -3499,6 +3500,68 @@ describe('agent-client library resume scope', () => {
   });
 });
 
+describe('agent-client session policy', () => {
+  it('keeps a handle bound to its policy throughout the socket lifecycle', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const open = (compliant: boolean) =>
+      getOrCreateSession(
+        undefined,
+        server.url,
+        'fixture-token',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        compliant,
+        undefined,
+        'policy-handle',
+      );
+    try {
+      const opening = open(true);
+      const alsoOpening = open(true);
+      await assert.rejects(open(false), /Session policy must match/);
+      const session = await opening;
+      assert.equal(await alsoOpening, session);
+      assert.equal(await open(true), session);
+      await assert.rejects(open(false), /Session policy must match/);
+
+      const closed = once(session.ws, 'close');
+      session.ws.close();
+      await closed;
+      await assert.rejects(open(false), /Session policy must match/);
+      assert.equal(server.hits(), 1);
+      assert.notEqual(await open(true), session);
+    } finally {
+      await closeSessionByHandle('policy-handle', 'fixture-token');
+      await server.close();
+    }
+  });
+
+  it('rejects profile creation before contacting the upstream service', async () => {
+    const fetch = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('Unexpected HTTP request'));
+    try {
+      await assert.rejects(
+        getOrCreateSession(
+          undefined,
+          'https://example.invalid',
+          'fixture-token',
+          undefined,
+          undefined,
+          { name: 'fixture-profile' },
+          undefined,
+          true,
+        ),
+        /not available in compliant mode/,
+      );
+      assert.equal(fetch.callCount, 0);
+    } finally {
+      fetch.restore();
+    }
+  });
+});
+
 describe('agent-client session diagnostics', () => {
   let server: Awaited<ReturnType<typeof makeRespondingServer>>;
   const handles: string[] = [];
@@ -3977,4 +4040,200 @@ describe('agent-client createProfile with os and humanlike', () => {
       await server.close();
     }
   });
+});
+
+describe('agent-client createProfile attach routing', () => {
+  // POST /profile stores the creation session on one worker, and its `connect`
+  // URL names that worker with a routing prefix (`/e/<pin>` behind the cloud
+  // load balancer). An attach without the prefix can land on another worker,
+  // which has no record of the session and refuses it with a 404.
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  const stubCreate = (connect: string | undefined, id = 'sess-pin') =>
+    sinon.stub(globalThis, 'fetch').callsFake(
+      async () =>
+        new Response(
+          JSON.stringify({
+            id,
+            name: 'pinned-profile',
+            ...(connect === undefined ? {} : { connect }),
+            stop: 'http://unused.invalid/session/x',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+
+  const open = (handle: string, apiUrl: string) =>
+    getOrCreateSession(
+      handle,
+      apiUrl,
+      'tok',
+      undefined, // proxy
+      undefined, // profile
+      { name: 'pinned-profile' }, // createProfile
+      undefined, // attachSessionId
+      false, // compliant
+      undefined, // source
+      `${handle}-handle`, // echoedSessionId
+    );
+
+  it('attaches on the worker route the connect URL names', async () => {
+    const server = await makeAcceptingServer();
+    try {
+      const wsBase = server.url.replace(/^http/, 'ws');
+      stubCreate(
+        `${wsBase}/e/abc123/session/connect/sess-pin?token=session-secret&timeout=600000`,
+      );
+
+      await open('pin-attach', server.url);
+
+      const attach = new URL(server.upgradeUrls()[0]!, server.url);
+      expect(attach.pathname).to.equal('/e/abc123/chromium/agent');
+      expect(attach.searchParams.get('sessionId')).to.equal('sess-pin');
+      // The account token authenticates the attach, never the session secret.
+      expect(attach.searchParams.get('token')).to.equal('tok');
+      expect(attach.searchParams.has('timeout')).to.equal(false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps the worker route when it reconnects after socket loss', async () => {
+    const server = await makeRespondingServer(() => ({ ok: true }));
+    try {
+      const wsBase = server.url.replace(/^http/, 'ws');
+      stubCreate(
+        `${wsBase}/e/abc123/session/connect/sess-pin?token=session-secret`,
+      );
+
+      const session = await open('pin-reconnect', server.url);
+      const closed = new Promise<void>((resolve) =>
+        session.ws.once('close', () => resolve()),
+      );
+      session.ws.terminate();
+      await closed;
+
+      const response = await send(session, 'getCookies');
+      expect(response.result).to.deep.equal({ ok: true });
+      const urls = server.upgradeUrls();
+      expect(urls).to.have.length(2);
+      for (const raw of urls) {
+        const url = new URL(raw, server.url);
+        expect(url.pathname).to.equal('/e/abc123/chromium/agent');
+        expect(url.searchParams.get('sessionId')).to.equal('sess-pin');
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps the API URL base path in front of the worker route', async () => {
+    const server = await makeAcceptingServer();
+    try {
+      const wsBase = server.url.replace(/^http/, 'ws');
+      stubCreate(`${wsBase}/base/e/abc123/session/connect/sess-pin`);
+
+      await open('pin-base-path', `${server.url}/base`);
+
+      const attach = new URL(server.upgradeUrls()[0]!, server.url);
+      expect(attach.pathname).to.equal('/base/e/abc123/chromium/agent');
+    } finally {
+      await server.close();
+    }
+  });
+
+  for (const [label, connect, apiPath] of [
+    ['is absent', undefined, ''],
+    ['is not a URL', 'not a url', ''],
+    ['names no session connect path', 'ws://HOST/devtools/browser/abc', ''],
+    [
+      'names another host',
+      'wss://elsewhere.invalid/e/abc123/session/connect/sess-pin',
+      '',
+    ],
+    [
+      'names another port',
+      'ws://127.0.0.1:1/e/abc123/session/connect/sess-pin',
+      '',
+    ],
+    [
+      'repeats the session connect path',
+      'ws://HOST/e/abc123/session/connect/session/connect/sess-pin',
+      '',
+    ],
+    [
+      'climbs out of the route with dot segments',
+      'ws://HOST/e/../../other/session/connect/sess-pin',
+      '',
+    ],
+    [
+      'names a route deeper than one segment',
+      'ws://HOST/e/abc123/extra/session/connect/sess-pin',
+      '',
+    ],
+    ['names no worker route', 'ws://HOST/session/connect/sess-pin', '/base'],
+    [
+      'omits the API URL base path',
+      'ws://HOST/e/abc123/session/connect/sess-pin',
+      '/base',
+    ],
+  ] as const) {
+    it(`attaches on the API URL when the connect URL ${label}`, async () => {
+      const server = await makeAcceptingServer();
+      try {
+        const host = new URL(server.url).host;
+        stubCreate(connect?.replace('HOST', host));
+
+        await open(`pin-fallback-${label}`, `${server.url}${apiPath}`);
+
+        expect(server.upgradeUrls()).to.have.length(1);
+        const attach = new URL(server.upgradeUrls()[0]!, server.url);
+        expect(attach.pathname).to.equal(`${apiPath}/chromium/agent`);
+        expect(attach.searchParams.get('sessionId')).to.equal('sess-pin');
+      } finally {
+        await server.close();
+      }
+    });
+  }
+
+  // A serialized `host` omits the scheme's default port, so the API and the
+  // connect URL must be compared by hostname and effective port.
+  for (const [label, connect, apiUrl, expected] of [
+    [
+      'the default port of a scheme with another default',
+      'ws://api.test/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      undefined,
+    ],
+    [
+      'a port that is the default of the other scheme',
+      'ws://api.test:443/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      'https://api.test/e/abc123',
+    ],
+    [
+      'the same default port',
+      'wss://api.test/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      'https://api.test/e/abc123',
+    ],
+    [
+      'the same explicit port',
+      'ws://api.test:8080/e/abc123/session/connect/sess-pin',
+      'http://api.test:8080',
+      'http://api.test:8080/e/abc123',
+    ],
+    [
+      'an explicit port the API URL leaves to its default',
+      'wss://api.test:8443/e/abc123/session/connect/sess-pin',
+      'https://api.test',
+      undefined,
+    ],
+  ] as const) {
+    it(`compares effective ports when the connect URL uses ${label}`, () => {
+      expect(creationAttachBase(connect, apiUrl)).to.equal(expected);
+    });
+  }
 });
