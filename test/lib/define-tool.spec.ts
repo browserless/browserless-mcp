@@ -125,6 +125,71 @@ describe('defineTool analytics', () => {
   beforeEach(() => mockContext.reportProgress.resetHistory());
   afterEach(() => sinon.restore());
 
+  for (const [status, body, link] of [
+    [
+      401,
+      "You've reached the units usage limit under our free plan",
+      '/pricing',
+    ],
+    [401, 'Your account has run out of credits', '/pricing'],
+    [401, 'Spend cap reached for this account', '/account/'],
+    [401, 'Invalid API key', undefined],
+    [429, 'Too many requests', '/pricing'],
+    [429, 'Session is already being accessed by another client', undefined],
+  ] as const) {
+    it(`adds account guidance to API failures when applicable (${status}: ${body})`, async () => {
+      const fetch = sinon
+        .stub(globalThis, 'fetch')
+        .resolves(new Response(body, { status }));
+      const { execute } = register({
+        run: ({ client }) => client.map({ url: 'https://example.com' }),
+      });
+      const error = await rejects(execute({}, mockContext as never));
+      const message = `Server error ${status}: ${body}`;
+      if (link) {
+        expect(error.message).to.include(`${message}\n\n`);
+        expect(error.message).to.include(`https://www.browserless.io${link}`);
+      } else {
+        expect(error.message).to.equal(message);
+      }
+      expect(fetch.calledOnce).to.equal(true);
+    });
+  }
+
+  it('adds pricing guidance for an API RATE_LIMITED code without HTTP 429', async () => {
+    sinon
+      .stub(globalThis, 'fetch')
+      .resolves(
+        Response.json(
+          { error: { code: 'RATE_LIMITED', message: 'Too many requests' } },
+          { status: 400 },
+        ),
+      );
+    const { execute } = register({
+      run: ({ client }) => client.map({ url: 'https://example.com' }),
+    });
+    const error = await rejects(execute({}, mockContext as never));
+    expect(error.message).to.include('https://www.browserless.io/pricing');
+  });
+
+  for (const origin of ['api', 'target_website'] as const) {
+    it(`uses the origin of a formatted 429 failure (${origin})`, async () => {
+      const { execute } = register({
+        failureStatus: { origin },
+        analyticsProps: () => ({ ok: false, status_code: 429 }),
+        format: () => {
+          throw new UserError('Too many requests');
+        },
+      });
+      const error = await rejects(execute({}, mockContext as never));
+      if (origin === 'api') {
+        expect(error.message).to.include('https://www.browserless.io/pricing');
+      } else {
+        expect(error.message).to.equal('Too many requests');
+      }
+    });
+  }
+
   it('joins connector text blocks with a blank line without trimming content', async () => {
     const { execute } = register(
       {

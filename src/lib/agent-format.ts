@@ -1,5 +1,9 @@
 import type { SnapshotElement, SnapshotResult } from '../@types/types.js';
 import { ProfileNotFoundError, UpgradeError } from './agent-client.js';
+import {
+  accountLimitGuidance,
+  isBusySession,
+} from './account-limit-guidance.js';
 
 export type {
   SnapshotResult,
@@ -103,14 +107,17 @@ export const formatConnectError = (err: unknown): string => {
       case 400:
         return `Bad request (400) — the server rejected the agent connection parameters${detail ? `: ${detail}` : ''}. Common causes: invalid proxy preset, malformed externalProxyServer URL, or unsupported combination of options.`;
       case 401:
+        if (accountLimitGuidance(err.statusCode, undefined, err.body)) {
+          return `Browserless account limit reached (401)${detail ? `: ${detail}` : ''}`;
+        }
         return `Authentication failed (401) — verify the Browserless API token (BROWSERLESS_TOKEN env var or per-request Authorization header) is set correctly${detail ? ` (server says: ${detail})` : ''}.`;
       case 403:
         return `Forbidden (403) — your plan does not include this feature${detail ? ` (server says: ${detail})` : ''}.`;
       case 429:
-        if (/already being accessed by another client/i.test(detail)) {
+        if (isBusySession(detail)) {
           return `Browser session busy (429): ${detail} The attached browser session is still held by its previous connection. Retry the same call once after a few seconds; do not open a new session.`;
         }
-        return `Concurrency limit reached (429)${detail ? `: ${detail}` : ''}. Stop retrying — each new attempt opens another session and stacks more against the limit. Close any sessions you still have open (call browserless_agent with method "close"), wait for in-flight sessions to finish, or upgrade the plan, then start over.`;
+        return `Concurrency limit reached (429)${detail ? `: ${detail}` : ''}. Stop retrying — each new attempt opens another session and stacks more against the limit. Close any sessions you still have open (call browserless_agent with method "close") or wait for in-flight sessions to finish, then start over.`;
       default: {
         const fallback = detail || err.statusMessage || '';
         const message = `Failed to connect to browser agent (HTTP ${err.statusCode})${fallback ? `: ${fallback}` : ''}.`;

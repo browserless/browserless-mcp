@@ -290,8 +290,11 @@ export function registerCrawlTool(
           error_category: 'api_error',
           error: startResponse.error ?? 'Unknown error',
         });
-        throw new UserError(
-          `Failed to start crawl: ${startResponse.error ?? 'Unknown error'}`,
+        throw Object.assign(
+          new UserError(
+            `Failed to start crawl: ${startResponse.error ?? 'Unknown error'}`,
+          ),
+          { apiStatus: startResponse.apiStatus, apiCode: startResponse.code },
         );
       }
 

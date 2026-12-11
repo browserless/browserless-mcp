@@ -426,6 +426,9 @@ describe('browserless_crawl tool', () => {
     } catch (err) {
       expect(err).to.be.instanceOf(UserError);
       expect((err as Error).message).to.include('Failed to start crawl');
+      expect((err as Error).message).to.include(
+        'https://www.browserless.io/pricing',
+      );
     }
   });
 
