@@ -13,7 +13,8 @@
         "kiro",
         "openclaw",
         "copilot",
-        ".github/plugin"
+        ".github/plugin",
+        "antigravity"
       ],
       "extra-files": [
         { "type": "json", "path": "server.json", "jsonpath": "$.version" },
