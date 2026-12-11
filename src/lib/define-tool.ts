@@ -138,6 +138,8 @@ export interface ToolDefinition<P, R> {
    * it createApiClient builds a fresh per-execution cache.
    */
   cache?: ResponseCache;
+  /** On the connector, keep embedded-resource blocks after the joined text block. */
+  connectorAttachments?: boolean;
   /** Main tool logic. Returns the value `format` will render. */
   run: (ctx: ToolRunContext<P>) => Promise<R>;
   /** Render the result into MCP content blocks. May throw UserError. */
@@ -435,6 +437,11 @@ export function defineTool<P, R>(
                     .map((block) => block.text)
                     .join('\n\n'),
                 },
+                ...(def.connectorAttachments
+                  ? response.content.filter(
+                      (block) => block.type === 'resource',
+                    )
+                  : []),
               ],
             }
           : response;

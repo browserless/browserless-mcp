@@ -140,6 +140,36 @@ describe('defineTool analytics', () => {
     });
   });
 
+  for (const connectorAttachments of [true, false])
+    it(`keeps embedded files on the connector only when the tool opts in (${connectorAttachments})`, async () => {
+      const resource = {
+        type: 'resource' as const,
+        resource: {
+          uri: 'browserless://pdf/example.com.pdf',
+          mimeType: 'application/pdf',
+          blob: 'JVBERi0=',
+        },
+      };
+      const { execute } = register(
+        {
+          connectorAttachments,
+          format: () => [
+            { type: 'text', text: 'a' },
+            resource,
+            { type: 'text', text: 'b' },
+            { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+          ],
+        },
+        { ...mockConfig, complianceMode: true },
+      );
+      expect(await execute({}, mockContext as never)).to.deep.equal({
+        content: [
+          { type: 'text', text: 'a\n\nb' },
+          ...(connectorAttachments ? [resource] : []),
+        ],
+      });
+    });
+
   for (const message of [
     'Your account has run out of credits, please upgrade your plan https://browserless.io/account/upgrade',
     "You've reached the units usage limit allowed under our free plan, please upgrade to a paid plan at https://browserless.io/account/upgrade",

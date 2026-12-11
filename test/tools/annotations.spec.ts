@@ -44,7 +44,7 @@ describe('tool annotations', () => {
 
       registerSurface(server, { ...mockConfig, complianceMode });
 
-      expect(addToolSpy.callCount).to.equal(complianceMode ? 7 : 26);
+      expect(addToolSpy.callCount).to.equal(complianceMode ? 8 : 27);
 
       addToolSpy.getCalls().forEach((call) => {
         const tool = call.args[0];
@@ -61,11 +61,19 @@ describe('tool annotations', () => {
               REQUIRED_HINTS.map((hint) => [hint, annotations[hint]]),
             ),
             tool.name,
-          ).to.deep.equal({
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: tool.name !== 'browserless_performance_result',
-          });
+          ).to.deep.equal(
+            tool.name === 'browserless_pdf'
+              ? {
+                  readOnlyHint: false,
+                  destructiveHint: false,
+                  openWorldHint: true,
+                }
+              : {
+                  readOnlyHint: true,
+                  destructiveHint: false,
+                  openWorldHint: tool.name !== 'browserless_performance_result',
+                },
+          );
         }
       });
     });
