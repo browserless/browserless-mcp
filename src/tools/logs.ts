@@ -112,6 +112,14 @@ const formatEntry = (entry: LogEntry): string => {
 
   const lines = [`- **${head}**`];
   if (detail) lines.push(`  ${detail}`);
+  if (
+    entry.category === 'browserless_refused' &&
+    entry.reason === 'worker_refused'
+  ) {
+    lines.push(
+      "  Worker queue was full; not necessarily your plan's concurrency limit.",
+    );
+  }
   if (entry.message) lines.push(`  ${entry.message}`);
   if (entry.url) lines.push(`  ${entry.url}`);
   const ids = [

@@ -7,6 +7,7 @@ import { registerAccountTool } from '../../src/tools/account.js';
 import { registerUsageTool } from '../../src/tools/usage.js';
 import { registerSessionsTool } from '../../src/tools/sessions.js';
 import { registerLogsTool } from '../../src/tools/logs.js';
+import { LogsParamsSchema } from '../../src/lib/log-view-schemas.js';
 import {
   buildReplayHtml,
   MAX_INLINE_BYTES_REMOTE,
@@ -800,6 +801,37 @@ describe('account-data tools', () => {
       expect(text).to.include('browserless_refused/concurrency_limit');
       expect(text).to.include('HTTP 429');
       expect(text).to.include('req_1');
+      expect(text).not.to.include('Worker queue was full');
+    });
+
+    it('documents exact outcome and event name filters', () => {
+      const { outcome, eventNames } = LogsParamsSchema.shape;
+      for (const value of [
+        'successful',
+        'error',
+        'timedout',
+        'request.failed',
+      ]) {
+        expect(outcome.description).to.include(value);
+      }
+      expect(outcome.description).not.to.include('succeeded');
+      expect(eventNames.description).to.include('bql.operation.failed');
+      expect(eventNames.description).not.to.include('bql.*.failed');
+    });
+
+    it('explains a worker-queue refusal without implying an account limit', async () => {
+      fetchStub.resolves(
+        gql({
+          requestLogs: {
+            entries: [{ ...entry, reason: 'worker_refused', outcome: null }],
+            nextCursor: null,
+          },
+        }),
+      );
+      const text = textOf(await executeFor(registerLogsTool)({}, mockContext));
+      expect(text).to.include(
+        "Worker queue was full; not necessarily your plan's concurrency limit.",
+      );
     });
 
     it('sends no time bounds when none were given', async () => {
