@@ -813,7 +813,10 @@ export function createApiClient(
                 typeof parsed === 'object' &&
                 (parsed as { success?: unknown }).success === false
               ) {
-                return parsed as CrawlStartResponse;
+                return {
+                  ...(parsed as CrawlStartResponse),
+                  apiStatus: res.status,
+                };
               }
             } catch {
               // Non-JSON body — fall through.

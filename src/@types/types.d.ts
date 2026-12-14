@@ -546,6 +546,8 @@ export interface CrawlStartResponse {
   id: string;
   url: string;
   error?: string;
+  apiStatus?: number;
+  code?: string;
 }
 
 export interface CrawlPageMetadata {

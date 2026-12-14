@@ -177,6 +177,31 @@ describe('browserless_read_page', () => {
     }
   });
 
+  it('adds the pricing link to the connector account-limit message', async () => {
+    const ws = await makeRejectingServer(
+      401,
+      'Your account has run out of credits, please upgrade your plan',
+    );
+    try {
+      await capture(ws.url)
+        .execute({ url, format: 'text' }, context)
+        .then(
+          () => expect.fail('expected an account limit error'),
+          (error: Error) => {
+            expect(error.message).to.include(
+              "This request couldn't be completed because the connected Browserless account has reached a limit",
+            );
+            expect(error.message).to.include(
+              'https://www.browserless.io/pricing',
+            );
+          },
+        );
+      expect(ws.hits()).to.equal(1);
+    } finally {
+      await ws.close();
+    }
+  });
+
   for (const format of ['text', 'html', 'links', 'elements']) {
     it(`reads ${format} through a fresh, closed browser without agent metadata`, async () => {
       const commands: Array<{ method: string; params: unknown }> = [];
