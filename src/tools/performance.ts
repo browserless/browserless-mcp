@@ -14,7 +14,6 @@ import { profileField } from './schemas.js';
 import {
   isCompliant,
   COMPLIANT_PERFORMANCE_DESCRIPTION,
-  PERFORMANCE_RUN_DESCRIPTION,
   PERFORMANCE_RESULT_DESCRIPTION,
 } from './compliance.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
@@ -289,7 +288,7 @@ export function registerPerformanceTool(
         ? definition.description
         : definition.description +
           ' In clients with inline widgets, returns a pending audit reference immediately; ' +
-          'the widget runs the audit and displays results. Do not repeat or poll the audit. ' +
+          'the audit keeps running and the widget displays results. Do not repeat or poll the audit. ' +
           'Use browserless_performance_result for follow-up analysis of a completed audit.',
       run: async (ctx) => {
         if (!ctx.uiEnabled) return definition.run(ctx);
@@ -300,7 +299,15 @@ export function registerPerformanceTool(
         url.hash = '';
         return {
           kind: 'performance-pending',
-          auditRef: audits.prepare(ctx.params, ctx.viewOwner),
+          auditRef: audits.start(
+            ctx.params,
+            ctx.viewOwner,
+            async (params, signal) => {
+              const response = await definition.run({ ...ctx, params, signal });
+              const result = await definition.format(response, params, ctx);
+              return Array.isArray(result) ? { content: result } : result;
+            },
+          ),
           requestTimeoutMs: Math.min(
             PERFORMANCE_AUDIT_TTL_MS,
             ((ctx.params.timeout ?? config.requestTimeout) + 5000) *
@@ -337,33 +344,10 @@ export function registerPerformanceTool(
   );
   const reference = z.object({ auditRef: z.uuid() });
   defineTool(server, config, analytics, {
-    name: 'browserless_performance_run',
-    description: PERFORMANCE_RUN_DESCRIPTION,
-    collectPrompt: false,
-    parameters: reference,
-    annotations: definition.annotations,
-    _meta: { ui: { visibility: ['app'] } },
-    profileNotFoundMessage: definition.profileNotFoundMessage,
-    run: (ctx) =>
-      audits.run(
-        ctx.params.auditRef,
-        ctx.viewOwner,
-        ctx.signal,
-        async (params, signal) => {
-          const response = await definition.run({ ...ctx, params, signal });
-          const result = await definition.format(response, params, {
-            ...ctx,
-            uiEnabled: true,
-          });
-          return Array.isArray(result) ? { content: result } : result;
-        },
-      ),
-    format: (result) => result,
-  });
-  defineTool(server, config, analytics, {
     name: 'browserless_performance_result',
     description: PERFORMANCE_RESULT_DESCRIPTION,
     collectPrompt: false,
+    profileNotFoundMessage: definition.profileNotFoundMessage,
     parameters: reference,
     annotations: {
       readOnlyHint: true,
