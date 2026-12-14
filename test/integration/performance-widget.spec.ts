@@ -27,6 +27,7 @@ describe('performance scorecard over real MCP HTTP', () => {
   for (const compliant of [false, true]) {
     it(`renders one audit on the ${compliant ? 'compliant' : 'full'} surface and preserves legacy output`, async () => {
       let calls = 0;
+      const urls: string[] = [];
       let started!: () => void;
       let release!: () => void;
       const backendStarted = new Promise<void>((resolve) => {
@@ -40,7 +41,7 @@ describe('performance scorecard over real MCP HTTP', () => {
         started();
         let body = '';
         for await (const chunk of request) body += chunk;
-        expect(JSON.parse(body).url).to.equal('https://example.test/');
+        urls.push(JSON.parse(body).url);
         await gate;
         response.setHeader('content-type', 'application/json');
         response.end(JSON.stringify({ type: 'json', data: fixture }));
@@ -99,11 +100,12 @@ describe('performance scorecard over real MCP HTTP', () => {
           ui: { resourceUri: PERFORMANCE_URI },
           'openai/outputTemplate': PERFORMANCE_URI,
         });
-        if (compliant) expect(tools).to.have.length(7);
-        expect(
-          tools.find((tool) => tool.name === 'browserless_performance_run')!
-            ._meta,
-        ).to.deep.include({ ui: { visibility: ['app'] } });
+        if (compliant) expect(tools).to.have.length(6);
+        // Hosts such as Codex refuse widget calls to app-only tools.
+        for (const tool of tools.filter((tool) =>
+          tool.name.startsWith('browserless_performance'),
+        ))
+          expect(JSON.stringify(tool._meta ?? {})).not.to.include('visibility');
         const resource = (await ui.readResource({ uri: PERFORMANCE_URI }))
           .contents[0];
         expect(resource.mimeType).to.equal('text/html;profile=mcp-app');
@@ -119,36 +121,32 @@ describe('performance scorecard over real MCP HTTP', () => {
           arguments: args,
         });
         const pending = PerformancePendingSchema.parse(shell.structuredContent);
-        expect(calls).to.equal(0);
-        const foreign = await connect(true, 'another-token');
-        for (const name of [
-          'browserless_performance_run',
-          'browserless_performance_result',
-        ]) {
-          const denied = await foreign.callTool({
-            name,
-            arguments: { auditRef: pending.auditRef },
-          });
-          expect(denied.isError).to.equal(true);
-        }
-        expect(calls).to.equal(0);
-        const completion = ui.callTool({
-          name: 'browserless_performance_run',
-          arguments: { auditRef: pending.auditRef },
-        });
         await backendStarted;
-        const duplicate = ui.callTool({
-          name: 'browserless_performance_run',
-          arguments: { auditRef: pending.auditRef },
-        });
-        const waiting = await ui.callTool({
+        expect(calls).to.equal(1);
+        const read = (auditRef = pending.auditRef) =>
+          ui.callTool({
+            name: 'browserless_performance_result',
+            arguments: { auditRef },
+          });
+        const settled = async (auditRef = pending.auditRef) => {
+          let result = await read(auditRef);
+          while (!result.structuredContent && !result.isError) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            result = await read(auditRef);
+          }
+          return result;
+        };
+        const foreign = await connect(true, 'another-token');
+        const denied = await foreign.callTool({
           name: 'browserless_performance_result',
           arguments: { auditRef: pending.auditRef },
         });
+        expect(denied.isError).to.equal(true);
+        const waiting = await read();
+        expect(waiting).not.to.have.property('structuredContent');
         expect(JSON.stringify(waiting)).to.include('still pending');
         release();
-        const visual = await completion;
-        expect(await duplicate).to.deep.equal(visual);
+        const visual = await settled();
         expect(visual.isError).not.to.equal(true);
         const summary = PerformanceViewSchema.parse(visual.structuredContent);
         expect(summary.categories.map((category) => category.id)).to.deep.equal(
@@ -156,11 +154,7 @@ describe('performance scorecard over real MCP HTTP', () => {
         );
         expect(summary.metrics).to.deep.equal([]);
         expect(calls).to.equal(1);
-        const retained = await ui.callTool({
-          name: 'browserless_performance_result',
-          arguments: { auditRef: pending.auditRef },
-        });
-        expect(retained).to.deep.equal(visual);
+        expect(await read()).to.deep.equal(visual);
         expect(calls).to.equal(1);
         const legacy = await connect(false);
         const plain = await legacy.callTool({
@@ -170,6 +164,7 @@ describe('performance scorecard over real MCP HTTP', () => {
         expect(plain.isError).not.to.equal(true);
         expect(plain).not.to.have.property('structuredContent');
         expect(calls).to.equal(2);
+        expect(urls).to.deep.equal([args.url, args.url]);
         const legacyText = plain.content as Array<{ text: string }>;
         const visualText = visual.content as Array<{ text: string }>;
         if (compliant) {
@@ -182,24 +177,30 @@ describe('performance scorecard over real MCP HTTP', () => {
           expect(visualText[0]).to.deep.equal(legacyText[0]);
           expect(visualText[1]).to.deep.equal(legacyText[1]);
           expect(visualText.at(-1)).to.deep.equal(legacyText.at(-1));
+          const privateURL =
+            'https://user:password@example.test/path?token=QUERY_SECRET#FRAGMENT_SECRET';
           const privateInput = await ui.callTool({
             name: 'browserless_performance',
             arguments: {
-              url: 'https://user:password@example.test/path?token=QUERY_SECRET#FRAGMENT_SECRET',
+              url: privateURL,
               profile: 'PRIVATE_PROFILE',
               config: {
                 settings: { extraHeaders: { Authorization: 'CONFIG_SECRET' } },
               },
             },
           });
-          expect(
-            PerformancePendingSchema.parse(privateInput.structuredContent).input
-              .url,
-          ).to.equal('https://example.test/path');
+          const privatePending = PerformancePendingSchema.parse(
+            privateInput.structuredContent,
+          );
+          expect(privatePending.input.url).to.equal(
+            'https://example.test/path',
+          );
           expect(JSON.stringify(privateInput)).not.to.match(
             /password|QUERY_SECRET|FRAGMENT_SECRET|PRIVATE_PROFILE|CONFIG_SECRET/,
           );
-          expect(calls).to.equal(2);
+          // The widget payload is redacted; the audit itself still uses the full input.
+          await settled(privatePending.auditRef);
+          expect(urls).to.deep.equal([args.url, args.url, privateURL]);
         }
       } finally {
         release();
