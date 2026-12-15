@@ -44,7 +44,10 @@ function prepareDirectory() {
   return (directoryReady ??= (async () => {
     await mkdir(previewRoot, { recursive: true, mode: 0o700 });
     for (const entry of await readdir(previewRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^\d+-view_[a-f0-9-]+$/.test(entry.name))
+      if (
+        !entry.isDirectory() ||
+        !/^\d+-(?:view|file)_[a-f0-9-]+$/.test(entry.name)
+      )
         continue;
       const pid = Number(entry.name.split('-')[0]);
       let stale = pid === process.pid;
@@ -550,3 +553,152 @@ export class ViewStore {
 }
 
 export const replayViews = new ViewStore();
+
+export const FILE_LINK_TTL_MS = 60 * 60 * 1000;
+
+export interface StoredFile {
+  mimeType: string;
+  filename: string;
+  path: string;
+  bytes: number;
+  expires: number;
+}
+
+interface FileLinkEntry extends StoredFile {
+  owner: string;
+  directory: string;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Files served at an unguessable link until they expire. Entries belong to
+ * the caller, not the MCP session, so a link outlives the session that made it.
+ */
+export class FileLinkStore {
+  private entries = new Map<string, FileLinkEntry>();
+  private bytes = 0;
+  private pending = 0;
+
+  // ponytail: process-local files; links resolve only on the process that made them.
+  constructor(
+    private options: {
+      ttlMs: number;
+      maxPerOwner: number;
+      maxBytes: number;
+      maxEntries: number;
+      now?: () => number;
+    },
+  ) {}
+
+  private now() {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  private drop(capability: string): Promise<void> {
+    const entry = this.entries.get(capability);
+    if (!entry) return Promise.resolve();
+    this.entries.delete(capability);
+    clearTimeout(entry.timer);
+    // Hold the disk reservation until the file is gone.
+    return rm(entry.directory, { recursive: true, force: true }).then(
+      () => {
+        this.bytes -= entry.bytes;
+      },
+      () => {
+        /* Keep failed-deletion bytes reserved until restart cleanup. */
+      },
+    );
+  }
+
+  async put(
+    owner: string,
+    file: { mimeType: string; filename: string; body: Buffer },
+  ): Promise<{ capability: string; expires: number } | undefined> {
+    for (const [capability, entry] of this.entries)
+      if (entry.expires <= this.now()) void this.drop(capability);
+    // The name becomes a path segment and a Content-Disposition value.
+    if (
+      !/^[A-Za-z0-9._-]+$/.test(file.filename) ||
+      /^\.\.?$/.test(file.filename)
+    )
+      throw new Error(`Unsafe file name: ${JSON.stringify(file.filename)}`);
+    const size = file.body.length;
+    // Refuse before evicting, so a full store never costs a caller their links.
+    if (
+      this.bytes + size > this.options.maxBytes ||
+      this.entries.size + this.pending >= this.options.maxEntries
+    )
+      return undefined;
+    this.bytes += size;
+    this.pending++;
+    const directory = join(previewRoot, `${process.pid}-file_${randomUUID()}`);
+    const path = join(directory, file.filename);
+    try {
+      await prepareDirectory();
+      await mkdir(directory, { mode: 0o700 });
+      await writeFile(path, file.body, { mode: 0o600, flag: 'wx' });
+    } catch {
+      // Like drop(), hold the reservation until the partial file is gone.
+      await rm(directory, { recursive: true, force: true }).then(
+        () => {
+          this.bytes -= size;
+        },
+        () => {
+          /* Keep failed-deletion bytes reserved until restart cleanup. */
+        },
+      );
+      return undefined;
+    } finally {
+      this.pending--;
+    }
+    // Evict only once the new file is written, so a failed write costs nothing.
+    const owned = [...this.entries].filter(
+      ([, entry]) => entry.owner === owner,
+    );
+    for (const [capability] of owned.slice(
+      0,
+      Math.max(0, owned.length - this.options.maxPerOwner + 1),
+    ))
+      void this.drop(capability);
+    const capability = randomBytes(32).toString('base64url');
+    const expires = this.now() + this.options.ttlMs;
+    const timer = setTimeout(
+      () => void this.drop(capability),
+      this.options.ttlMs,
+    );
+    timer.unref();
+    this.entries.set(capability, {
+      mimeType: file.mimeType,
+      filename: file.filename,
+      path,
+      bytes: size,
+      expires,
+      owner,
+      directory,
+      timer,
+    });
+    return { capability, expires };
+  }
+
+  get(capability: string): StoredFile | undefined {
+    const entry = this.entries.get(capability);
+    if (!entry) return undefined;
+    if (entry.expires <= this.now()) {
+      void this.drop(capability);
+      return undefined;
+    }
+    const { mimeType, filename, path, bytes, expires } = entry;
+    return { mimeType, filename, path, bytes, expires };
+  }
+
+  async clear(): Promise<void> {
+    await Promise.all([...this.entries.keys()].map((key) => this.drop(key)));
+  }
+}
+
+export const fileLinks = new FileLinkStore({
+  ttlMs: FILE_LINK_TTL_MS,
+  maxPerOwner: 20,
+  maxBytes: 2 * 1024 ** 3,
+  maxEntries: 10_000,
+});
