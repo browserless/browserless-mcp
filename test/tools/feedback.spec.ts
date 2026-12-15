@@ -201,7 +201,12 @@ describe('browserless_feedback', () => {
           Accept: 'text/html',
         },
         diagnostics: [
-          { sessionToken: 'fixture-one', clientSecret: 'fixture-two' },
+          {
+            sessionToken: 'fixture-one',
+            clientSecret: 'fixture-two',
+            accessTokenValue: 'fixture-four',
+            tokenCount: 7,
+          },
         ],
         userPassword: 'fixture-three',
         operationName: 'login',
@@ -220,7 +225,14 @@ describe('browserless_feedback', () => {
         'x-api-key': '[REDACTED]',
         Accept: 'text/html',
       },
-      diagnostics: [{ sessionToken: '[REDACTED]', clientSecret: '[REDACTED]' }],
+      diagnostics: [
+        {
+          sessionToken: '[REDACTED]',
+          clientSecret: '[REDACTED]',
+          accessTokenValue: '[REDACTED]',
+          tokenCount: 7,
+        },
+      ],
       userPassword: '[REDACTED]',
       operationName: 'login',
       error: 'Auth failed for [REDACTED]',

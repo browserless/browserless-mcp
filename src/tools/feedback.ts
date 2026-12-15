@@ -11,7 +11,7 @@ import type { McpConfig } from '../@types/types.js';
 const ID_PATTERN = /^[A-Za-z0-9:._-]{1,200}$/;
 const CONTEXT_LIMIT = 4000;
 const CREDENTIAL_KEY =
-  /(?:^|[\s_-])(?:(?:proxy[-_])?authorization|(?:set[-_])?cookie|pass(?:word|wd)?|pwd|secret|api[\s_-]?key|(?:access[\s_-]?|auth(?:orization)?[\s_-]?)?token|otp|mfa|2fa)$/i;
+  /(?:^|[\s_-])(?:(?:proxy[-_])?authorization|(?:set[-_])?cookie|pass(?:word|wd)?|pwd|secret|api[\s_-]?key|(?:access[\s_-]?|auth(?:orization)?[\s_-]?)?token|otp|mfa|2fa)(?:[\s_-]value)?$/i;
 
 function redactContext(value: unknown): unknown {
   if (typeof value === 'string') return redactSecrets(value, CONTEXT_LIMIT);
