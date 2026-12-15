@@ -1,5 +1,5 @@
 import { FastMCP, UserError } from 'fastmcp';
-import type { Content, ContentResult, ToolParameters } from 'fastmcp';
+import type { Content, ContentResult, Context, ToolParameters } from 'fastmcp';
 import {
   getUiCapability,
   RESOURCE_MIME_TYPE,
@@ -102,6 +102,8 @@ export interface ToolRunContext<P> {
   viewOwner: string;
   /** Cancellation of the current MCP tool request. */
   signal?: AbortSignal;
+  /** Available only when the initialized client supports form elicitation. */
+  elicit?: Context<Record<string, unknown>>['elicit'];
   /**
    * Pre-created browser session id to attach to (from the `x-browserless-session-id`
    * header). When set, the agent tool attaches to it instead of opening its own.
@@ -227,7 +229,15 @@ export function defineTool<P, R>(
     ...(def._meta ? { _meta: def._meta } : {}),
     execute: async (
       args,
-      { reportProgress, session, sessionId, log, client: mcpClient, signal },
+      {
+        reportProgress,
+        session,
+        sessionId,
+        log,
+        client: mcpClient,
+        signal,
+        elicit,
+      },
     ) => {
       // Inbound activity refreshes the idle clock so the reaper never closes a
       // live session between tool calls (see session-reaper.ts).
@@ -398,6 +408,7 @@ export function defineTool<P, R>(
             uiEnabled,
             viewOwner,
             signal,
+            elicit: capabilities?.elicitation?.form ? elicit : undefined,
             attachSessionId: s?.attachSessionId,
             userId: s?.userId,
             userRole: s?.userRole,

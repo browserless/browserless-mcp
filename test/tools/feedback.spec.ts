@@ -2,6 +2,9 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
 import {
@@ -112,20 +115,109 @@ describe('browserless_feedback', () => {
     });
   });
 
+  for (const action of [
+    'accept',
+    'decline',
+    'cancel',
+    'unconfirmed',
+    'unsupported',
+  ] as const) {
+    it(`only submits with client confirmation: ${action}`, async () => {
+      fetchStub.resolves(filed(5921));
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      registerFeedbackTool(server, mockConfig);
+      const client = new Client(
+        { name: 'feedback-client', version: '1.0.0' },
+        {
+          capabilities:
+            action === 'unsupported' ? {} : { elicitation: { form: {} } },
+        },
+      );
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      let preview: string | undefined;
+      let writesBeforeApproval: number | undefined;
+      if (action !== 'unsupported') {
+        client.setRequestHandler(ElicitRequestSchema, ({ params }) => {
+          preview = params.message;
+          writesBeforeApproval = fetchStub.callCount;
+          if (action === 'cancel' || action === 'decline') return { action };
+          return {
+            action: 'accept',
+            content: { confirm: action === 'accept' },
+          };
+        });
+      }
+      const [session] = await Promise.all([
+        server.connect(serverTransport),
+        client.connect(clientTransport),
+      ]);
+      try {
+        const result = await client.callTool({
+          name: 'browserless_feedback',
+          arguments: {
+            message: 'Output was missing the title',
+            context: { detail: ['Bearer test-secret-for-redaction'] },
+          },
+        });
+
+        const sent = action === 'accept' || action === 'unsupported';
+        expect(fetchStub.callCount).to.equal(sent ? 1 : 0);
+        expect(textOf(result)).to.include(
+          sent ? 'ticket #5921' : 'Feedback was not sent',
+        );
+        if (action !== 'unsupported') {
+          expect(writesBeforeApproval).to.equal(0);
+          expect(preview).to.include('Output was missing the title');
+          expect(preview).to.include('[REDACTED]');
+          expect(preview).not.to.include('test-secret-for-redaction');
+        }
+        if (action === 'accept') {
+          const { apiToken, context, ...report } =
+            sentBody(fetchStub).variables;
+          expect(preview).not.to.include(apiToken);
+          expect(JSON.parse(preview!.split('\n\n')[1])).to.deep.equal({
+            ...report,
+            context: JSON.parse(context),
+          });
+        }
+      } finally {
+        await client.close();
+        await session.close();
+      }
+    });
+  }
+
   it('redacts secrets in the message and context but not the ids', async () => {
     fetchStub.resolves(filed(1));
     const hexId = '0123456789abcdef0123456789abcdef01234567';
 
     await execute({
       message: 'Login failed with password=hunter2',
-      context: 'token: abc123',
+      context: {
+        headers: {
+          authorization: 'Basic dGVzdA==',
+          'x-api-key': 'opaque',
+          Accept: 'text/html',
+        },
+        error: 'Auth failed for token: abc123',
+        stage: 2,
+      },
       sessionId: hexId,
       requestId: `attach:${hexId}`,
     });
 
     const { variables } = sentBody(fetchStub);
     expect(variables.message).to.equal('Login failed with [REDACTED]');
-    expect(variables.context).to.equal('[REDACTED]');
+    expect(JSON.parse(variables.context)).to.deep.equal({
+      headers: {
+        authorization: '[REDACTED]',
+        'x-api-key': '[REDACTED]',
+        Accept: 'text/html',
+      },
+      error: 'Auth failed for [REDACTED]',
+      stage: 2,
+    });
     expect(variables.sessionId).to.equal(hexId);
     expect(variables.requestId).to.equal(`attach:${hexId}`);
   });
