@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.56.0](https://github.com/browserless/browserless-mcp/compare/v1.55.1...v1.56.0) (2026-12-15)
+
+
+### Features
+
+* add browserless_pdf tool ([#663](https://github.com/browserless/browserless-mcp/issues/663)) ([6c0185f](https://github.com/browserless/browserless-mcp/commit/6c0185f82511ba74272796cdae80a401b245ed0c))
+
+
+### Bug Fixes
+
+* add upgrade guidance to MCP account limit errors ([#666](https://github.com/browserless/browserless-mcp/issues/666)) ([0c57925](https://github.com/browserless/browserless-mcp/commit/0c57925fccc71bd728b33460158e067f1e545a18))
+* clarify vault fills and read-only password displays ([#662](https://github.com/browserless/browserless-mcp/issues/662)) ([559b101](https://github.com/browserless/browserless-mcp/commit/559b1010b6349e5b68f003b4e24105828a86e22c))
+
 ## [1.55.1](https://github.com/browserless/browserless-mcp/compare/v1.55.0...v1.55.1) (2026-12-14)
 
 
