@@ -138,9 +138,19 @@ describe('MCP Server Integration', () => {
           route: '/chromium/agent',
           capabilities: url.pathname.startsWith('/enterprise/')
             ? { 'full-agent-guidance': { available: true } }
-            : url.pathname.startsWith('/paid/')
-              ? { vision: { available: true } }
-              : { snapshot: { available: true }, uploads: { available: true } },
+            : url.pathname.startsWith('/enterprise-v1/')
+              ? {
+                  vision: { available: true },
+                  'os-spoofing': { available: true },
+                  'datacenter-proxy': { available: true },
+                  'secret-capture': { available: true },
+                }
+              : url.pathname.startsWith('/paid/')
+                ? { vision: { available: true } }
+                : {
+                    snapshot: { available: true },
+                    uploads: { available: true },
+                  },
         }),
       );
     }).listen(0, '127.0.0.1');
@@ -163,7 +173,7 @@ describe('MCP Server Integration', () => {
       stdio: 'ignore',
     });
     const exited = once(child, 'exit');
-    const targets = ['oss', 'paid', 'legacy', 'enterprise'];
+    const targets = ['oss', 'paid', 'legacy', 'enterprise', 'enterprise-v1'];
     const clients = targets.map(
       (name) => new Client({ name, version: '0.0.0' }),
     );
@@ -178,7 +188,7 @@ describe('MCP Server Integration', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       expect(ready, 'MCP server starts').to.equal(true);
-      const [oss, paid, legacy, enterprise] = await Promise.all(
+      const [oss, paid, legacy, enterprise, enterpriseV1] = await Promise.all(
         clients.map(async (client, i) => {
           await client.connect(
             new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
@@ -208,6 +218,7 @@ describe('MCP Server Integration', () => {
         .to.include('## Site recipes')
         .and.include('handoff_status');
       expect(enterprise.inputSchema).to.deep.equal(oss.inputSchema);
+      expect(enterpriseV1.description).to.equal(enterprise.description);
     } finally {
       await Promise.all(
         clients.map((client) => client.close().catch(() => {})),

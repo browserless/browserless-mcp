@@ -1147,7 +1147,16 @@ export function registerAgentTools(
         const { manifest } = await discover(apiUrl, token);
         const available = (name: string) =>
           manifest?.capabilities[name]?.available === true;
-        if (available('full-agent-guidance')) return fullDescription;
+        // Preserve guidance for targets serving the original v1 manifest.
+        const fullGuidance = manifest?.capabilities['full-agent-guidance'];
+        if (
+          fullGuidance?.available ??
+          ['vision', 'os-spoofing', 'datacenter-proxy', 'secret-capture'].every(
+            available,
+          )
+        ) {
+          return fullDescription;
+        }
 
         const notes = [
           available('snapshot') &&
