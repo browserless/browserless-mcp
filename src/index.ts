@@ -27,6 +27,7 @@ import { resolveBrowserlessRequestAuth } from './lib/http-auth.js';
 import {
   admitSessionRequest,
   authOutcome,
+  findLiveSession,
   requestSessionId,
   type SessionRefusal,
   type SessionLike,
@@ -255,7 +256,7 @@ const server = new FastMCP<BrowserlessSession>({
 instrumentFastMcpTools(server, amplitudeAnalytics);
 registerSurface(server, config, analytics);
 
-// Export metrics + logs to an OTLP collector. Gated like the rest of the fleet:
+// Export traces, metrics and logs to an OTLP collector. Gated like the rest of the fleet:
 // the OTEL_ENABLED master toggle must be "true" (the flag enterprise/workers use)
 // AND OTEL_EXPORTER_OTLP_ENDPOINT must point at a collector — and only on the
 // httpStream transport, since stdio keeps stdout a clean JSON-RPC channel
@@ -270,6 +271,10 @@ if (isHostedTelemetryEnabled(config.transport) && otelEndpoint) {
       endpoint: otelEndpoint,
       serviceName: process.env.OTEL_SERVICE_NAME ?? 'browserless-mcp',
       serviceVersion: pkg.version,
+      surface,
+      ownerOf: (id) =>
+        findLiveSession(id, server.sessions)?.auth as
+          BrowserlessSession | undefined,
       getLiveSessionCount: () => server.sessions.length,
     });
   } catch (err) {

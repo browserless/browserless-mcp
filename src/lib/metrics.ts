@@ -1,7 +1,4 @@
-// OpenTelemetry metrics + logs for the MCP server, exported over OTLP to a
-// collector configured via OTEL_EXPORTER_OTLP_ENDPOINT. This module is the ONLY
-// place that touches OpenTelemetry; the lib modules stay OTel-free and expose
-// plain read accessors that the observable instruments below pull from.
+// Hosted OpenTelemetry setup for traces, metrics and logs exported over OTLP.
 //
 // Safety contract (see initTelemetry / index.ts):
 //   - Only started on the httpStream transport. In stdio mode stdout is the
@@ -28,6 +25,14 @@ import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runti
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-proto';
 import { BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-proto';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
+import {
+  installMcpSemconv,
+  McpSampler,
+  parseSamplerRatio,
+} from './mcp-semconv.js';
+import type { BrowserlessSession } from '../@types/types.js';
 import {
   trackedSessionCount,
   inFlightExecCount,
@@ -64,6 +69,8 @@ export interface TelemetryOptions {
   endpoint: string;
   serviceName: string;
   serviceVersion: string;
+  surface: 'full' | 'connector';
+  ownerOf: (sessionId: string) => BrowserlessSession | undefined;
   /** Live FastMCP httpStream session count (server.sessions.length). */
   getLiveSessionCount: () => number;
 }
@@ -130,7 +137,7 @@ export const normalizeOtlpBase = (endpoint: string): string =>
   endpoint.replace(/\/+$/, '');
 
 /**
- * Start metrics + logs export to the OTLP collector. Hosted mode only; call
+ * Start traces, metrics and logs export to the OTLP collector. Hosted mode only; call
  * inside try/catch. Returns a shutdown fn that flushes the final batch.
  */
 export const initTelemetry = (
@@ -140,6 +147,7 @@ export const initTelemetry = (
   const resource = resourceFromAttributes({
     [ATTR_SERVICE_NAME]: opts.serviceName,
     [ATTR_SERVICE_VERSION]: opts.serviceVersion,
+    'browserless.mcp.surface': opts.surface,
   });
 
   const runtime = new RuntimeNodeInstrumentation({ enabled: false });
@@ -150,8 +158,15 @@ export const initTelemetry = (
   const sdk = new NodeSDK({
     resource,
     autoDetectResources: false,
-    // Metrics and logs only, regardless of tracing environment defaults.
-    spanProcessors: [],
+    spanProcessors: [
+      new BatchSpanProcessor({
+        exporter: new OTLPTraceExporter({ url: `${base}/v1/traces` }),
+      }),
+    ],
+    sampler: new McpSampler(
+      parseSamplerRatio(process.env.OTEL_TRACES_SAMPLER_ARG),
+    ),
+    spanLimits: { attributeValueLengthLimit: 256 },
     textMapPropagator: null,
     instrumentations: [runtime],
     metricReaders: [reader],
@@ -164,6 +179,7 @@ export const initTelemetry = (
   sdk.start();
   registerApplicationInstruments(opts.getLiveSessionCount);
   createSyncInstruments();
+  installMcpSemconv({ ownerOf: opts.ownerOf });
   const restoreConsole = bridgeConsole();
 
   return async () => {
