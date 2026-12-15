@@ -200,6 +200,11 @@ describe('browserless_feedback', () => {
           'x-api-key': 'opaque',
           Accept: 'text/html',
         },
+        diagnostics: [
+          { sessionToken: 'fixture-one', clientSecret: 'fixture-two' },
+        ],
+        userPassword: 'fixture-three',
+        operationName: 'login',
         error: 'Auth failed for token: abc123',
         stage: 2,
       },
@@ -215,6 +220,9 @@ describe('browserless_feedback', () => {
         'x-api-key': '[REDACTED]',
         Accept: 'text/html',
       },
+      diagnostics: [{ sessionToken: '[REDACTED]', clientSecret: '[REDACTED]' }],
+      userPassword: '[REDACTED]',
+      operationName: 'login',
       error: 'Auth failed for [REDACTED]',
       stage: 2,
     });

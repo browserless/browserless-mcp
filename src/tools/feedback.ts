@@ -20,7 +20,9 @@ function redactContext(value: unknown): unknown {
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
         redactSecrets(key, CONTEXT_LIMIT),
-        CREDENTIAL_KEY.test(key) ? '[REDACTED]' : redactContext(entry),
+        CREDENTIAL_KEY.test(key.replace(/([a-z0-9])([A-Z])/g, '$1 $2'))
+          ? '[REDACTED]'
+          : redactContext(entry),
       ]),
     );
   }
