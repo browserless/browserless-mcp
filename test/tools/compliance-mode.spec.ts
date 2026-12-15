@@ -36,6 +36,8 @@ import {
 } from '../../src/skills/sites.js';
 import { COMPLIANT_AGENT_SYSTEM_PROMPT } from '../../src/skills/system-prompt.js';
 import type { McpConfig, SkillId } from '../../src/@types/types.js';
+import { PDF_DESCRIPTION } from '../../src/tools/pdf.js';
+import { fileLinks } from '../../src/lib/view-store.js';
 
 const baseConfig: McpConfig = {
   browserlessToken: 'test-token',
@@ -253,11 +255,12 @@ describe('compliance mode — compliant tool surface', () => {
     }
   });
 
-  it('registers exactly the six connector tools including inline audit readers', () => {
+  it('registers exactly the seven connector tools including inline audit readers', () => {
     const { names } = captureTools(true);
     expect(names).to.deep.equal([
       'browserless_export',
       'browserless_map',
+      'browserless_pdf',
       'browserless_performance',
       'browserless_performance_result',
       'browserless_read_page',
@@ -265,7 +268,7 @@ describe('compliance mode — compliant tool surface', () => {
     ]);
   });
 
-  it('full stdio mode registers exactly the 22 tools (regression guard)', () => {
+  it('full stdio mode registers exactly the 23 tools (regression guard)', () => {
     const { names } = captureTools(false);
     expect(names).to.deep.equal([
       'browserless_account',
@@ -280,6 +283,7 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_live_url',
       'browserless_logs',
       'browserless_map',
+      'browserless_pdf',
       'browserless_performance',
       'browserless_performance_result',
       'browserless_profiles',
@@ -303,6 +307,52 @@ describe('compliance mode — compliant tool surface', () => {
     expect(captureTools(false).byName.has('browserless_profiles')).to.be.true;
   });
 
+  it('browserless_pdf replies on the connector with the text first and the PDF second', async () => {
+    const pdf = Buffer.concat([
+      Buffer.from('%PDF-1.4\n'),
+      Buffer.alloc(64, 32),
+    ]);
+    sinon
+      .stub(globalThis, 'fetch')
+      .resolves(
+        new Response(pdf, { headers: { 'Content-Type': 'application/pdf' } }),
+      );
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerSurface(server, {
+      ...baseConfig,
+      complianceMode: true,
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example',
+    });
+    const tool = spy
+      .getCalls()
+      .map((c) => c.args[0] as unknown as CapturedTool)
+      .find((t) => t.name === 'browserless_pdf')!;
+    const result = (await tool.execute(
+      tool.parameters.parse({ url: 'https://example.com' }),
+      {
+        reportProgress: sinon.stub().resolves(),
+        log: {
+          debug: sinon.stub(),
+          info: sinon.stub(),
+          warn: sinon.stub(),
+          error: sinon.stub(),
+        },
+        sessionId: 'pdf-connector-reply',
+      },
+    )) as { content: Content[] };
+    expect(result.content.map((block) => block.type)).to.deep.equal([
+      'text',
+      'resource',
+    ]);
+    const [text] = result.content;
+    expect(text.type === 'text' && text.text).to.match(
+      /https:\/\/mcp\.example\/mcp\/connector\/files\/[A-Za-z0-9_-]{43}/,
+    );
+    await fileLinks.clear();
+  });
+
   it('browserless_read_page is connector-only', () => {
     for (const transport of ['stdio', 'httpStream'] as const) {
       expect(captureTools(true, transport).byName.has('browserless_read_page'))
@@ -321,10 +371,10 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 25 tools', () => {
+  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 26 tools', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(25);
+    expect(http).to.have.length(26);
     expect(http).to.deep.equal(
       [
         ...stdio,
@@ -959,6 +1009,7 @@ describe('compliance mode — compliant tool surface', () => {
         'waitForSelector',
         'waitForTimeout',
       ],
+      browserless_pdf: ['orientation', 'paperSize', 'url'],
     };
 
     it('each compliant tool exposes exactly its expected top-level keys', () => {
@@ -1016,6 +1067,7 @@ describe('compliance mode — compliant tool surface', () => {
         browserless_performance_result: PERFORMANCE_RESULT_DESCRIPTION,
         browserless_read_page: READ_PAGE_DESCRIPTION,
         browserless_search: COMPLIANT_SEARCH_DESCRIPTION,
+        browserless_pdf: PDF_DESCRIPTION,
       };
       const { byName } = captureTools(true);
       expect([...byName.keys()].sort()).to.deep.equal(

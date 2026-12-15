@@ -180,6 +180,7 @@ Task skills for web scraping, browser automation and site audits are also on
 | `browserless_map`          | List a site's URLs from its sitemap and start page                                                       |
 | `browserless_crawl`        | Crawl a site and scrape every page it finds                                                              |
 | `browserless_export`       | Fetch a page in its native format (HTML, PDF, image and so on)                                           |
+| `browserless_pdf`          | Save a page as a PDF (letter or A4, portrait or landscape)                                               |
 | `browserless_performance`  | Run a Lighthouse audit                                                                                   |
 | `browserless_function`     | Run your own Puppeteer code in the Browserless cloud                                                     |
 | **Browser agent**          |                                                                                                          |
