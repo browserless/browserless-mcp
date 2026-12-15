@@ -14,6 +14,7 @@ import { profileField } from './schemas.js';
 import {
   isCompliant,
   COMPLIANT_PERFORMANCE_DESCRIPTION,
+  PERFORMANCE_WIDGET_NOTE,
   PERFORMANCE_RESULT_DESCRIPTION,
 } from './compliance.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
@@ -286,10 +287,7 @@ export function registerPerformanceTool(
       ...definition,
       description: compliant
         ? definition.description
-        : definition.description +
-          ' In clients with inline widgets, returns a pending audit reference immediately; ' +
-          'the audit keeps running and the widget displays results. Do not repeat or poll the audit. ' +
-          'Use browserless_performance_result for follow-up analysis of a completed audit.',
+        : `${definition.description} ${PERFORMANCE_WIDGET_NOTE}`,
       run: async (ctx) => {
         if (!ctx.uiEnabled) return definition.run(ctx);
         const url = new URL(ctx.params.url);
