@@ -117,6 +117,8 @@ describe('MCP Server Integration', () => {
   });
 
   it('lists agent guidance for each authenticated target on the first request', async () => {
+    let failOssDiscovery = false;
+    const upgrades: URL[] = [];
     const upstream = createHttpServer((req, res) => {
       const url = new URL(req.url!, 'http://fixture');
       if (url.pathname.endsWith('/active')) {
@@ -126,7 +128,8 @@ describe('MCP Server Integration', () => {
       if (
         !url.pathname.endsWith('/chromium/agent/capabilities') ||
         url.searchParams.get('token') !== 'a'.repeat(24) ||
-        url.pathname.startsWith('/legacy/')
+        url.pathname.startsWith('/legacy/') ||
+        (failOssDiscovery && url.pathname.startsWith('/oss/'))
       ) {
         res.writeHead(404).end();
         return;
@@ -150,10 +153,15 @@ describe('MCP Server Integration', () => {
                 : {
                     snapshot: { available: true },
                     uploads: { available: true },
+                    'enterprise-session-options': { available: false },
                   },
         }),
       );
     }).listen(0, '127.0.0.1');
+    upstream.on('upgrade', (req, socket) => {
+      upgrades.push(new URL(req.url!, 'http://fixture'));
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    });
     await once(upstream, 'listening');
     const api = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
     const port = await freePort();
@@ -188,6 +196,11 @@ describe('MCP Server Integration', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       expect(ready, 'MCP server starts').to.equal(true);
+      const callOss = (params = {}) =>
+        clients[0].callTool({
+          name: 'browserless_agent',
+          arguments: { commands: [{ method: 'snapshot' }], ...params },
+        });
       const [oss, paid, legacy, enterprise, enterpriseV1] = await Promise.all(
         clients.map(async (client, i) => {
           await client.connect(
@@ -200,6 +213,13 @@ describe('MCP Server Integration', () => {
               },
             }),
           );
+          if (i === 0) {
+            expect(await callOss({ profile: 'unsupported' })).to.have.property(
+              'isError',
+              true,
+            );
+            expect(upgrades).to.have.length(0);
+          }
           return (await client.listTools()).tools.find(
             ({ name }) => name === 'browserless_agent',
           )!;
@@ -219,6 +239,18 @@ describe('MCP Server Integration', () => {
         .and.include('handoff_status');
       expect(enterprise.inputSchema).to.deep.equal(oss.inputSchema);
       expect(enterpriseV1.description).to.equal(enterprise.description);
+
+      failOssDiscovery = true;
+      await clients[0].listTools();
+      const unsupported = await callOss({ profile: 'unsupported' });
+      expect(JSON.stringify(unsupported.content)).to.include(
+        'does not support enterprise session options',
+      );
+      expect(upgrades).to.have.length(0);
+      await callOss();
+      expect(upgrades).to.have.length(1);
+      expect(upgrades[0].searchParams.has('emulationOs')).to.equal(false);
+      expect(upgrades[0].searchParams.has('humanlike')).to.equal(false);
     } finally {
       await Promise.all(
         clients.map((client) => client.close().catch(() => {})),

@@ -1122,10 +1122,13 @@ export function registerAgentTools(
       'browserless_agent',
       2_000,
     ).catch(() => undefined);
+    const key = targetKey(apiUrl, token);
+    const cached = basicTargets.get<boolean>(key);
+    if (!manifest && cached !== undefined) return { manifest, basic: cached };
+
     const basic =
       manifest?.capabilities['enterprise-session-options']?.available === false;
-    const key = targetKey(apiUrl, token);
-    if (basicTargets.size < 2048 || basicTargets.get(key) !== undefined) {
+    if (basicTargets.size < 2048 || cached !== undefined) {
       basicTargets.set(key, basic, manifest ? undefined : 15_000);
     }
     return { manifest, basic };
