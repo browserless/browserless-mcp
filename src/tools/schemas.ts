@@ -1285,7 +1285,10 @@ const agentParamsObject = z.object({
       'Origins where a resolved secret may be filled, e.g. ["https://gymshark.com"]. ' +
         "Only meaningful with `integrationId`. Defaults to the integration's configured " +
         'origins; set it to fill on additional sites. loadSecret is refused on any origin ' +
-        'not covered here.',
+        'not covered here. This field does not restrict navigation in the current ' +
+        '`browserless_agent` session. For hosted runs created through the agent-run API, ' +
+        'its separate `allowedDomains` field restricts navigation; include any required ' +
+        'sign-in and payment hosts there, such as accounts.google.com and checkout.stripe.com.',
     ),
   os: z
     .enum(['windows', 'macos', 'linux'])
