@@ -1164,7 +1164,10 @@ export function registerAgentTools(
             'Use snapshot to observe the page before interacting.',
           available('tabs') &&
             'Use getTabs, createTab, switchTab and closeTab to manage tabs.',
-          available('uploads') && 'Use uploadFile to attach a provided file.',
+          available('uploads') &&
+            (config.transport === 'stdio'
+              ? 'Use uploadFile with params { selector, files: [{ path }] }. Select the file input and use a local path inside an allowed upload directory.'
+              : 'Use uploadFile with params { selector, files: [{ handle }] }. Select the file input and use a handle from supported file staging. HTTP cannot read local paths.'),
           available('downloads') &&
             'Use getDownloads to retrieve completed downloads.',
           available('vision') &&

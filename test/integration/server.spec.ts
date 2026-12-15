@@ -227,6 +227,8 @@ describe('MCP Server Integration', () => {
       );
       expect(oss.description)
         .to.include('uploadFile')
+        .and.include('selector')
+        .and.include('files: [{ handle }]')
         .and.not.include('screenshot');
       expect(paid.description)
         .to.include('screenshot')

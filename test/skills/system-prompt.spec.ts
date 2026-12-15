@@ -15,6 +15,10 @@ describe('profile import discovery', () => {
     expect(text).to.equal(SERVER_INSTRUCTIONS);
     expect(text).to.include('profile-import');
     expect(text).to.include('browserless_profiles');
+    expect(text).to.match(
+      /If the task needs sign-in[^\n]+browserless_profiles/,
+    );
+    expect(text).to.match(/If the task needs sign-in[^\n]+profile-import/);
     expect(text.split('\n').filter(Boolean).length).to.be.at.most(10);
     expect(text.length).to.be.at.most(1200);
     expect(serverInstructions(true)).to.equal(undefined);

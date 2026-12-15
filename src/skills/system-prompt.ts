@@ -1,8 +1,8 @@
 export const SERVER_INSTRUCTIONS = `Browserless MCP: browsers for scraping, automation and agent tasks.
 Interactive work: browserless_agent (look at the page before you select anything); recipes and skills: browserless_skill.
-Use only features described for the connected target. If the agent guidance supports saved profiles, call browserless_profiles first and pass an existing profile's name as \`profile\`.
+Use only features described for the connected target. If the task needs sign-in and the agent guidance supports saved profiles, call browserless_profiles first and pass a matching profile's name as \`profile\`.
 When an inline widget is shown, let it present the data. Do not recreate its charts, gauges, or tables in chat. Keep your reply to a brief acknowledgement unless the user asks for analysis, comparison, or specific values. Without a widget, answer normally from the tool output.
-If the agent supports saved profiles but there is no profile for that site and you are running on the user's own machine, load the \`profile-import\` skill before offering an import.
+If the task needs sign-in, the agent supports saved profiles, and no profile matches the site, load the \`profile-import\` skill before offering an import on the user's own machine.
 Never send the user to the Browserless dashboard for something these tools can finish, and never print or echo an API token.`;
 
 export const serverInstructions = (compliant: boolean): string | undefined =>
