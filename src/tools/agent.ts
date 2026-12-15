@@ -1113,7 +1113,7 @@ export function registerAgentTools(
   const baseDescription =
     'Execute browser commands on the connected Browserless target. Ground selectors in observed page content and read the result after navigation or a page-changing action. Use keepSessionAlive and the returned sessionId to continue a multi-step task. Close the browser when finished.' +
     SELF_CHECK_DIRECTIVE;
-  const basicTargets = new ResponseCache(5 * 60_000);
+  const basicTargets = new ResponseCache(5 * 60_000, 2048);
   const targetKey = (apiUrl: string, token: string) =>
     fullHash(JSON.stringify([apiUrl, token]));
   const discover = async (apiUrl: string, token: string) => {
@@ -1128,9 +1128,7 @@ export function registerAgentTools(
 
     const basic =
       manifest?.capabilities['enterprise-session-options']?.available === false;
-    if (basicTargets.size < 2048 || cached !== undefined) {
-      basicTargets.set(key, basic, manifest ? undefined : 15_000);
-    }
+    basicTargets.set(key, basic, manifest ? undefined : 15_000);
     return { manifest, basic };
   };
 
