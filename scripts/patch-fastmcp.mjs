@@ -102,6 +102,26 @@ patch({
   to: '  get auth() {\n    return this.#auth;\n  }\n  updateAuth(auth) {',
 });
 
+// Keep FastMCP's schema cache, but resolve descriptions against request auth.
+// HTTP re-authenticates requests, so a description must not enter that cache.
+const toolListFiles = /^(?!index\.).*\.(cjs|js)$/;
+patch({
+  name: 'authenticated tool description hook',
+  dist: dirname(fastmcpEntry),
+  files: toolListFiles,
+  required: false,
+  from: '      if (cachedToolsList) {',
+  to: '      const auth = this.#auth;\n      const describe = (listed) => Promise.all(listed.map(async (tool) => {\n        const describeForSession = toolsMap.get(tool.name)?.describeForSession;\n        return describeForSession ? { ...tool, description: await describeForSession(auth) } : tool;\n      }));\n      if (cachedToolsList) {',
+});
+patch({
+  name: 'authenticated tool description responses',
+  dist: dirname(fastmcpEntry),
+  files: toolListFiles,
+  required: false,
+  from: 'tools: cachedToolsList',
+  to: 'tools: await describe(cachedToolsList)',
+});
+
 // FastMCP does not expose mcp-proxy's option to disable the legacy transport.
 // Set it explicitly for both stateful and stateless HTTP servers.
 patch({

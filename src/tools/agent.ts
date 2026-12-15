@@ -36,9 +36,12 @@ import {
   PERSONA_FIELDS,
   UpgradeError,
   HumanHandoffActiveError,
+  fetchAgentCapabilities,
   preflightAgentCapabilities,
   type ActiveSession,
 } from '../lib/agent-client.js';
+import { ResponseCache } from '../lib/cache.js';
+import { fullHash } from '../lib/account-resolver.js';
 import type {
   AgentParams,
   ArtifactDelivery,
@@ -1006,6 +1009,7 @@ export function registerAgentTools(
   server: FastMCP,
   config: McpConfig,
   analytics?: AnalyticsHelper,
+  discoverOnCall = false,
 ): void {
   const compliant = isCompliant(config);
 
@@ -1095,22 +1099,70 @@ export function registerAgentTools(
     },
   });
 
+  const fullDescription =
+    AGENT_SYSTEM_PROMPT +
+    fileTransferModeNote(config.transport, config.mcpBaseUrl) +
+    SELF_CHECK_DIRECTIVE +
+    sessionContinuityNote(config.transport) +
+    (config.transport === 'httpStream'
+      ? ' When blocked by a step requiring human input, stop browser actions and keep the existing session open. If your client renders MCP Apps widgets (inline viewers in the conversation), call browserless_live_url with action handoff, that sessionId, and specific plain-text instructions; display its viewRef with browserless_show; ask the person to complete the step, click Done in the viewer, then reply here; on their return, check handoff_status with the viewRef and resume with a fresh snapshot in the same session only after reason userDone. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff (it returns an error there): run the liveURL command with interactable: true and specific instructions as the last command of its call with keepSessionAlive: true, give the person the returned link, ask them to complete the step, click Done, then reply here, and resume with a fresh snapshot in the same session after they confirm. Either way, do not continue automation or create another browser while waiting. For userFailed, expiry, disconnection, or unavailable status, explain the outcome and ask how to proceed; do not assume success.'
+      : '') +
+    (mediaOrigin(config)
+      ? ' Media-producing calls may return an exact viewRef in text. When the user wants to see captured screenshots or a completed video, call browserless_show with that reference. It displays the existing capture and never repeats browser actions.'
+      : '');
+  const baseDescription =
+    'Execute browser commands on the connected Browserless target. Ground selectors in observed page content and read the result after navigation or a page-changing action. Use keepSessionAlive and the returned sessionId to continue a multi-step task. Close the browser when finished.' +
+    SELF_CHECK_DIRECTIVE;
+  const basicTargets = new ResponseCache(5 * 60_000);
+  const targetKey = (apiUrl: string, token: string) =>
+    fullHash(JSON.stringify([apiUrl, token]));
+  const discover = async (apiUrl: string, token: string) => {
+    const manifest = await fetchAgentCapabilities(
+      buildAgentWsUrl(apiUrl, token),
+      'browserless_agent',
+      2_000,
+    ).catch(() => undefined);
+    const basic =
+      manifest?.capabilities['enterprise-session-options']?.available === false;
+    const key = targetKey(apiUrl, token);
+    if (basicTargets.size < 2048 || basicTargets.get(key) !== undefined) {
+      basicTargets.set(key, basic, manifest ? undefined : 15_000);
+    }
+    return { manifest, basic };
+  };
+
   defineTool<AgentToolParams, Content[]>(server, config, analytics, {
     name: 'browserless_agent',
     analyticsDefaults: { session_reused: false, session_age_ms: 0 },
-    description:
-      (compliant
-        ? COMPLIANT_AGENT_SYSTEM_PROMPT
-        : AGENT_SYSTEM_PROMPT +
-          fileTransferModeNote(config.transport, config.mcpBaseUrl)) +
-      SELF_CHECK_DIRECTIVE +
-      sessionContinuityNote(config.transport) +
-      (!compliant && config.transport === 'httpStream'
-        ? ' When blocked by a step requiring human input, stop browser actions and keep the existing session open. If your client renders MCP Apps widgets (inline viewers in the conversation), call browserless_live_url with action handoff, that sessionId, and specific plain-text instructions; display its viewRef with browserless_show; ask the person to complete the step, click Done in the viewer, then reply here; on their return, check handoff_status with the viewRef and resume with a fresh snapshot in the same session only after reason userDone. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff (it returns an error there): run the liveURL command with interactable: true and specific instructions as the last command of its call with keepSessionAlive: true, give the person the returned link, ask them to complete the step, click Done, then reply here, and resume with a fresh snapshot in the same session after they confirm. Either way, do not continue automation or create another browser while waiting. For userFailed, expiry, disconnection, or unavailable status, explain the outcome and ask how to proceed; do not assume success.'
-        : '') +
-      (!compliant && mediaOrigin(config)
-        ? ' Media-producing calls may return an exact viewRef in text. When the user wants to see captured screenshots or a completed video, call browserless_show with that reference. It displays the existing capture and never repeats browser actions.'
-        : ''),
+    description: compliant
+      ? COMPLIANT_AGENT_SYSTEM_PROMPT +
+        SELF_CHECK_DIRECTIVE +
+        sessionContinuityNote(config.transport)
+      : baseDescription,
+    ...(!compliant && {
+      describeForSession: async (session) => {
+        const token = session?.token ?? config.browserlessToken;
+        if (!token) return baseDescription;
+        const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
+        const { manifest } = await discover(apiUrl, token);
+        const available = (name: string) =>
+          manifest?.capabilities[name]?.available === true;
+        if (available('full-agent-guidance')) return fullDescription;
+
+        const notes = [
+          available('snapshot') &&
+            'Use snapshot to observe the page before interacting.',
+          available('tabs') &&
+            'Use getTabs, createTab, switchTab and closeTab to manage tabs.',
+          available('uploads') && 'Use uploadFile to attach a provided file.',
+          available('downloads') &&
+            'Use getDownloads to retrieve completed downloads.',
+          available('vision') &&
+            'Use screenshot and viewport for visual inspection.',
+        ].filter(Boolean);
+        return [baseDescription, ...notes].join('\n');
+      },
+    }),
     // The tool advertises the slim, OpenAI-importable schemas — the rich
     // per-command union renders to a JSON Schema too deep/large for OpenAI's
     // hosted-MCP tool import, which rejects the whole tools/list with 424. run()
@@ -1128,7 +1180,20 @@ export function registerAgentTools(
       openWorldHint: true,
     },
     run: async (ctx) => {
-      const run = await runAgentCommands(ctx, config, AGENT_RUN_OPTIONS);
+      const cached = basicTargets.get<boolean>(
+        targetKey(ctx.apiUrl, ctx.token),
+      );
+      const basicTarget =
+        cached ??
+        (!compliant && discoverOnCall
+          ? (await discover(ctx.apiUrl, ctx.token)).basic
+          : false);
+      const run = await runAgentCommands(
+        ctx,
+        config,
+        AGENT_RUN_OPTIONS,
+        basicTarget,
+      );
       let mediaHint: Content | undefined;
       if (ctx.uiEnabled && !compliant && mediaOrigin(config)) {
         try {
@@ -1207,6 +1272,7 @@ export const runAgentCommands = async (
   }: ToolRunContext<AgentToolParams>,
   config: McpConfig,
   options: AgentRunOptions,
+  basicTarget = false,
 ): Promise<AgentRunResult> => {
   const compliant = isCompliant(config);
   const { sessionLine, oneShotClosedNotice } = options.replies;
@@ -1351,6 +1417,22 @@ export const runAgentCommands = async (
   const integrationId = params.integrationId;
   const allowedDomains = params.allowedDomains;
   const record = params.record;
+  if (
+    basicTarget &&
+    (proxy ||
+      profile ||
+      createProfile ||
+      integrationId ||
+      allowedDomains ||
+      attachSessionId ||
+      record ||
+      personaRequested ||
+      params.humanlike === true)
+  ) {
+    throw new UserError(
+      'The connected agent endpoint does not support enterprise session options. Remove them and retry.',
+    );
+  }
   // Spoofed desktop OS for the agent's stealth fingerprint. Defaults to
   // windows so the agent presents a coherent, low-risk desktop identity
   // rather than its native Linux (Chrome-masked UA over "Linux x86_64" is a
@@ -1359,21 +1441,23 @@ export const runAgentCommands = async (
     typeof (params as { os?: unknown }).os === 'string'
       ? (params as { os: PersonaOptions['emulationOs'] }).os
       : undefined;
-  const emulationOs = compliant
-    ? undefined
-    : (params.emulationOs ??
-      os ??
-      (params.sessionId || attachSessionId ? undefined : 'windows'));
+  const emulationOs =
+    compliant || basicTarget
+      ? undefined
+      : (params.emulationOs ??
+        os ??
+        (params.sessionId || attachSessionId ? undefined : 'windows'));
   // Human-like cursor movement + pacing. Improves the passive score of
   // invisible anti-bot challenges (e.g. Revolut's post-passcode hCaptcha),
   // which weight real mouse/interaction signals; a machine-timed agent with
   // no cursor motion scores as a bot. Defaults ON for the demo stack.
   // Forwarded as ?humanlike; enterprise's agent route reads it. Override with os/humanlike args.
-  const humanlike = compliant
-    ? undefined
-    : typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
-      ? (params as { humanlike: boolean }).humanlike
-      : true;
+  const humanlike =
+    compliant || basicTarget
+      ? undefined
+      : typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
+        ? (params as { humanlike: boolean }).humanlike
+        : true;
   const persona = {
     emulationOs: params.emulationOs ?? os,
     emulatedDevice: params.emulatedDevice,

@@ -120,6 +120,7 @@ export interface ToolDefinition<P, R> {
   collectPrompt?: boolean;
   name: string;
   description: string;
+  describeForSession?: (session?: BrowserlessSession) => Promise<string>;
   parameters: ZodType<P>;
   outputSchema?: ToolParameters;
   annotations?: ToolAnnotations;
@@ -223,6 +224,9 @@ export function defineTool<P, R>(
   server.addTool({
     name: def.name,
     description: def.description,
+    ...(def.describeForSession
+      ? { describeForSession: def.describeForSession }
+      : {}),
     parameters,
     ...(def.outputSchema ? { outputSchema: def.outputSchema } : {}),
     annotations: def.annotations,

@@ -38,6 +38,10 @@ describe('hosted run timeline over MCP HTTP', () => {
     let snapshot = fixture;
     const backend = createServer((request, response) => {
       const url = new URL(request.url!, 'http://localhost');
+      if (url.pathname === '/chromium/agent/capabilities') {
+        response.writeHead(404).end();
+        return;
+      }
       requests.push({ url, method: request.method });
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(

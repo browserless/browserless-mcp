@@ -116,6 +116,108 @@ describe('MCP Server Integration', () => {
     }
   });
 
+  it('lists agent guidance for each authenticated target on the first request', async () => {
+    const upstream = createHttpServer((req, res) => {
+      const url = new URL(req.url!, 'http://fixture');
+      if (url.pathname.endsWith('/active')) {
+        res.writeHead(204).end();
+        return;
+      }
+      if (
+        !url.pathname.endsWith('/chromium/agent/capabilities') ||
+        url.searchParams.get('token') !== 'a'.repeat(24) ||
+        url.pathname.startsWith('/legacy/')
+      ) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          version: 1,
+          route: '/chromium/agent',
+          capabilities: url.pathname.startsWith('/enterprise/')
+            ? { 'full-agent-guidance': { available: true } }
+            : url.pathname.startsWith('/paid/')
+              ? { vision: { available: true } }
+              : { snapshot: { available: true }, uploads: { available: true } },
+        }),
+      );
+    }).listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    const api = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    const child = spawn(process.execPath, ['build/src/index.js'], {
+      env: {
+        ...process.env,
+        TRANSPORT: 'httpStream',
+        PORT: String(port),
+        BROWSERLESS_API_URL: api,
+        MCP_COMPLIANCE_MODE: 'false',
+        OAUTH_ENABLED: 'false',
+        REDIS_URL: '',
+        ANALYTICS_ENABLED: 'false',
+        OTEL_ENABLED: 'false',
+      },
+      stdio: 'ignore',
+    });
+    const exited = once(child, 'exit');
+    const targets = ['oss', 'paid', 'legacy', 'enterprise'];
+    const clients = targets.map(
+      (name) => new Client({ name, version: '0.0.0' }),
+    );
+    try {
+      let ready = false;
+      for (let i = 0; i < 100 && child.exitCode === null; i++) {
+        ready = await fetch(`${base}/health`).then(
+          (r) => r.ok,
+          () => false,
+        );
+        if (ready) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(ready, 'MCP server starts').to.equal(true);
+      const [oss, paid, legacy, enterprise] = await Promise.all(
+        clients.map(async (client, i) => {
+          await client.connect(
+            new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+              requestInit: {
+                headers: {
+                  Authorization: `Bearer ${'a'.repeat(24)}`,
+                  'x-browserless-api-url': `${api}/${targets[i]}`,
+                },
+              },
+            }),
+          );
+          return (await client.listTools()).tools.find(
+            ({ name }) => name === 'browserless_agent',
+          )!;
+        }),
+      );
+      expect(oss.description)
+        .to.include('uploadFile')
+        .and.not.include('screenshot');
+      expect(paid.description)
+        .to.include('screenshot')
+        .and.not.include('uploadFile');
+      expect(legacy.description).not.to.match(/screenshot|uploadFile/);
+      expect(oss.inputSchema).to.deep.equal(paid.inputSchema);
+      expect(legacy.inputSchema).to.deep.equal(oss.inputSchema);
+      expect(enterprise.description)
+        .to.include('## Site recipes')
+        .and.include('handoff_status');
+      expect(enterprise.inputSchema).to.deep.equal(oss.inputSchema);
+    } finally {
+      await Promise.all(
+        clients.map((client) => client.close().catch(() => {})),
+      );
+      child.kill('SIGTERM');
+      await exited;
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
   for (const compliant of [true, false]) {
     it(`advertises the ${compliant ? 'connector' : 'full'} HTTP surface at startup`, async () => {
       const port = await freePort();
