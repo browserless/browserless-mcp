@@ -18,8 +18,12 @@ function fixture(...pulls) {
   const statuses = [];
   const runs = [];
   const github = {
-    paginate: (method, args, map) =>
-      method(args).then((res) => (map ? map(res) : res.data)),
+    paginate: async (method, args, map) => {
+      const { data } = await method(args);
+      // Octokit flattens workflow-run pages before calling the mapper.
+      const page = { data: data.workflow_runs ?? data };
+      return map ? map(page) : page.data;
+    },
     rest: {
       pulls: {
         list: async () => ({ data: pulls.filter((p) => p.state === 'open') }),

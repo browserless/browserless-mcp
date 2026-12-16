@@ -60,18 +60,14 @@ export const updateMergePermission = async ({ github, context }) => {
     let held = true;
     try {
       // Only the latest Test run for this PR and exact head clears the hold.
-      const runs = await github.paginate(
-        github.rest.actions.listWorkflowRuns,
-        {
-          ...context.repo,
-          workflow_id: 'test.yml',
-          event: 'pull_request',
-          head_sha: other.head.sha,
-          branch: other.head.ref,
-          per_page: 100,
-        },
-        (response) => response.data.workflow_runs,
-      );
+      const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+        ...context.repo,
+        workflow_id: 'test.yml',
+        event: 'pull_request',
+        head_sha: other.head.sha,
+        branch: other.head.ref,
+        per_page: 100,
+      });
       const run = runs
         .filter(
           (item) =>
