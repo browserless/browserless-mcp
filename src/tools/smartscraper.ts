@@ -381,12 +381,13 @@ export function registerSmartScraperTool(
         );
       }
       const blocks: Content[] = [];
+      const screenshotContent: Content[] = [];
       const saveAttachments =
         params.toDisk === true ||
         (params.toDisk === undefined && artifactDelivery === 'mcp-resource');
       // Some MCP clients render only the first content part.
       if (response.screenshot && !saveAttachments) {
-        blocks.push({
+        screenshotContent.push({
           type: 'image' as const,
           data: response.screenshot,
           mimeType: 'image/png',
@@ -400,7 +401,7 @@ export function registerSmartScraperTool(
               )
             : undefined;
         if (viewRef) {
-          blocks.push({
+          screenshotContent.push({
             type: 'text',
             text: `Show the screenshot in the conversation with browserless_show(${JSON.stringify({ viewRef })}).`,
           });
@@ -528,7 +529,7 @@ export function registerSmartScraperTool(
           '---',
         ].join('\n'),
       });
-      const content = untrustedContent(blocks);
+      const content = [...screenshotContent, ...untrustedContent(blocks)];
       if (
         (response.pdf && params.toDisk !== false) ||
         (response.screenshot && saveAttachments)
