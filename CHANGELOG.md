@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.56.1](https://github.com/browserless/browserless-mcp/compare/v1.56.0...v1.56.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* describe the Lighthouse audit tool as a read ([#683](https://github.com/browserless/browserless-mcp/issues/683)) ([de01b43](https://github.com/browserless/browserless-mcp/commit/de01b438874bdaa8fa89b08d1e6ba3575be555ef))
+
 ## [1.56.0](https://github.com/browserless/browserless-mcp/compare/v1.55.1...v1.56.0) (2026-12-15)
 
 
