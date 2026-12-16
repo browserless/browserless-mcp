@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { metrics, trace, logs } from '@opentelemetry/api';
+import { metrics, trace, logs, ROOT_CONTEXT } from '@opentelemetry/api';
 import {
   LoggerProvider,
   SimpleLogRecordProcessor,
@@ -126,6 +126,7 @@ describe('metrics (OTLP telemetry)', () => {
         process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
     };
     process.env.OTEL_TRACES_EXPORTER = 'otlp';
+    // Old deployment settings must not change the fixed rate.
     process.env.OTEL_TRACES_SAMPLER_ARG = '0';
     process.env.OTEL_METRIC_EXPORT_INTERVAL = '1000';
     process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = `${base}/v1/traces`;
@@ -141,13 +142,34 @@ describe('metrics (OTLP telemetry)', () => {
       });
       recordToolRequest('browserless_agent', false, 123, 'timeout');
       console.warn('telemetry-warning-fixture');
-      trace
-        .getTracer('fixture')
-        .startSpan('semconv-fixture-kept', {
-          attributes: { 'mcp.method.name': 'tools/call' },
-        })
-        .end();
-      trace.getTracer('fixture').startSpan('must-not-export').end();
+      // Trace IDs immediately below and at the SDK's 1% cutoff.
+      for (const [name, method, traceId] of [
+        [
+          'semconv-fixture-kept',
+          'tools/call',
+          '000000000000000000000000028f5c28',
+        ],
+        [
+          'routine-fixture-kept',
+          'tools/list',
+          '000000000000000000000000028f5c27',
+        ],
+        ['must-not-export', 'tools/list', '000000000000000000000000028f5c28'],
+      ]) {
+        const parent = trace.setSpanContext(ROOT_CONTEXT, {
+          traceId,
+          spanId: '0000000000000001',
+          traceFlags: 0,
+        });
+        trace
+          .getTracer('fixture')
+          .startSpan(
+            name,
+            { attributes: { 'mcp.method.name': method } },
+            parent,
+          )
+          .end();
+      }
       // Wait for actual exported samples, not a fixed delay on a busy CI host.
       const deadline = Date.now() + 5000;
       while (
@@ -173,6 +195,7 @@ describe('metrics (OTLP telemetry)', () => {
         received.filter((r) => r.path === '/v1/traces').map((r) => r.body),
       ).toString();
       expect(traceBody.match(/semconv-fixture-kept/g)).to.have.length(1);
+      expect(traceBody).to.include('routine-fixture-kept');
       expect(traceBody).not.to.include('must-not-export');
       for (const { body } of received) {
         expect(body.includes('browserless.mcp.surface')).to.equal(true);

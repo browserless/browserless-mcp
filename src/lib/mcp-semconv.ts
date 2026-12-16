@@ -20,22 +20,13 @@ import {
 import { sessionPrincipal } from './session-binding.js';
 import { hashToken } from './utils.js';
 
-const DEFAULT_TRACE_RATIO = 0.01;
 const NOT_ERRORS = new Set([-32700, -32600, -32601, -32602, -32002]);
 const NETWORK = { 'network.transport': 'tcp', 'network.protocol.name': 'http' };
-
-export const parseSamplerRatio = (raw: string | undefined): number => {
-  if (!raw?.trim()) return DEFAULT_TRACE_RATIO;
-  const ratio = Number(raw);
-  if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) return ratio;
-  console.warn('[browserless-mcp] invalid OTEL_TRACES_SAMPLER_ARG, using 0.01');
-  return DEFAULT_TRACE_RATIO;
-};
 
 export class McpSampler implements Sampler {
   private readonly fallback: TraceIdRatioBasedSampler;
 
-  constructor(private readonly ratio: number) {
+  constructor(private readonly ratio = 0.01) {
     this.fallback = new TraceIdRatioBasedSampler(ratio);
   }
 

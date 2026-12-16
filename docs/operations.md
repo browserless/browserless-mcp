@@ -8,9 +8,8 @@ to a trusted collector's base URL. The server exports MCP server spans to
 histograms alongside its existing metrics to `/v1/metrics`, and stderr logs to
 `/v1/logs` over OTLP HTTP/protobuf. `stdio` never starts this SDK.
 
-Tool calls are always sampled. Set `OTEL_TRACES_SAMPLER_ARG` to control sampling
-for other requests (default `0.01`, valid range `0`–`1`). `OTEL_TRACES_SAMPLER`
-does not override this policy. Metrics are unsampled. The resource attribute
+Tool calls are always sampled, and other requests are sampled at a fixed 1%.
+`OTEL_TRACES_SAMPLER` does not override this policy. Metrics are unsampled. The resource attribute
 `browserless.mcp.surface` is `full` or `connector`, according to `MCP_COMPLIANCE_MODE`.
 
 Traces use one-way hashes for session and owner identifiers. They omit tool

@@ -27,11 +27,7 @@ import { BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-proto';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
-import {
-  installMcpSemconv,
-  McpSampler,
-  parseSamplerRatio,
-} from './mcp-semconv.js';
+import { installMcpSemconv, McpSampler } from './mcp-semconv.js';
 import type { BrowserlessSession } from '../@types/types.js';
 import {
   trackedSessionCount,
@@ -163,9 +159,7 @@ export const initTelemetry = (
         exporter: new OTLPTraceExporter({ url: `${base}/v1/traces` }),
       }),
     ],
-    sampler: new McpSampler(
-      parseSamplerRatio(process.env.OTEL_TRACES_SAMPLER_ARG),
-    ),
+    sampler: new McpSampler(),
     spanLimits: { attributeValueLengthLimit: 256 },
     textMapPropagator: null,
     instrumentations: [runtime],

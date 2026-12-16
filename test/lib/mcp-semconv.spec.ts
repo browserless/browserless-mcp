@@ -36,7 +36,6 @@ import {
   classifyMcpOutcome,
   installMcpSemconv,
   McpSampler,
-  parseSamplerRatio,
   resetMcpSemconvForTests,
 } from '../../src/lib/mcp-semconv.js';
 import {
@@ -51,29 +50,25 @@ import { sessionPrincipal } from '../../src/lib/session-binding.js';
 import { hashToken } from '../../src/lib/utils.js';
 
 describe('MCP semantic conventions', () => {
-  it('parses ratios and warns only on invalid settings', () => {
-    const warn = sinon.stub(console, 'warn');
-    try {
-      for (const [raw, expected, warns] of [
-        [undefined, 0.01, false],
-        ['', 0.01, false],
-        ['  ', 0.01, false],
-        ['0', 0, false],
-        ['1', 1, false],
-        ['1.0', 1, false],
-        ['0.01', 0.01, false],
-        ['0.5 ', 0.5, false],
-        ['1e-2', 0.01, false],
-        ...['-0.1', '1.5', 'abc', 'NaN', 'Infinity'].map(
-          (s) => [s, 0.01, true] as const,
-        ),
-      ] as const) {
-        warn.resetHistory();
-        assert.equal(parseSamplerRatio(raw), expected, raw);
-        assert.equal(warn.callCount, Number(warns), raw);
-      }
-    } finally {
-      warn.restore();
+  it('samples non-tool requests at the fixed 1% cutoff', () => {
+    const sampler = new McpSampler();
+    for (const [traceId, decision] of [
+      ['000000000000000000000000028f5c27', SamplingDecision.RECORD_AND_SAMPLED],
+      ['000000000000000000000000028f5c28', SamplingDecision.NOT_RECORD],
+    ] as const) {
+      assert.equal(
+        sampler.shouldSample(
+          ROOT_CONTEXT,
+          traceId,
+          'tools/list',
+          SpanKind.SERVER,
+          {
+            'mcp.method.name': 'tools/list',
+          },
+          [],
+        ).decision,
+        decision,
+      );
     }
   });
 
