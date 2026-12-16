@@ -16,9 +16,11 @@ export const updateMergePermission = async ({ github, context }) => {
   const workflowRun = context.payload.workflow_run;
   // Revoke success BEFORE reads that could fail. Record a known PR immediately;
   // completion events without PR metadata retain older inventories in history.
-  const pendingSha = isReleasePR(eventPR, repository)
-    ? eventPR.head.sha
-    : workflowRun?.head_sha;
+  const pendingSha =
+    (eventPR && MERGE_HOLD.test(eventPR.title)) ||
+    isReleasePR(eventPR, repository)
+      ? eventPR.head.sha
+      : workflowRun?.head_sha;
   if (pendingSha) {
     await github.rest.repos.createCommitStatus({
       ...context.repo,
@@ -51,43 +53,43 @@ export const updateMergePermission = async ({ github, context }) => {
     ...context.repo,
     pull_number: number,
   });
-  const releaseHolds = new Map();
   const isHeld = async (other) => {
     if (MERGE_HOLD.test(other.title)) return true;
     if (!isReleasePR(other, repository)) return false;
     if (other.draft) return true;
-    const key = `${other.number}:${other.head.sha}:${other.draft}`;
-    if (!releaseHolds.has(key)) {
-      let held = true;
-      try {
-        // Only the latest Test run for this PR and exact head clears the hold.
-        const runs = await github.paginate(
-          github.rest.actions.listWorkflowRuns,
-          {
-            ...context.repo,
-            workflow_id: 'test.yml',
-            event: 'pull_request',
-            head_sha: other.head.sha,
-            branch: other.head.ref,
-            per_page: 100,
-          },
-          (response) => response.data.workflow_runs,
-        );
-        const run = runs.find(
+    let held = true;
+    try {
+      // Only the latest Test run for this PR and exact head clears the hold.
+      const runs = await github.paginate(
+        github.rest.actions.listWorkflowRuns,
+        {
+          ...context.repo,
+          workflow_id: 'test.yml',
+          event: 'pull_request',
+          head_sha: other.head.sha,
+          branch: other.head.ref,
+          per_page: 100,
+        },
+        (response) => response.data.workflow_runs,
+      );
+      const run = runs
+        .filter(
           (item) =>
             item.event === 'pull_request' &&
-            item.path === '.github/workflows/test.yml' &&
+            item.path.split('@')[0] === '.github/workflows/test.yml' &&
             item.head_sha === other.head.sha &&
             item.head_repository?.full_name === repository &&
             item.pull_requests.some((pull) => pull.number === other.number),
-        );
-        held = run?.status !== 'completed' || run.conclusion !== 'success';
-      } catch {
-        // Unavailable or unreadable evidence is a hold, never stale success.
-      }
-      releaseHolds.set(key, held);
+        )
+        .sort(
+          (a, b) =>
+            Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id,
+        )[0];
+      held = run?.status !== 'completed' || run.conclusion !== 'success';
+    } catch {
+      // Unavailable or unreadable evidence is a hold, never stale success.
     }
-    return releaseHolds.get(key);
+    return held;
   };
   const status = {
     ...context.repo,
@@ -249,28 +251,39 @@ export const updateMergePermission = async ({ github, context }) => {
   // so a dropped synchronize event cannot strand a peer on an old held commit.
   // Ignore webhook `before` SHAs with no open PR: force-push can remove them.
   for (const other of openPRs) shas.add(other.head.sha);
+  const failures = [];
   for (const sha of shas) {
-    const holders = [];
-    for (const other of openPRs) {
-      if (other.head.sha === sha && (await isHeld(other))) holders.push(other);
+    try {
+      const holders = [];
+      for (const other of openPRs) {
+        if (other.head.sha === sha && (await isHeld(other)))
+          holders.push(other);
+      }
+      const held =
+        holders.find((other) => isReleasePR(other, repository)) ?? holders[0];
+      await writeStatus(
+        {
+          ...status,
+          sha,
+          target_url:
+            (held && targetURL(held)) ??
+            openPRs.find((other) => other.head.sha === sha)?.html_url ??
+            pr.html_url,
+          state: held ? 'pending' : 'success',
+          description: held
+            ? 'Review welcome. Remove the title hold when this commit is ready to merge.'
+            : 'No open PR title holds for this commit.',
+        },
+        false,
+        holders,
+      );
+    } catch (error) {
+      failures.push(new Error(`Could not reconcile ${sha}`, { cause: error }));
     }
-    const held =
-      holders.find((other) => isReleasePR(other, repository)) ?? holders[0];
-    await writeStatus(
-      {
-        ...status,
-        sha,
-        target_url:
-          (held && targetURL(held)) ??
-          openPRs.find((other) => other.head.sha === sha)?.html_url ??
-          pr.html_url,
-        state: held ? 'pending' : 'success',
-        description: held
-          ? 'Review welcome. Remove the title hold when this commit is ready to merge.'
-          : 'No open PR title holds for this commit.',
-      },
-      false,
-      holders,
-    );
   }
+  if (failures.length)
+    throw new AggregateError(
+      failures,
+      'Merge permission reconciliation failed',
+    );
 };

@@ -98,9 +98,11 @@ test('release-please requires readiness and passing Test for the current head', 
   Object.assign(pr.head, { ref: branch, repo: { full_name: fullName } });
   const { runs, state, update } = fixture(pr);
   const pass = {
+    id: 1,
+    created_at: '2026-12-16T12:00:00Z',
     head_sha: sha,
     event: 'pull_request',
-    path: '.github/workflows/test.yml',
+    path: '.github/workflows/test.yml@refs/pull/684/merge',
     status: 'completed',
     conclusion: 'success',
     pull_requests: [{ number: pr.number }],
@@ -117,10 +119,15 @@ test('release-please requires readiness and passing Test for the current head', 
   runs.push(pass);
   await update({ workflow_run: pass });
   assert.equal(state(), 'success');
-  runs.unshift({ ...pass, conclusion: 'failure' });
-  await update({ workflow_run: runs[0] });
+  runs.push({
+    ...pass,
+    id: 2,
+    created_at: '2026-12-16T12:10:00Z',
+    conclusion: 'failure',
+  });
+  await update({ workflow_run: runs.at(-1) });
   assert.equal(state(), 'pending');
-  runs.shift();
+  runs.pop();
   pr.draft = true;
   await update({ pull_request: pr });
   assert.equal(state(), 'pending');

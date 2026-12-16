@@ -18,7 +18,7 @@ on:
     workflows: [Test]
     branches:
       ['release-please--branches--main--components--@browserless.io/mcp']
-    types: [completed]
+    types: [in_progress, completed]
   push:
     branches: [main]
     paths:
