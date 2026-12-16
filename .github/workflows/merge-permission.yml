@@ -1,0 +1,59 @@
+name: Update merge permission
+
+# A held PR remains reviewable. This workflow can finish green while the
+# separate Merge permission commit status remains pending and blocks a merge.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- runs only trusted workflow-revision code
+    types:
+      [
+        opened,
+        edited,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        closed,
+      ]
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- reads run metadata, never artifacts or PR code
+    workflows: [Test]
+    branches:
+      ['release-please--branches--main--components--@browserless.io/mcp']
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/merge-permission.yml
+      - scripts/ci/merge-permission.mjs
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# Different PRs can share a commit status; serialize all writers.
+concurrency:
+  group: merge-permission
+  cancel-in-progress: false
+
+jobs:
+  update-status:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const { updateMergePermission } = await import(
+              pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/ci/merge-permission.mjs`).href
+            );
+            await updateMergePermission({ github, context });
