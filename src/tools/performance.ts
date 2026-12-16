@@ -348,6 +348,7 @@ export function registerPerformanceTool(
     profileNotFoundMessage: definition.profileNotFoundMessage,
     parameters: reference,
     annotations: {
+      title: 'Browserless Lighthouse Audit Result',
       readOnlyHint: true,
       destructiveHint: false,
       openWorldHint: false,
