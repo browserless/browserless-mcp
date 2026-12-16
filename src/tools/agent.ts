@@ -530,6 +530,7 @@ type FormatOpts = {
   sessionOpen?: boolean;
   compliant?: boolean;
   artifactDelivery?: ArtifactDelivery;
+  onUsableDownload?: () => void;
 };
 
 // stdio: file is already on the local disk → return its path (reuse as
@@ -591,10 +592,17 @@ export const formatDownloads = async (
   for (const d of downloads) {
     if (d.inProgress) {
       lines.push(`- ${describeInProgressDownload(d)}`);
+      opts.onUsableDownload?.();
       continue;
     }
     try {
       const record = await persistDownload(d, opts.token, opts.sessionId);
+      if (
+        record &&
+        (opts.artifactDelivery !== 'mcp-resource' ||
+          record.size <= NATIVE_ARTIFACT_MAX_BYTES)
+      )
+        opts.onUsableDownload?.();
       lines.push(
         `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
       );
@@ -607,6 +615,7 @@ export const formatDownloads = async (
       d.pdfDocumentId &&
       d.pdfDocumentId === retainedPdfId
     ) {
+      if (opts.sessionOpen) opts.onUsableDownload?.();
       lines.push(
         opts.sessionOpen
           ? `  Embedded PDF text: readPdf ${JSON.stringify({ documentId: d.pdfDocumentId })}. Keep this session open; the ID expires on close or when another PDF is captured.`
@@ -2073,10 +2082,12 @@ export const runAgentCommands = async (
             : undefined;
         const secretCaptureBlocked = !!captureBlockedSuggestion;
         let downloadRecovery: Content[] = [];
+        let usableDownloadRecovery = false;
         if (
           options.extras &&
           !fatal &&
           !secretCaptureBlocked &&
+          !agentSession.secretVisible &&
           cmd.method === 'goto' &&
           lastCategory === 'TIMEOUT' &&
           agentSession.ws.readyState === agentSession.ws.OPEN
@@ -2102,14 +2113,18 @@ export const runAgentCommands = async (
                 sessionOpen: options.closeAfter !== 'always',
                 compliant,
                 artifactDelivery,
+                onUsableDownload: () => {
+                  usableDownloadRecovery = true;
+                },
               });
-              downloadRecovery.push({
-                type: 'text',
-                text:
-                  'The browser captured a download despite the navigation timeout. ' +
-                  'Use the downloaded file instead of repeating goto. ' +
-                  'If it is still in progress, call getDownloads with this sessionId.',
-              });
+              if (usableDownloadRecovery)
+                downloadRecovery.push({
+                  type: 'text',
+                  text:
+                    'The browser captured a download despite the navigation timeout. ' +
+                    'Use the downloaded file instead of repeating goto. ' +
+                    'If it is still in progress, call getDownloads with this sessionId.',
+                });
             }
           } catch {
             // Preserve the navigation error if download recovery also fails.
@@ -2141,8 +2156,8 @@ export const runAgentCommands = async (
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
           prefix,
           message: err.message,
-          suggestion: downloadRecovery.length ? undefined : suggestion,
-          recovery: downloadRecovery.length
+          suggestion: usableDownloadRecovery ? undefined : suggestion,
+          recovery: usableDownloadRecovery
             ? 'Use the captured download below instead of retrying navigation.'
             : (captureBlockedSuggestion ?? classified.recovery),
           snapshotText: errorPage?.text,
@@ -2405,6 +2420,7 @@ export const runAgentCommands = async (
     if (
       options.extras &&
       !closedDuringBatch &&
+      !agentSession.secretVisible &&
       last.method !== 'getDownloads'
     ) {
       try {
@@ -2425,9 +2441,15 @@ export const runAgentCommands = async (
       } catch {
         if (!keepAlive && !createProfile && !attachSessionId) {
           throw new UserError(
-            'Commands completed, but download collection failed. ' +
+            (deferredCommands.length
+              ? 'The goto download started, but download collection failed. '
+              : 'Commands completed, but download collection failed. ') +
               'The session was not closed. Retry getDownloads with this sessionId; ' +
-              'do not repeat the completed commands.\n\n' +
+              'do not repeat the completed commands.' +
+              (deferredCommands.length
+                ? ` Deferred commands did not run: ${deferredCommands.join(', ')}. Run them after getDownloads.`
+                : '') +
+              '\n\n' +
               sessionLine(agentSession, compliant),
           );
         }
@@ -2528,7 +2550,7 @@ export const runAgentCommands = async (
       .join('\n\n');
     const sourceResult =
       !!lastSnapshot ||
-      ['readPdf', 'text', 'html', 'evaluate', 'screenshot'].includes(
+      ['readPdf', 'text', 'html', 'evaluate', 'screenshot', 'getTabs'].includes(
         last.method,
       );
     const appendExtra = (base: string): string =>
