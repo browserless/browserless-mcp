@@ -62,7 +62,7 @@
 
 ### Features
 
-* add browserless_feedback tool [DO NOT MERGE] ([#630](https://github.com/browserless/browserless-mcp/issues/630)) ([967777f](https://github.com/browserless/browserless-mcp/commit/967777f9aa90d95864adabb70e99f6c539931f02))
+* add browserless_feedback tool ([#630](https://github.com/browserless/browserless-mcp/issues/630)) ([967777f](https://github.com/browserless/browserless-mcp/commit/967777f9aa90d95864adabb70e99f6c539931f02))
 * add read-only actions and cache controls to Smart Scraper ([#636](https://github.com/browserless/browserless-mcp/issues/636)) ([8fae2ec](https://github.com/browserless/browserless-mcp/commit/8fae2ecc02f8b94beb72f1269ac6918e372fee93))
 * add sign-in status to browser agent ([#625](https://github.com/browserless/browserless-mcp/issues/625)) ([6c76c87](https://github.com/browserless/browserless-mcp/commit/6c76c879efda6d4929d059300e70165c07b8ada5))
 * expose configured image identity for deployment health ([#624](https://github.com/browserless/browserless-mcp/issues/624)) ([e80e1d5](https://github.com/browserless/browserless-mcp/commit/e80e1d5bb82e6562aa4ec4516d43d700dad4ade6))
