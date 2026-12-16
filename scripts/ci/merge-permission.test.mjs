@@ -11,7 +11,7 @@ const pull = (number, title) => ({
   title,
   state: 'open',
   html_url: `https://github.com/${fullName}/pull/${number}`,
-  head: { sha },
+  head: { sha, repo: { full_name: fullName } },
 });
 
 function fixture(...pulls) {
@@ -52,6 +52,7 @@ function fixture(...pulls) {
   };
   return {
     runs,
+    statuses,
     update: (payload) =>
       updateMergePermission({ github, context: { repo, payload } }),
     state: () =>
@@ -88,6 +89,26 @@ test('a clean PR cannot clear a peer title hold on the same commit', async () =>
   hold.state = 'closed';
   await update({ pull_request: hold });
   assert.equal(state(), 'success');
+});
+
+test('only same-repository titles hold a shared commit', async () => {
+  const clean = pull(631, 'feat: add feedback');
+  const forks = Array.from({ length: 40 }, (_, i) => {
+    const pr = pull(700 + i, 'dnm');
+    pr.head.repo =
+      i === 0 ? null : { full_name: 'contributor/browserless-mcp' };
+    return pr;
+  });
+  for (const peers of [[forks[0]], [forks[1]], forks]) {
+    const { state, statuses, update } = fixture(clean, ...peers);
+    await update({ pull_request: clean });
+    assert.equal(state(), 'success');
+    for (const pr of peers) {
+      await update({ pull_request: pr });
+      assert.equal(state(), 'success');
+    }
+    assert.ok(statuses.every(({ state }) => state === 'success'));
+  }
 });
 
 test('release-please requires readiness and passing Test for the current head', async () => {

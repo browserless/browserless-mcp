@@ -14,11 +14,12 @@ export const updateMergePermission = async ({ github, context }) => {
     isReleasePR(pr, repository) ? `${pr.html_url}/checks` : pr.html_url;
   const eventPR = context.payload.pull_request;
   const workflowRun = context.payload.workflow_run;
+  const hasTitleHold = (pr) =>
+    pr?.head.repo?.full_name === repository && MERGE_HOLD.test(pr.title);
   // Revoke success BEFORE reads that could fail. Record a known PR immediately;
   // completion events without PR metadata retain older inventories in history.
   const pendingSha =
-    (eventPR && MERGE_HOLD.test(eventPR.title)) ||
-    isReleasePR(eventPR, repository)
+    hasTitleHold(eventPR) || isReleasePR(eventPR, repository)
       ? eventPR.head.sha
       : workflowRun?.head_sha;
   if (pendingSha) {
@@ -54,7 +55,7 @@ export const updateMergePermission = async ({ github, context }) => {
     pull_number: number,
   });
   const isHeld = async (other) => {
-    if (MERGE_HOLD.test(other.title)) return true;
+    if (hasTitleHold(other)) return true;
     if (!isReleasePR(other, repository)) return false;
     if (other.draft) return true;
     let held = true;
