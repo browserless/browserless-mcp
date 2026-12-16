@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import sinon from 'sinon';
 import { rm } from 'node:fs/promises';
 import { registerDownloadResource } from '../../src/resources/download-resource.js';
@@ -84,19 +85,18 @@ describe('authenticated artifact resources', () => {
       downloadOwner('fixture-owner'),
     );
     const uri = `browserless-download://${rec.id}/private.pdf`;
-    const errors: string[] = [];
-    for (const readUri of [
-      uri,
-      `browserless-download://${'0'.repeat(32)}/private.pdf`,
-    ]) {
+    // FastMCP echoes the requested URI. Compare the same request before
+    // and after the owner consumes the artifact, changing only its existence.
+    const foreignReadError = async () => {
       try {
-        await b.client.readResource({ uri: readUri });
+        await b.client.readResource({ uri });
       } catch (error) {
-        errors.push(String(error));
+        if (!(error instanceof McpError)) throw error;
+        return { code: error.code, message: error.message, data: error.data };
       }
-    }
-    expect(errors).to.have.length(2);
-    expect(errors[0]).to.equal(errors[1]);
+      expect.fail('Foreign client read the artifact');
+    };
+    const denied = await foreignReadError();
     for (const token of [undefined, 'fixture-foreign']) {
       const response = await fetch(`${f.baseUrl}/mcp`, {
         method: 'POST',
@@ -123,6 +123,7 @@ describe('authenticated artifact resources', () => {
         'base64',
       ).toString(),
     ).to.equal('private');
+    expect(await foreignReadError()).to.deep.equal(denied);
   });
 
   it('never falls back to the server token when loader authentication is absent', async () => {
