@@ -126,7 +126,7 @@ export const SmartScraperParamsSchema = z
       .optional()
       .default(false)
       .describe(
-        "For HTML webpages, remove nav, footer, aside, role=navigation, script, style, and noscript elements from DOM-derived outputs. Parsed JSON and PDF content are unchanged. Defaults to false here, so the full page is returned; the Smart Scrape API's own default is true.",
+        "For HTML webpages, keep only the main article: strips headers, navigation, footers, sidebars, menus and widgets, then runs Readability, which on listing pages also drops pagination, login links, and each item's tags and metadata. Use it only to read a single article. Leave it false to summarise, describe or list a whole page. Parsed JSON and PDF content are unchanged. Defaults to false here; the Smart Scrape API's own default is true.",
       ),
     includeTags: z
       .array(z.string())

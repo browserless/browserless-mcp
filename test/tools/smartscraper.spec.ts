@@ -329,6 +329,11 @@ describe('browserless_smartscraper tool', () => {
     expect(
       SmartScraperParamsSchema.shape.onlyMainContent.description,
     ).to.include('own default is true');
+    for (const removed of ['Readability', 'pagination', 'login links']) {
+      expect(
+        SmartScraperParamsSchema.shape.onlyMainContent.description,
+      ).to.include(removed);
+    }
   });
 
   it('leads with JSON without HTML and forwards options without analytics exposure', async () => {

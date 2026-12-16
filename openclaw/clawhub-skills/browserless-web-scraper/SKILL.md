@@ -62,8 +62,9 @@ targeted scrapes over a broad crawl.
 
 > "Summarize the pricing on https://example.com/pricing."
 
-1. `browserless_smartscraper` with `url` and `formats: ["markdown"]`. Keep
-   `onlyMainContent: true` to drop navigation and footers.
+1. `browserless_smartscraper` with `url` and `formats: ["markdown"]`. Leave
+   `onlyMainContent` off: it keeps only the main article and drops
+   pagination, sidebars and login links that a summary needs.
 2. Answer from the markdown. Quote prices and plan names exactly.
 
 Add `"links"` to `formats` when the user also wants the page's links, or
