@@ -26,6 +26,7 @@ import type {
   PerformanceRequest,
   PerformanceResponse,
   ProfileSummary,
+  ScreenshotRequest,
   SearchRequest,
   SearchResponse,
   SmartScrapeRequest,
@@ -607,6 +608,33 @@ export function createApiClient(
           url: params.url,
           options: { format: params.format, landscape: params.landscape },
           blockConsentModals: true,
+        },
+        timeout,
+        handleResponse: readGeneric,
+      });
+    },
+
+    async screenshot(params: ScreenshotRequest): Promise<GenericApiResult> {
+      const timeout = params.timeout ?? config.requestTimeout;
+      const { width, height, deviceScaleFactor, mobile } =
+        LIGHTHOUSE_DEVICE_SETTINGS[params.device].screenEmulation as {
+          width: number;
+          height: number;
+          deviceScaleFactor: number;
+          mobile: boolean;
+        };
+      // A closed list: never spread caller input into this body.
+      return apiFetch<GenericApiResult>(config, {
+        path: '/screenshot',
+        query: { timeout },
+        body: {
+          url: params.url,
+          options: params.fullPage
+            ? { type: 'jpeg', quality: 80, fullPage: true }
+            : { type: 'png' },
+          viewport: { width, height, deviceScaleFactor, isMobile: mobile },
+          blockConsentModals: true,
+          ...(params.fullPage ? { scrollPage: true } : {}),
         },
         timeout,
         handleResponse: readGeneric,

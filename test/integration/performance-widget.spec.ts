@@ -100,7 +100,7 @@ describe('performance scorecard over real MCP HTTP', () => {
           ui: { resourceUri: PERFORMANCE_URI },
           'openai/outputTemplate': PERFORMANCE_URI,
         });
-        if (compliant) expect(tools).to.have.length(7);
+        if (compliant) expect(tools).to.have.length(8);
         // Hosts such as Codex refuse widget calls to app-only tools.
         for (const tool of tools.filter((tool) =>
           tool.name.startsWith('browserless_performance'),

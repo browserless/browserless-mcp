@@ -38,6 +38,7 @@ import {
 import { COMPLIANT_AGENT_SYSTEM_PROMPT } from '../../src/skills/system-prompt.js';
 import type { McpConfig, SkillId } from '../../src/@types/types.js';
 import { PDF_DESCRIPTION } from '../../src/tools/pdf.js';
+import { SCREENSHOT_DESCRIPTION } from '../../src/tools/screenshot.js';
 import { fileLinks } from '../../src/lib/view-store.js';
 import { PERFORMANCE_AUDIT_TTL_MS } from '../../src/lib/performance-audits.js';
 
@@ -262,7 +263,7 @@ describe('compliance mode — compliant tool surface', () => {
     }
   });
 
-  it('registers exactly the seven connector tools including inline audit readers', () => {
+  it('registers exactly the eight connector tools including inline audit readers', () => {
     const { names } = captureTools(true);
     expect(names).to.deep.equal([
       'browserless_export',
@@ -271,6 +272,7 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_performance',
       'browserless_performance_result',
       'browserless_read_page',
+      'browserless_screenshot',
       'browserless_search',
     ]);
   });
@@ -288,7 +290,7 @@ describe('compliance mode — compliant tool surface', () => {
     }
   });
 
-  it('full stdio mode registers exactly the 23 tools (regression guard)', () => {
+  it('full stdio mode registers exactly the 24 tools (regression guard)', () => {
     const { names } = captureTools(false);
     expect(names).to.deep.equal([
       'browserless_account',
@@ -307,6 +309,7 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_performance',
       'browserless_performance_result',
       'browserless_profiles',
+      'browserless_screenshot',
       'browserless_search',
       'browserless_sessions',
       'browserless_show',
@@ -391,10 +394,10 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 26 tools', () => {
+  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 27 tools', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(26);
+    expect(http).to.have.length(27);
     expect(http).to.deep.equal(
       [
         ...stdio,
@@ -1030,6 +1033,7 @@ describe('compliance mode — compliant tool surface', () => {
         'waitForTimeout',
       ],
       browserless_pdf: ['orientation', 'paperSize', 'url'],
+      browserless_screenshot: ['device', 'fullPage', 'url'],
     };
 
     it('each compliant tool exposes exactly its expected top-level keys', () => {
@@ -1088,6 +1092,7 @@ describe('compliance mode — compliant tool surface', () => {
         browserless_read_page: READ_PAGE_DESCRIPTION,
         browserless_search: COMPLIANT_SEARCH_DESCRIPTION,
         browserless_pdf: PDF_DESCRIPTION,
+        browserless_screenshot: SCREENSHOT_DESCRIPTION,
       };
       const { byName } = captureTools(true);
       expect([...byName.keys()].sort()).to.deep.equal(
