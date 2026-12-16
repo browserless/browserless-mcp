@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.57.0](https://github.com/browserless/browserless-mcp/compare/v1.56.2...v1.57.0) (2026-12-16)
+
+
+### Features
+
+* export MCP semantic-convention traces and metrics ([#668](https://github.com/browserless/browserless-mcp/issues/668)) ([2c2e92b](https://github.com/browserless/browserless-mcp/commit/2c2e92b7f66b5aaf8e4db9dfa6c13b73f80e0eb9))
+* read embedded PDF text in browser sessions [DO NOT MERGE] ([#512](https://github.com/browserless/browserless-mcp/issues/512)) ([32b446c](https://github.com/browserless/browserless-mcp/commit/32b446c6135d7e17f0232064ae67f3af650c91bf))
+
 ## [1.56.2](https://github.com/browserless/browserless-mcp/compare/v1.56.1...v1.56.2) (2026-12-16)
 
 
