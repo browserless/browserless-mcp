@@ -67,7 +67,11 @@ type CapturedTool = {
   description: string;
   parameters: z.ZodType;
   execute: (a: unknown, c: unknown) => Promise<unknown>;
-  annotations?: { readOnlyHint?: boolean };
+  annotations?: {
+    title?: string;
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+  };
 };
 
 // Drive the REAL registration seam (src/tools/register.ts, which index.ts also
@@ -269,6 +273,19 @@ describe('compliance mode — compliant tool surface', () => {
       'browserless_read_page',
       'browserless_search',
     ]);
+  });
+
+  // Connector directories require every tool to declare a title and a
+  // readOnlyHint or destructiveHint.
+  it('every connector tool declares a title and a read or destructive hint', () => {
+    for (const [name, tool] of captureTools(true).byName) {
+      expect(tool.annotations?.title, name).to.be.a('string').and.match(/\S/);
+      expect(
+        typeof tool.annotations?.readOnlyHint === 'boolean' ||
+          typeof tool.annotations?.destructiveHint === 'boolean',
+        name,
+      ).to.equal(true);
+    }
   });
 
   it('full stdio mode registers exactly the 23 tools (regression guard)', () => {
