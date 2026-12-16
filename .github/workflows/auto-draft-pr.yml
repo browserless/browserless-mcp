@@ -1,0 +1,46 @@
+name: Auto Draft PRs
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- runs only trusted workflow-revision code
+    types: [opened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  convert-to-draft:
+    if: ${{ !github.event.pull_request.draft && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Convert PR to draft and comment
+        uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const { MERGE_HOLD } = await import(
+              pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/ci/merge-permission.mjs`).href
+            );
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: context.payload.pull_request.number,
+            });
+            // Review holds stay reviewable while Merge permission is pending.
+            if (pr.state !== 'open' || pr.draft || MERGE_HOLD.test(pr.title)) return;
+            await github.graphql(`
+              mutation($id: ID!) {
+                convertPullRequestToDraft(input: {pullRequestId: $id}) {
+                  pullRequest { isDraft }
+                }
+              }
+            `, { id: pr.node_id });
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: pr.number,
+              body: 'This PR was automatically converted to draft. Mark it as ready for review when it is complete.',
+            });
