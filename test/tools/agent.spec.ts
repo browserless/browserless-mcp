@@ -3605,6 +3605,82 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  for (const reconnect of [true, false]) {
+    it(`expires readPdf continuation when the browser is replaced: ${reconnect}`, async () => {
+      const peer = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+      await once(peer, 'listening');
+      const address = peer.address();
+      if (!address || typeof address === 'string')
+        throw new Error('Missing port');
+      let connections = 0;
+      peer.on('connection', (ws) => {
+        connections++;
+        ws.on('message', (data) => {
+          const { id, method } = JSON.parse(data.toString());
+          const result =
+            method === 'readPdf'
+              ? {
+                  documentId: 'old-socket-pdf',
+                  pages: [{ page: 1, text: 'kept PDF text' }],
+                  next: { page: 2, offset: 0 },
+                }
+              : { downloads: [] };
+          ws.send(JSON.stringify({ id, result }));
+          // Queued with the reply, so the client sees the socket closing
+          // before its automatic download poll.
+          if (method === 'readPdf' && reconnect) ws.close();
+        });
+      });
+      try {
+        const text = JSON.stringify(
+          await getAgentExecute(`http://127.0.0.1:${address.port}`)(
+            { commands: [{ method: 'readPdf' }], keepSessionAlive: true },
+            mockContext,
+          ),
+        );
+        expect(connections).to.equal(reconnect ? 2 : 1);
+        expect(text).to.include('kept PDF text');
+        expect(text.includes('old-socket-pdf')).to.equal(!reconnect);
+        expect(text.includes('offset')).to.equal(!reconnect);
+      } finally {
+        peer.clients.forEach((ws) => ws.terminate());
+        await new Promise<void>((resolve) => peer.close(() => resolve()));
+      }
+    });
+  }
+
+  it('asks to retry collection when a deferred readPdf follows a failed download poll', async () => {
+    const srv = await makeRespondingServer((method) =>
+      method === 'goto'
+        ? { url: 'https://example.com/report.pdf', status: 200, download: true }
+        : method === 'getDownloads'
+          ? new AgentErrorFrame({ message: 'download poll failed' })
+          : {},
+    );
+    try {
+      const text = JSON.stringify(
+        await getAgentExecute(srv.url)(
+          {
+            commands: [
+              {
+                method: 'goto',
+                params: { url: 'https://example.com/report.pdf' },
+              },
+              { method: 'readPdf' },
+            ],
+            keepSessionAlive: true,
+          },
+          mockContext,
+        ),
+      );
+      expect(text).to.include('Deferred commands: readPdf.');
+      expect(text).to.include('Download collection failed');
+      expect(text).not.to.include('No readable PDF was captured');
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('preserves downloaded files but not PDF continuation after fatal retries', async () => {
     let polls = 0;
     const srv = await makeRespondingServer((method) =>

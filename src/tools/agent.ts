@@ -1711,10 +1711,17 @@ export const runAgentCommands = async (
   let lastSession: ActiveSession | undefined;
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
+  const readPdfResults: Array<Record<string, unknown>> = [];
   const onSendSession = (reused: boolean, ageMs: number) => {
     // send can replace the socket without starting a new runCommands attempt.
-    if (!reused)
+    // The new browser has its own PDF store, so earlier IDs and cursors expire.
+    if (!reused) {
       for (const download of completedDownloads) delete download.pdfDocumentId;
+      for (const result of readPdfResults) {
+        delete result.documentId;
+        delete result.next;
+      }
+    }
     onSession(reused, ageMs);
   };
   // Retain accepted reports even if a later command restarts the browser.
@@ -2329,6 +2336,8 @@ export const runAgentCommands = async (
           cmd.method === 'readPdf'
             ? (resp.result as { documentId?: string } | undefined)?.documentId
             : undefined;
+        if (cmd.method === 'readPdf' && documentId)
+          readPdfResults.push(resp.result as Record<string, unknown>);
         for (const download of completedDownloads) {
           if (download.pdfDocumentId !== documentId)
             delete download.pdfDocumentId;
@@ -2432,6 +2441,7 @@ export const runAgentCommands = async (
     // Auto-surface files Chrome captured this batch so the model needn't call
     // getDownloads. One-shot calls must not close over an unsuccessful drain.
     let autoDownloads: DownloadEntry[] = [];
+    let downloadCollectionFailed = false;
     if (
       options.extras &&
       !closedDuringBatch &&
@@ -2469,6 +2479,7 @@ export const runAgentCommands = async (
           );
         }
         // Reusable sessions can surface downloads on a later call.
+        downloadCollectionFailed = true;
       }
     }
     // Completed files are drained by each poll, so preserve earlier batch
@@ -2546,8 +2557,10 @@ export const runAgentCommands = async (
             ? 'Read it with the readPdf documentId shown under Downloads, then run any remaining commands and close the session.'
             : downloads.some((download) => download.inProgress)
               ? 'The download is still in progress: call getDownloads with this sessionId until it completes, then use the readPdf documentId shown under Downloads.'
-              : 'No readable PDF was captured (not a PDF, too large, or capture was blocked), so readPdf cannot read it. ' +
-                'Do not poll or download it again; report this, then close the session.')
+              : downloadCollectionFailed
+                ? 'Download collection failed: call getDownloads with this sessionId, then use the readPdf documentId shown under Downloads.'
+                : 'No readable PDF was captured (not a PDF, too large, or capture was blocked), so readPdf cannot read it. ' +
+                  'Do not poll or download it again; report this, then close the session.')
         : '',
       downloadsPending &&
       !deferredCommands.length &&
