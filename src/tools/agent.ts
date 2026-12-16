@@ -1809,9 +1809,20 @@ export const runAgentCommands = async (
     rawResults = results;
     let closedDuringBatch = false;
     let deferredCommands: string[] = [];
-    // URLs (fragment stripped) of a navigation that became a download. The tab
-    // keeps its previous page, so a later readPdf would read that page instead.
-    let downloadedNavigation: Set<string> | undefined;
+    // A navigation that became a download leaves its tab on the previous page,
+    // so a later readPdf there would read that page. Bound to the tab it ran in;
+    // undefined means not yet known.
+    let activeTab: string | null | undefined = agentSession.lastActiveTargetId;
+    let downloadedNavigation:
+      { urls: Set<string>; tab: string | null | undefined } | undefined;
+    // Observing the active tab without changing it also identifies the
+    // download's tab. An ambiguous observation errs toward deferring.
+    const observeActiveTab = (tab: string | null | undefined) => {
+      if (tab === undefined || activeTab !== undefined) return;
+      activeTab = tab;
+      if (downloadedNavigation && downloadedNavigation.tab === undefined)
+        downloadedNavigation.tab = tab;
+    };
     // Cross-origin baseline: prefer the URL from the previous snapshot,
     // else the first URL seen this batch — so [goto A, goto B, snapshot]
     // still detects the A→snapshot cross-origin transition.
@@ -1822,10 +1833,13 @@ export const runAgentCommands = async (
       if (
         options.extras &&
         downloadedNavigation &&
+        downloadedNavigation.tab === activeTab &&
         cmd.method === 'readPdf' &&
         !cmd.params.documentId &&
         (!cmd.params.url ||
-          downloadedNavigation.has(withoutFragment(String(cmd.params.url))))
+          downloadedNavigation.urls.has(
+            withoutFragment(String(cmd.params.url)),
+          ))
       ) {
         deferredCommands = commands.slice(commandIndex).map((c) => c.method);
         break;
@@ -2373,21 +2387,51 @@ export const runAgentCommands = async (
       });
       // goto/waitForNavigation report `download`; click with waitUntil nests it.
       const navigation = resp.result as
-        { download?: boolean; navigation?: { download?: boolean } } | undefined;
+        | {
+            download?: boolean;
+            navigation?: { download?: boolean };
+            targetId?: string | null;
+            activeTargetId?: string | null;
+          }
+        | undefined;
       if (
         navigation?.download === true ||
         navigation?.navigation?.download === true
       ) {
-        downloadedNavigation = new Set(
-          [outboundParams.url, observedUrl]
-            .filter((url): url is string => typeof url === 'string')
-            .map(withoutFragment),
-        );
+        downloadedNavigation = {
+          urls: new Set(
+            [outboundParams.url, observedUrl]
+              .filter((url): url is string => typeof url === 'string')
+              .map(withoutFragment),
+          ),
+          tab: activeTab,
+        };
       } else if (
         TOP_FRAME_NAVIGATION_METHODS.has(cmd.method) &&
-        !cmd.params.frameId
+        !cmd.params.frameId &&
+        downloadedNavigation?.tab === activeTab
       ) {
         downloadedNavigation = undefined;
+      }
+      if (cmd.method === SNAPSHOT_METHOD)
+        observeActiveTab(navigation?.activeTargetId);
+      else if (cmd.method === 'switchTab')
+        activeTab = String(cmd.params.targetId);
+      else if (
+        cmd.method === 'createTab' &&
+        cmd.params.activate !== false &&
+        navigation?.targetId
+      )
+        activeTab = navigation.targetId;
+      else if (cmd.method === 'closeTab') {
+        if (
+          downloadedNavigation?.tab !== undefined &&
+          downloadedNavigation.tab === cmd.params.targetId
+        )
+          downloadedNavigation = undefined;
+        if (activeTab === undefined)
+          observeActiveTab(navigation?.activeTargetId);
+        else activeTab = navigation?.activeTargetId ?? null;
       }
     }
 

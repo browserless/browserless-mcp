@@ -3376,6 +3376,63 @@ describe('browserless_agent one-shot sessions', () => {
       'readPdf',
     ],
     [
+      'a switch to another tab',
+      [
+        downloadGoto,
+        { method: 'switchTab', params: { targetId: 'tab-b' } },
+        { method: 'readPdf' },
+      ],
+      undefined,
+    ],
+    [
+      'an activated new tab',
+      [
+        downloadGoto,
+        { method: 'createTab', params: {} },
+        { method: 'readPdf' },
+      ],
+      undefined,
+    ],
+    [
+      'a background new tab',
+      [
+        downloadGoto,
+        { method: 'createTab', params: { activate: false } },
+        { method: 'readPdf' },
+      ],
+      'readPdf',
+    ],
+    [
+      'closing another tab',
+      [
+        downloadGoto,
+        { method: 'closeTab', params: { targetId: 'tab-x' } },
+        { method: 'readPdf' },
+      ],
+      'readPdf',
+    ],
+    [
+      'closing the download tab',
+      [
+        downloadGoto,
+        { method: 'closeTab', params: { targetId: 'tab-x' } },
+        { method: 'closeTab', params: { targetId: 'tab-a' } },
+        { method: 'readPdf' },
+      ],
+      undefined,
+    ],
+    [
+      'switching away and back to the download tab',
+      [
+        downloadGoto,
+        { method: 'closeTab', params: { targetId: 'tab-x' } },
+        { method: 'switchTab', params: { targetId: 'tab-b' } },
+        { method: 'switchTab', params: { targetId: 'tab-a' } },
+        { method: 'readPdf' },
+      ],
+      'readPdf',
+    ],
+    [
       'a later navigation that opens a page',
       [
         downloadGoto,
@@ -3396,6 +3453,14 @@ describe('browserless_agent one-shot sessions', () => {
             : { url, status: 200 };
         if (method === 'click')
           return { navigation: { url: reportUrl, download: true } };
+        const targetId = (params as { targetId?: string }).targetId;
+        if (method === 'switchTab') return { targetId, url: 'about:blank' };
+        if (method === 'createTab') return { targetId: 'tab-new' };
+        if (method === 'closeTab')
+          return {
+            success: true,
+            activeTargetId: targetId === 'tab-a' ? 'tab-b' : 'tab-a',
+          };
         if (method === 'getDownloads')
           return {
             downloads: [
