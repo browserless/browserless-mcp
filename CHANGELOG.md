@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.56.2](https://github.com/browserless/browserless-mcp/compare/v1.56.1...v1.56.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* add a display title to the Lighthouse audit result tool ([#686](https://github.com/browserless/browserless-mcp/issues/686)) ([c899a97](https://github.com/browserless/browserless-mcp/commit/c899a97886c2e396d8ba7be56681317f73b3e9dc))
+
 ## [1.56.1](https://github.com/browserless/browserless-mcp/compare/v1.56.0...v1.56.1) (2026-12-16)
 
 
