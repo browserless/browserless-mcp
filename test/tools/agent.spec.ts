@@ -3379,15 +3379,26 @@ describe('browserless_agent one-shot sessions', () => {
       'a switch to another tab',
       [
         downloadGoto,
+        { method: 'closeTab', params: { targetId: 'tab-x' } },
         { method: 'switchTab', params: { targetId: 'tab-b' } },
         { method: 'readPdf' },
       ],
       undefined,
     ],
     [
+      'a switch while the download tab is unknown',
+      [
+        downloadGoto,
+        { method: 'switchTab', params: { targetId: 'tab-a' } },
+        { method: 'readPdf' },
+      ],
+      'readPdf',
+    ],
+    [
       'an activated new tab',
       [
         downloadGoto,
+        { method: 'closeTab', params: { targetId: 'tab-x' } },
         { method: 'createTab', params: {} },
         { method: 'readPdf' },
       ],

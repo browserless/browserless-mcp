@@ -1833,7 +1833,9 @@ export const runAgentCommands = async (
       if (
         options.extras &&
         downloadedNavigation &&
-        downloadedNavigation.tab === activeTab &&
+        // An unknown download tab may be the active one.
+        (downloadedNavigation.tab === undefined ||
+          downloadedNavigation.tab === activeTab) &&
         cmd.method === 'readPdf' &&
         !cmd.params.documentId &&
         (!cmd.params.url ||
