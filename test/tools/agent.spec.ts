@@ -3649,6 +3649,67 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  for (const [name, args, polledId, keeps] of [
+    [
+      'a newer PDF is captured after the read',
+      { keepSessionAlive: true },
+      'newer-pdf',
+      false,
+    ],
+    [
+      'the same PDF is listed after the read',
+      { keepSessionAlive: true },
+      'read-pdf',
+      true,
+    ],
+    ['the call is one-shot', {}, undefined, false],
+    [
+      'the batch ends with close',
+      { keepSessionAlive: true, close: true },
+      undefined,
+      false,
+    ],
+  ] as const) {
+    it(`expires readPdf continuation when ${name}`, async () => {
+      const srv = await makeRespondingServer((method) =>
+        method === 'readPdf'
+          ? {
+              documentId: 'read-pdf',
+              pages: [{ page: 1, text: 'kept PDF text' }],
+              next: { page: 2, offset: 0 },
+            }
+          : method === 'getDownloads'
+            ? {
+                downloads: polledId
+                  ? [{ filename: 'other.pdf', pdfDocumentId: polledId }]
+                  : [],
+              }
+            : {},
+      );
+      try {
+        const text = JSON.stringify(
+          await getAgentExecute(srv.url)(
+            {
+              commands: [
+                { method: 'readPdf' },
+                ...('close' in args ? [{ method: 'close' }] : []),
+              ],
+              ...('keepSessionAlive' in args ? { keepSessionAlive: true } : {}),
+            },
+            mockContext,
+          ),
+        );
+        expect(text).to.include('kept PDF text');
+        expect(text.includes('\\"documentId\\": \\"read-pdf\\"')).to.equal(
+          keeps,
+        );
+        expect(text.includes('\\"offset\\"')).to.equal(keeps);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
   it('asks to retry collection when a deferred readPdf follows a failed download poll', async () => {
     const srv = await makeRespondingServer((method) =>
       method === 'goto'

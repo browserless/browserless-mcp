@@ -185,6 +185,9 @@ const TOP_FRAME_NAVIGATION_METHODS = new Set([
   'waitForNavigation',
 ]);
 const withoutFragment = (url: string) => url.split('#')[0];
+// The browser retains one PDF; the last one captured replaces the others.
+const latestPdfId = (downloads: DownloadEntry[]) =>
+  [...downloads].reverse().find((d) => d.pdfDocumentId)?.pdfDocumentId;
 const MEDIA_URL_CHANGING_METHODS = new Set([
   ...TOP_FRAME_NAVIGATION_METHODS,
   'switchTab',
@@ -587,9 +590,7 @@ export const formatDownloads = async (
   opts: FormatOpts,
 ): Promise<Content[]> => {
   const lines: string[] = [];
-  const retainedPdfId = [...downloads]
-    .reverse()
-    .find((d) => d.pdfDocumentId)?.pdfDocumentId;
+  const retainedPdfId = latestPdfId(downloads);
   for (const d of downloads) {
     if (d.inProgress) {
       lines.push(`- ${describeInProgressDownload(d)}`);
@@ -1712,15 +1713,20 @@ export const runAgentCommands = async (
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
   const readPdfResults: Array<Record<string, unknown>> = [];
+  // Keep the extracted text but drop IDs and cursors the browser no longer holds.
+  const expirePdfResults = (retainedId?: string) => {
+    for (const result of readPdfResults)
+      if (result.documentId !== retainedId) {
+        delete result.documentId;
+        delete result.next;
+      }
+  };
   const onSendSession = (reused: boolean, ageMs: number) => {
     // send can replace the socket without starting a new runCommands attempt.
     // The new browser has its own PDF store, so earlier IDs and cursors expire.
     if (!reused) {
       for (const download of completedDownloads) delete download.pdfDocumentId;
-      for (const result of readPdfResults) {
-        delete result.documentId;
-        delete result.next;
-      }
+      expirePdfResults();
     }
     onSession(reused, ageMs);
   };
@@ -2321,12 +2327,13 @@ export const runAgentCommands = async (
         }
       }
       if (cmd.method === 'getDownloads') {
-        completedDownloads.push(
-          ...(
-            (resp.result as { downloads?: DownloadEntry[] } | undefined)
-              ?.downloads ?? []
-          ).filter((download) => !download.inProgress),
-        );
+        const drained = (
+          (resp.result as { downloads?: DownloadEntry[] } | undefined)
+            ?.downloads ?? []
+        ).filter((download) => !download.inProgress);
+        completedDownloads.push(...drained);
+        const retainedId = latestPdfId(drained);
+        if (retainedId) expirePdfResults(retainedId);
       }
       if (
         cmd.method === 'readPdf' ||
@@ -2460,9 +2467,12 @@ export const runAgentCommands = async (
         autoDownloads =
           (dl.result as { downloads?: DownloadEntry[] } | undefined)
             ?.downloads ?? [];
-        completedDownloads.push(
-          ...autoDownloads.filter((download) => !download.inProgress),
+        const drained = autoDownloads.filter(
+          (download) => !download.inProgress,
         );
+        completedDownloads.push(...drained);
+        const retainedId = latestPdfId(drained);
+        if (retainedId) expirePdfResults(retainedId);
       } catch {
         if (!keepAlive && !createProfile && !attachSessionId) {
           throw new UserError(
@@ -2594,6 +2604,7 @@ export const runAgentCommands = async (
       Boolean(
         keepAlive || downloadsPending || createProfile || attachSessionId,
       );
+    if (!sessionOpen) expirePdfResults();
     let baseContent: Content[];
 
     if (lastSnapshot) {
