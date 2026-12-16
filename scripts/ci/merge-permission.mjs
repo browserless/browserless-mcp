@@ -163,13 +163,10 @@ export const updateMergePermission = async ({ github, context }) => {
                     github.rest.repos.listPullRequestsAssociatedWithCommit,
                     { ...context.repo, commit_sha: desired.sha, per_page: 100 },
                   );
-            const releases = related.filter((other) =>
-              isReleasePR(other, repository),
-            );
             // An empty lookup cannot disprove the holder recorded before an
             // outage. Keep pending until it can be positively resolved.
-            if (!releases.length) return;
-            for (const release of releases) numbers.add(release.number);
+            if (!related.length) return;
+            for (const other of related) numbers.add(other.number);
             continue;
           }
           if (

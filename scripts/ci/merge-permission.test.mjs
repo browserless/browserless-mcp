@@ -136,3 +136,12 @@ test('release-please requires readiness and passing Test for the current head', 
   await update({ pull_request: pr });
   assert.equal(state(), 'pending');
 });
+
+test('a Test event for a clean PR opened manually does not strand its status', async () => {
+  const pr = pull(685, 'chore: prepare release');
+  const { state, update } = fixture(pr);
+  await update({
+    workflow_run: { head_sha: sha, html_url: 'https://github.com/example/run' },
+  });
+  assert.equal(state(), 'success');
+});
