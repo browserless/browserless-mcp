@@ -36,7 +36,7 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
 // the compliant surface, so a fumbled flag can't leak the full one to a directory.
 const COMPLIANCE_OPT_OUT = new Set(['false', '0', 'no', 'off']);
 const COMPLIANCE_OPT_IN = new Set(['true', '1', 'yes', 'on']);
-function parseComplianceMode(raw: string | undefined): boolean {
+export function parseComplianceMode(raw: string | undefined): boolean {
   if (raw === undefined) return false;
   return !COMPLIANCE_OPT_OUT.has(raw.trim().toLowerCase());
 }
