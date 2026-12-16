@@ -184,6 +184,7 @@ const TOP_FRAME_NAVIGATION_METHODS = new Set([
   'reload',
   'waitForNavigation',
 ]);
+const withoutFragment = (url: string) => url.split('#')[0];
 const MEDIA_URL_CHANGING_METHODS = new Set([
   ...TOP_FRAME_NAVIGATION_METHODS,
   'switchTab',
@@ -1795,6 +1796,9 @@ export const runAgentCommands = async (
     rawResults = results;
     let closedDuringBatch = false;
     let deferredCommands: string[] = [];
+    // URLs (fragment stripped) of a navigation that became a download. The tab
+    // keeps its previous page, so a later readPdf would read that page instead.
+    let downloadedNavigation: Set<string> | undefined;
     // Cross-origin baseline: prefer the URL from the previous snapshot,
     // else the first URL seen this batch — so [goto A, goto B, snapshot]
     // still detects the A→snapshot cross-origin transition.
@@ -1802,6 +1806,17 @@ export const runAgentCommands = async (
     let promptSent = false;
     let vaultWriteSent = false;
     for (const [commandIndex, cmd] of commands.entries()) {
+      if (
+        options.extras &&
+        downloadedNavigation &&
+        cmd.method === 'readPdf' &&
+        !cmd.params.documentId &&
+        (!cmd.params.url ||
+          downloadedNavigation.has(withoutFragment(String(cmd.params.url))))
+      ) {
+        deferredCommands = commands.slice(commandIndex).map((c) => c.method);
+        break;
+      }
       const commandFailure = (err: unknown, category: ErrorCategory) => ({
         ...failureDetails(err, {
           // UNKNOWN defers to the error's structured code or status.
@@ -2340,23 +2355,23 @@ export const runAgentCommands = async (
           ? { pageUrl: agentSession.mediaPageUrl }
           : {}),
       });
-      // A download leaves the tab unchanged; surface its handle before reading.
-      const nextCommand = commands[commandIndex + 1];
+      // goto/waitForNavigation report `download`; click with waitUntil nests it.
+      const navigation = resp.result as
+        { download?: boolean; navigation?: { download?: boolean } } | undefined;
       if (
-        options.extras &&
-        cmd.method === 'goto' &&
-        (resp.result as { download?: boolean } | undefined)?.download ===
-          true &&
-        nextCommand?.method === 'readPdf' &&
-        !nextCommand.params.documentId &&
-        (!nextCommand.params.url ||
-          nextCommand.params.url === outboundParams.url ||
-          nextCommand.params.url === observedUrl)
+        navigation?.download === true ||
+        navigation?.navigation?.download === true
       ) {
-        deferredCommands = commands
-          .slice(commandIndex + 1)
-          .map((c) => c.method);
-        break;
+        downloadedNavigation = new Set(
+          [outboundParams.url, observedUrl]
+            .filter((url): url is string => typeof url === 'string')
+            .map(withoutFragment),
+        );
+      } else if (
+        TOP_FRAME_NAVIGATION_METHODS.has(cmd.method) &&
+        !cmd.params.frameId
+      ) {
+        downloadedNavigation = undefined;
       }
     }
 
@@ -2525,10 +2540,14 @@ export const runAgentCommands = async (
       repeatWarning,
       deferredCommands.length
         ? `Deferred commands: ${deferredCommands.join(', ')}. ` +
-          'goto started a download, not a PDF page. The session remains open. ' +
-          'Use the downloaded PDF documentId with readPdf; if it is still in progress, ' +
-          'call getDownloads with this sessionId first. Do not repeat goto. ' +
-          'After reading, run any remaining commands and close the session.'
+          'A navigation started a download, so the tab still shows the previous page. ' +
+          'The session remains open; do not repeat the navigation. ' +
+          (downloads.some((download) => download.pdfDocumentId)
+            ? 'Read it with the readPdf documentId shown under Downloads, then run any remaining commands and close the session.'
+            : downloads.some((download) => download.inProgress)
+              ? 'The download is still in progress: call getDownloads with this sessionId until it completes, then use the readPdf documentId shown under Downloads.'
+              : 'No readable PDF was captured (not a PDF, too large, or capture was blocked), so readPdf cannot read it. ' +
+                'Do not poll or download it again; report this, then close the session.')
         : '',
       downloadsPending &&
       !deferredCommands.length &&

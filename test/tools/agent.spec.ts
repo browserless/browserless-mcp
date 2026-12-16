@@ -3346,6 +3346,122 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  const reportUrl = 'https://example.com/report.pdf';
+  const downloadGoto = { method: 'goto', params: { url: reportUrl } };
+  for (const [name, commands, deferred] of [
+    [
+      'a command between the download and readPdf',
+      [
+        downloadGoto,
+        { method: 'waitForTimeout', params: { time: 10 } },
+        { method: 'readPdf' },
+        { method: 'snapshot' },
+      ],
+      'readPdf, snapshot',
+    ],
+    [
+      'a click whose navigation downloads',
+      [
+        { method: 'click', params: { selector: 'a.pdf', waitUntil: 'load' } },
+        { method: 'readPdf' },
+      ],
+      'readPdf',
+    ],
+    [
+      'a readPdf url that differs only by fragment',
+      [
+        downloadGoto,
+        { method: 'readPdf', params: { url: `${reportUrl}#page=2` } },
+      ],
+      'readPdf',
+    ],
+    [
+      'a later navigation that opens a page',
+      [
+        downloadGoto,
+        { method: 'goto', params: { url: 'https://example.com/inline.pdf' } },
+        { method: 'readPdf' },
+      ],
+      undefined,
+    ],
+  ] as const) {
+    it(`defers readPdf after a downloading navigation: ${name}`, async () => {
+      const received: string[] = [];
+      const srv = await makeRespondingServer((method, params) => {
+        received.push(method);
+        const url = (params as { url?: string }).url;
+        if (method === 'goto')
+          return url === reportUrl
+            ? { url, status: 200, download: true, text: 'Download started' }
+            : { url, status: 200 };
+        if (method === 'click')
+          return { navigation: { url: reportUrl, download: true } };
+        if (method === 'getDownloads')
+          return {
+            downloads: [
+              { filename: 'report.pdf', pdfDocumentId: 'downloaded-pdf' },
+            ],
+          };
+        if (method === 'readPdf')
+          return {
+            documentId: 'inline-pdf',
+            pages: [{ page: 1, text: 'inline evidence' }],
+          };
+        return {};
+      });
+      try {
+        const text = JSON.stringify(
+          await getAgentExecute(srv.url)(
+            { commands: commands as never, keepSessionAlive: true },
+            mockContext,
+          ),
+        );
+        if (!deferred) {
+          expect(text).to.include('inline evidence');
+          expect(text).not.to.include('Deferred commands');
+          return;
+        }
+        expect(text).to.include(`Deferred commands: ${deferred}.`);
+        expect(text).to.include('readPdf documentId shown under Downloads');
+        expect(text).to.include('downloaded-pdf');
+        expect(received).not.to.include('readPdf');
+        expect(received).not.to.include('snapshot');
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  it('says a deferred readPdf cannot run when the download is not a readable PDF', async () => {
+    const srv = await makeRespondingServer((method) =>
+      method === 'goto'
+        ? { url: reportUrl, status: 200, download: true }
+        : method === 'getDownloads'
+          ? {
+              downloads: [
+                { filename: 'report.pdf', mimeType: 'application/pdf' },
+              ],
+            }
+          : {},
+    );
+    try {
+      const text = JSON.stringify(
+        await getAgentExecute(srv.url)(
+          {
+            commands: [downloadGoto, { method: 'readPdf' }],
+            keepSessionAlive: true,
+          },
+          mockContext,
+        ),
+      );
+      expect(text).to.include('Deferred commands: readPdf.');
+      expect(text).to.include('No readable PDF was captured');
+      expect(text).not.to.include('readPdf documentId shown under Downloads');
+    } finally {
+      await srv.close();
+    }
+  });
+
   for (const documentId of ['downloaded-pdf', 'other-pdf']) {
     it(`only offers the retained PDF after a batch reads ${documentId}`, async () => {
       let polls = 0;
