@@ -326,13 +326,15 @@ describe('browserless_smartscraper tool', () => {
     expect(SmartScraperParamsSchema.shape.formats.description).to.include(
       '6,400 input tokens plus 1 unit per 800 output tokens',
     );
-    expect(
-      SmartScraperParamsSchema.shape.onlyMainContent.description,
-    ).to.include('own default is true');
-    for (const removed of ['Readability', 'pagination', 'login links']) {
+    for (const text of [
+      'own default is true',
+      'Readability',
+      'pagination',
+      'login links',
+    ]) {
       expect(
         SmartScraperParamsSchema.shape.onlyMainContent.description,
-      ).to.include(removed);
+      ).to.include(text);
     }
   });
 
