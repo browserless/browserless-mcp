@@ -179,9 +179,9 @@ describe('MCP Server Integration', () => {
         const connectorNames = [
           'browserless_export',
           'browserless_map',
+          'browserless_pdf',
           'browserless_performance',
           'browserless_performance_result',
-          'browserless_performance_run',
           'browserless_read_page',
           'browserless_search',
         ];

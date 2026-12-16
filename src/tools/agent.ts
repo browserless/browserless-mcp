@@ -111,6 +111,7 @@ import {
   pageSnapshot,
   shownBaseline,
   SNAPSHOT_CHAR_BUDGET,
+  normalizeBody,
   sanitizeUpgradeBody,
   untrustedContent,
 } from '../lib/agent-format.js';
@@ -122,6 +123,7 @@ export {
   formatConnectError,
   formatErrorMessage,
   formatSnapshot,
+  normalizeBody,
   sanitizeUpgradeBody,
 } from '../lib/agent-format.js';
 
@@ -979,9 +981,41 @@ export class AgentRunError extends UserError {
       kind: 'connect' | 'command' | 'navigation' | 'transport';
       detail: string;
       status?: number;
+      code?: string;
+      classifyDetail?: string;
     },
   ) {
     super(message);
+  }
+
+  get apiStatus(): number | undefined {
+    return this.reason.kind === 'connect' ? this.reason.status : undefined;
+  }
+
+  get apiCode(): string | undefined {
+    return this.reason.code;
+  }
+
+  get apiDetail(): string {
+    return this.reason.classifyDetail ?? this.reason.detail;
+  }
+
+  static fromConnectError(error: unknown): AgentRunError {
+    const normalized =
+      error instanceof UpgradeError
+        ? normalizeBody(error.body)
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    return new AgentRunError(formatConnectError(error), {
+      kind: 'connect',
+      status: error instanceof UpgradeError ? error.statusCode : undefined,
+      detail:
+        error instanceof UpgradeError
+          ? sanitizeUpgradeBody(error.body)
+          : normalized,
+      classifyDetail: normalized,
+    });
   }
 }
 export const AGENT_RUN_OPTIONS: AgentRunOptions = {
@@ -1648,7 +1682,7 @@ export const runAgentCommands = async (
         source: connErr instanceof UpgradeError ? 'api' : 'unknown',
       });
       sendAnalytics(false, connErr);
-      throw new UserError(formatConnectError(connErr));
+      throw AgentRunError.fromConnectError(connErr);
     }
     agentSessionHandle = opened.handle;
     sendAnalytics(true);
@@ -1715,17 +1749,7 @@ export const runAgentCommands = async (
         lastFailure = failureDetails(connErr, {
           source: connErr instanceof UpgradeError ? 'api' : 'unknown',
         });
-        throw new AgentRunError(formatConnectError(connErr), {
-          kind: 'connect',
-          status:
-            connErr instanceof UpgradeError ? connErr.statusCode : undefined,
-          detail:
-            connErr instanceof UpgradeError
-              ? sanitizeUpgradeBody(connErr.body)
-              : connErr instanceof Error
-                ? connErr.message
-                : String(connErr),
-        });
+        throw AgentRunError.fromConnectError(connErr);
       }
       destroySession(
         mcpSessionId,
@@ -2157,6 +2181,7 @@ export const runAgentCommands = async (
         throw new AgentRunError(errorText, {
           kind: 'command',
           detail: err.message,
+          code: err.code,
         });
       }
 

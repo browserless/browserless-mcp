@@ -7,6 +7,8 @@ import { ResponseCache } from '../lib/cache.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { formatDownloads } from './agent.js';
 import { untrustedContent } from '../lib/agent-format.js';
+import { matchesMediaType, mediaOrigin } from '../lib/agent-media.js';
+import { replayViews } from '../lib/view-store.js';
 import type {
   McpConfig,
   SmartScrapeResult,
@@ -274,6 +276,34 @@ export const SmartScraperResponseSchema = z.object({
     .optional(),
 });
 
+async function prepareScreenshotView(
+  owner: string,
+  screenshot: string,
+  url: string,
+): Promise<string | undefined> {
+  const body = Buffer.from(screenshot, 'base64');
+  if (!matchesMediaType(body, 'image/png')) return;
+  try {
+    const view = await replayViews.prepareMedia(owner, [
+      {
+        type: 'image',
+        mimeType: 'image/png',
+        body,
+        label: 'Screenshot 1',
+        rationale: '',
+        commandIndex: 1,
+        website: new URL(url).hostname,
+        width: body.readUInt32BE(16),
+        height: body.readUInt32BE(20),
+      },
+    ]);
+    return view?.viewRef;
+  } catch {
+    // The inline image block still carries the screenshot.
+    return undefined;
+  }
+}
+
 export function registerSmartScraperTool(
   server: FastMCP,
   config: McpConfig,
@@ -291,6 +321,10 @@ export function registerSmartScraperTool(
       'Handles JavaScript-heavy pages and anti-bot measures automatically. ' +
       'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, action captures, page metadata, saved attachments, and links. ' +
       'Requesting only "screenshot" omits page text: it returns the image and page metadata, or page metadata and a download reference when attachments are saved (toDisk). ' +
+      (mediaOrigin(config)
+        ? 'When the client renders MCP Apps widgets, an inline screenshot is followed by a viewRef; call browserless_show with it so the screenshot appears in the conversation (some clients fold tool output away). ' +
+          'It displays the existing capture and never scrapes again. '
+        : '') +
       'For content across MULTIPLE pages of a site, use browserless_crawl; ' +
       "to list a site's URLs, use browserless_map.",
     parameters: SmartScraperParamsSchema,
@@ -328,7 +362,7 @@ export function registerSmartScraperTool(
     format: async (
       response,
       params,
-      { token, sessionId, artifactDelivery },
+      { token, sessionId, artifactDelivery, uiEnabled, viewOwner },
     ) => {
       const { actions, failureReason, retryable, units, requestId } = response;
       if (!response.ok) {
@@ -357,6 +391,20 @@ export function registerSmartScraperTool(
           data: response.screenshot,
           mimeType: 'image/png',
         });
+        const viewRef =
+          uiEnabled && mediaOrigin(config)
+            ? await prepareScreenshotView(
+                viewOwner,
+                response.screenshot,
+                params.url,
+              )
+            : undefined;
+        if (viewRef) {
+          blocks.push({
+            type: 'text',
+            text: `Show the screenshot in the conversation with browserless_show(${JSON.stringify({ viewRef })}).`,
+          });
+        }
       }
       if (response.json != null) {
         blocks.push({

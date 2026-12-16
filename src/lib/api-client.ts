@@ -22,6 +22,7 @@ import type {
   MapRequest,
   MapResponse,
   McpConfig,
+  PdfRequest,
   PerformanceRequest,
   PerformanceResponse,
   ProfileSummary,
@@ -596,6 +597,22 @@ export function createApiClient(
       });
     },
 
+    async pdf(params: PdfRequest): Promise<GenericApiResult> {
+      const timeout = params.timeout ?? config.requestTimeout;
+      // A closed list: never spread caller input into this body.
+      return apiFetch<GenericApiResult>(config, {
+        path: '/pdf',
+        query: { timeout },
+        body: {
+          url: params.url,
+          options: { format: params.format, landscape: params.landscape },
+          blockConsentModals: true,
+        },
+        timeout,
+        handleResponse: readGeneric,
+      });
+    },
+
     async listProfiles(
       params?: ListProfilesRequest,
     ): Promise<ProfileSummary[]> {
@@ -813,7 +830,10 @@ export function createApiClient(
                 typeof parsed === 'object' &&
                 (parsed as { success?: unknown }).success === false
               ) {
-                return parsed as CrawlStartResponse;
+                return {
+                  ...(parsed as CrawlStartResponse),
+                  apiStatus: res.status,
+                };
               }
             } catch {
               // Non-JSON body — fall through.

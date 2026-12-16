@@ -206,7 +206,10 @@ export function registerReadPageTool(
               : kind === 'transport'
                 ? 'the browser connection was lost'
                 : `the browser could not start${status !== undefined ? ` (HTTP ${status})` : ''}${detail ? `: ${detail}` : ''}`;
-        throw new UserError(`Couldn't read the page at ${url}: ${message}`);
+        throw new AgentRunError(
+          `Couldn't read the page at ${url}: ${message}`,
+          error.reason,
+        );
       }
     },
     format: (results, params) => [

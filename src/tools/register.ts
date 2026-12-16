@@ -28,6 +28,7 @@ import { registerStatusResource } from '../resources/status.js';
 import { registerScrapeUrlPrompt } from '../prompts/scrape-url.js';
 import { registerExtractContentPrompt } from '../prompts/extract-content.js';
 import { registerStageFileTool } from './stage-file.js';
+import { registerPdfTool } from './pdf.js';
 import { registerDownloadResource } from '../resources/download-resource.js';
 
 // Registers the whole surface (tools/resources/prompts) so the compliance gate
@@ -69,6 +70,10 @@ export function registerSurface(
     {
       surface: 'compliant',
       register: () => registerReadPageTool(server, config, analytics),
+    },
+    {
+      surface: 'both',
+      register: () => registerPdfTool(server, config, analytics),
     },
     // agent + skill tools
     {

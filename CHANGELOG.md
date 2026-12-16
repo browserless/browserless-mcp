@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.56.2](https://github.com/browserless/browserless-mcp/compare/v1.56.1...v1.56.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* add a display title to the Lighthouse audit result tool ([#686](https://github.com/browserless/browserless-mcp/issues/686)) ([c899a97](https://github.com/browserless/browserless-mcp/commit/c899a97886c2e396d8ba7be56681317f73b3e9dc))
+
+## [1.56.1](https://github.com/browserless/browserless-mcp/compare/v1.56.0...v1.56.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* describe the Lighthouse audit tool as a read ([#683](https://github.com/browserless/browserless-mcp/issues/683)) ([de01b43](https://github.com/browserless/browserless-mcp/commit/de01b438874bdaa8fa89b08d1e6ba3575be555ef))
+
+## [1.56.0](https://github.com/browserless/browserless-mcp/compare/v1.55.1...v1.56.0) (2026-12-15)
+
+
+### Features
+
+* add browserless_pdf tool ([#663](https://github.com/browserless/browserless-mcp/issues/663)) ([6c0185f](https://github.com/browserless/browserless-mcp/commit/6c0185f82511ba74272796cdae80a401b245ed0c))
+
+
+### Bug Fixes
+
+* add upgrade guidance to MCP account limit errors ([#666](https://github.com/browserless/browserless-mcp/issues/666)) ([0c57925](https://github.com/browserless/browserless-mcp/commit/0c57925fccc71bd728b33460158e067f1e545a18))
+* clarify vault fills and read-only password displays ([#662](https://github.com/browserless/browserless-mcp/issues/662)) ([559b101](https://github.com/browserless/browserless-mcp/commit/559b1010b6349e5b68f003b4e24105828a86e22c))
+
+## [1.55.1](https://github.com/browserless/browserless-mcp/compare/v1.55.0...v1.55.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* correct request log filter guidance ([#629](https://github.com/browserless/browserless-mcp/issues/629)) ([1d64834](https://github.com/browserless/browserless-mcp/commit/1d64834cde9f5e1c8844920d752d6b5542f92509))
+* report an error_code on every failed tool request ([#659](https://github.com/browserless/browserless-mcp/issues/659)) ([05ebb82](https://github.com/browserless/browserless-mcp/commit/05ebb82cd69fc2415b6aa648e58acfd240df4301))
+* show smartscraper screenshots through the media viewer ([#664](https://github.com/browserless/browserless-mcp/issues/664)) ([ce7bff6](https://github.com/browserless/browserless-mcp/commit/ce7bff65766b06a24b5275ce8bf3a446d3fedc20))
+* start Lighthouse audits on the server so the widget works in Codex ([#665](https://github.com/browserless/browserless-mcp/issues/665)) ([c3098bd](https://github.com/browserless/browserless-mcp/commit/c3098bdda7c1ece51eaa0a5124750b1985b5dd6f))
+
 ## [1.55.0](https://github.com/browserless/browserless-mcp/compare/v1.54.1...v1.55.0) (2026-12-10)
 
 
@@ -25,7 +62,7 @@
 
 ### Features
 
-* add browserless_feedback tool [DO NOT MERGE] ([#630](https://github.com/browserless/browserless-mcp/issues/630)) ([967777f](https://github.com/browserless/browserless-mcp/commit/967777f9aa90d95864adabb70e99f6c539931f02))
+* add browserless_feedback tool ([#630](https://github.com/browserless/browserless-mcp/issues/630)) ([967777f](https://github.com/browserless/browserless-mcp/commit/967777f9aa90d95864adabb70e99f6c539931f02))
 * add read-only actions and cache controls to Smart Scraper ([#636](https://github.com/browserless/browserless-mcp/issues/636)) ([8fae2ec](https://github.com/browserless/browserless-mcp/commit/8fae2ecc02f8b94beb72f1269ac6918e372fee93))
 * add sign-in status to browser agent ([#625](https://github.com/browserless/browserless-mcp/issues/625)) ([6c76c87](https://github.com/browserless/browserless-mcp/commit/6c76c879efda6d4929d059300e70165c07b8ada5))
 * expose configured image identity for deployment health ([#624](https://github.com/browserless/browserless-mcp/issues/624)) ([e80e1d5](https://github.com/browserless/browserless-mcp/commit/e80e1d5bb82e6562aa4ec4516d43d700dad4ade6))

@@ -153,6 +153,7 @@ describe('shared agent command engine', () => {
         expect(error.reason).to.deep.equal({
           kind: 'command',
           detail: 'Missing selector',
+          code: 'SELECTOR_NOT_FOUND',
         });
         expect(error.message).to.contain('Missing selector');
         expect(fire.firstCall.args[1]).to.equal('browserless_agent');

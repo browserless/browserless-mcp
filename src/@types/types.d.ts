@@ -546,6 +546,8 @@ export interface CrawlStartResponse {
   id: string;
   url: string;
   error?: string;
+  apiStatus?: number;
+  code?: string;
 }
 
 export interface CrawlPageMetadata {
@@ -610,6 +612,13 @@ export interface DownloadRequest {
   context?: Record<string, unknown>;
   timeout?: number;
   profile?: string;
+}
+
+export interface PdfRequest {
+  url: string;
+  format: 'letter' | 'a4';
+  landscape: boolean;
+  timeout?: number;
 }
 
 export interface ExportRequest {
@@ -853,6 +862,7 @@ export interface ApiClient {
   runFunction(params: FunctionRequest): Promise<GenericApiResult>;
   download(params: DownloadRequest): Promise<GenericApiResult>;
   exportPage(params: ExportRequest): Promise<GenericApiResult>;
+  pdf(params: PdfRequest): Promise<GenericApiResult>;
   search(params: SearchRequest): Promise<SearchResponse>;
   map(params: MapRequest): Promise<MapResponse>;
   performance(
