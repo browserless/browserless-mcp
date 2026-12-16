@@ -13,6 +13,7 @@ import {
   COMPLIANT_MAP_DESCRIPTION,
   COMPLIANT_PERFORMANCE_DESCRIPTION,
   PERFORMANCE_RESULT_DESCRIPTION,
+  PERFORMANCE_WIDGET_NOTE,
   COMPLIANT_SEARCH_DESCRIPTION,
   READ_PAGE_DESCRIPTION,
   visibleSkills,
@@ -38,6 +39,7 @@ import { COMPLIANT_AGENT_SYSTEM_PROMPT } from '../../src/skills/system-prompt.js
 import type { McpConfig, SkillId } from '../../src/@types/types.js';
 import { PDF_DESCRIPTION } from '../../src/tools/pdf.js';
 import { fileLinks } from '../../src/lib/view-store.js';
+import { PERFORMANCE_AUDIT_TTL_MS } from '../../src/lib/performance-audits.js';
 
 const baseConfig: McpConfig = {
   browserlessToken: 'test-token',
@@ -65,6 +67,7 @@ type CapturedTool = {
   description: string;
   parameters: z.ZodType;
   execute: (a: unknown, c: unknown) => Promise<unknown>;
+  annotations?: { readOnlyHint?: boolean };
 };
 
 // Drive the REAL registration seam (src/tools/register.ts, which index.ts also
@@ -1081,6 +1084,28 @@ describe('compliance mode — compliant tool surface', () => {
           /SearXNG|Puppeteer|\/export API|\/performance API|crawl|stdio|curl|download|upgrade|pricing|\bplan\b/i,
         );
       }
+    });
+
+    // A readOnlyHint tool must not read like it starts a background job
+    // ("pending reference", "keeps running").
+    it('describes the performance audit as a read on both surfaces', () => {
+      const minutes = PERFORMANCE_AUDIT_TTL_MS / 60_000;
+      expect(PERFORMANCE_WIDGET_NOTE).to.include(`up to ${minutes} minutes`);
+      for (const compliant of [true, false]) {
+        const tool = captureTools(compliant).byName.get(
+          'browserless_performance',
+        );
+        expect(
+          tool?.annotations?.readOnlyHint,
+          `compliant=${compliant}`,
+        ).to.equal(true);
+        expect(tool?.description, `compliant=${compliant}`)
+          .to.include(PERFORMANCE_WIDGET_NOTE)
+          .and.not.match(/\bpending\b|keeps running/i);
+      }
+      expect(COMPLIANT_PERFORMANCE_DESCRIPTION).to.include(
+        'The audit only loads and measures the page; it does not change it.',
+      );
     });
 
     // Cross-tool invariant: the compliant surface exposes ZERO auth-profile
