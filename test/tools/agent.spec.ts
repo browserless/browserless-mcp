@@ -4907,22 +4907,47 @@ describe('browserless_agent integration binding guard', () => {
     expect(fetchStub.called).to.equal(false);
   });
 
-  it('does not reject browserless_skill dropped after close', async () => {
-    sinon.stub(globalThis, 'fetch').rejects(new Error('down'));
-    const execute = getAgentExecute('http://127.0.0.1:1');
-
-    let message = '';
+  it('closes a kept session and drops a browserless_skill sent after close', async () => {
+    const dispatched: string[] = [];
+    const srv = await makeRespondingServer((method) => {
+      dispatched.push(method);
+      return method === 'text' ? { text: 'page' } : {};
+    });
+    const ctx = { ...mockContext, sessionId: 'skill-after-close' };
+    const textOf = (result: unknown) =>
+      (result as { content: Array<{ type: string; text?: string }> }).content
+        .map((block) => block.text ?? '')
+        .join('\n');
     try {
-      await execute(
-        {
-          commands: [{ method: 'close' }, { method: 'browserless_skill' }],
-        },
-        { ...mockContext, sessionId: 'skill-after-close' },
+      const execute = getAgentExecute(srv.url);
+      const opened = textOf(
+        await execute({ method: 'text', keepSessionAlive: true }, ctx),
       );
-    } catch (err) {
-      message = (err as Error).message;
+      const sessionId = opened.match(/sessionId: (\S+)/)?.[1];
+      expect(sessionId, 'kept session handle').to.be.a('string');
+
+      const closed = textOf(
+        await execute(
+          {
+            sessionId,
+            commands: [
+              { method: 'close' },
+              { method: 'browserless_skill', params: { site: 'example.com' } },
+            ],
+          },
+          ctx,
+        ),
+      );
+
+      expect(closed).not.to.include('is a separate tool');
+      expect(closed).to.include('Browser session closed');
+      for (let i = 0; i < 50 && srv.closedConnections() === 0; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      expect(dispatched).not.to.include('browserless_skill');
+      expect(srv.closedConnections()).to.equal(1);
+    } finally {
+      await srv.close();
     }
-    expect(message).not.to.include('is a separate tool');
   });
 
   it('rejects an unsafe secret-capture batch before opening a WebSocket', async () => {
