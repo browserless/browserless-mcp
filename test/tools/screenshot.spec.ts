@@ -185,6 +185,24 @@ describe('browserless_screenshot tool', () => {
     });
   }
 
+  for (const fullPage of [false, true]) {
+    it(`reads a reply labelled from the Accept header (full page: ${fullPage})`, async () => {
+      // Open-source Browserless labels the image from the Accept header alone
+      // and falls back to image/png when it is missing or a wildcard.
+      const body = fullPage ? jpeg(0xc0, 5000) : png();
+      fetchStub.callsFake(async (_request: string, init: RequestInit) => {
+        const accept = new Headers(init.headers).get('accept');
+        const type = !accept || accept.includes('*') ? 'image/png' : accept;
+        return new Response(body, { headers: { 'Content-Type': type } });
+      });
+      const { content } = await register().call({ url, fullPage });
+      assert.equal(
+        content[1].resource?.mimeType,
+        fullPage ? 'image/jpeg' : 'image/png',
+      );
+    });
+  }
+
   it('returns a link only for an overlong progressive JPEG', async () => {
     respond(jpeg(0xc2, 8001), 'image/jpeg');
     const { content } = await register().call({ url, fullPage: true });
