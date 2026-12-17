@@ -1557,6 +1557,16 @@ export const runAgentCommands = async (
     );
   }
 
+  if (commands.some((c) => c.method === 'browserless_skill')) {
+    lastCategory = 'INVALID_PARAMS';
+    lastFailure = validationFailure;
+    sendAnalytics(false);
+    throw new UserError(
+      'Invalid command: "browserless_skill" is a separate tool, not a browserless_agent command. No browser was opened. ' +
+        'Recovery: call the browserless_skill tool directly, e.g. browserless_skill with { "site": "example.com" } to list recipes or { "id": "<host>/<slug>" } to load one, then call browserless_agent for page actions.',
+    );
+  }
+
   if (commands.length === 1 && commands[0].method === 'close') {
     await closeSession(
       mcpSessionId,

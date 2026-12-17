@@ -4884,6 +4884,29 @@ describe('browserless_agent integration binding guard', () => {
     expect(fetchStub.called).to.equal(false);
   });
 
+  it('rejects browserless_skill sent as an agent method without opening a browser', async () => {
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('down'));
+    const execute = getAgentExecute('http://127.0.0.1:1');
+
+    try {
+      await execute(
+        {
+          method: 'browserless_skill',
+          params: { site: 'quotes.toscrape.com' },
+        },
+        { ...mockContext, sessionId: 'skill-as-agent-method' },
+      );
+      expect.fail('expected UserError');
+    } catch (err) {
+      expect((err as Error).message).to.include(
+        '"browserless_skill" is a separate tool',
+      );
+    }
+    expect(fetchStub.called).to.equal(false);
+  });
+
   it('rejects an unsafe secret-capture batch before opening a WebSocket', async () => {
     const srv = await makeRespondingServer(() => ({}));
     try {
