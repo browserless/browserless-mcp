@@ -26,7 +26,8 @@ It defaults to the last active-tab snapshot, so if you have not taken one yet,
 end that first page-load batch with `snapshot`. If you used `snapshot { targetId }`
 to peek at another tab, repeat that `targetId` in the report.
 `authenticated` only if a signed-in element is visible; `login_required` if you
-see a sign-in form or wall; `challenge` for a captcha or verification wall;
+see a sign-in form or wall, or a Log in or Sign in link with no signed-in
+element; `challenge` for a captcha or verification wall;
 otherwise `unknown`. If the saved login turns out to be dead and you log in
 again, load `autonomous-login` and let it report with `newLoginActivity: true`.
 Pass `sessionId` on every follow-up call, including reports and `close`;
@@ -65,10 +66,24 @@ the session handle retains the profile, so repeating `profile` is optional.
    { "method": "saveProfile", "params": { "name": "github" } }
    ```
    Pass the same `name` you opened the session with. If a profile with that
-   name already exists for this token, the call returns `ok: false` with an
-   `error` saying the profile already exists. Don't retry `saveProfile` with the
-   same name — choose a different name, or tell the user a profile by that name
-   already exists.
+   name already exists in your account, `saveProfile` refuses to replace it
+   by default (`ok: false`) and leaves the saved login unchanged. Use a
+   different name to keep a separate profile. To replace the saved login,
+   first confirm that this session is signed in to the intended site and
+   account and that replacement is intended. **Replacement cannot be undone.**
+   Only then retry in the same session with:
+   ```json
+   {
+     "method": "saveProfile",
+     "params": { "name": "github", "overwrite": true }
+   }
+   ```
+   Only the exact boolean `true` permits replacement; omitted, `false`,
+   `"true"`, or `1` does not. Replacement keeps the same `profileId` and
+   capture settings and returns `ok: true`. A new name still creates a profile.
+   Use `saveProfile` with `overwrite: true` for this retry, not a
+   `refreshProfile` agent command. Creation sessions, uploads, renames, and
+   autologin creation still reject duplicate names.
 5. **Inspect the result.** A successful save returns:
 
    ```json

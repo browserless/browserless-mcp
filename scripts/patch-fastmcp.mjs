@@ -102,6 +102,16 @@ patch({
   to: '  get auth() {\n    return this.#auth;\n  }\n  updateAuth(auth) {',
 });
 
+// FastMCP does not expose mcp-proxy's option to disable the legacy transport.
+// Set it explicitly for both stateful and stateless HTTP servers.
+patch({
+  name: 'Streamable HTTP only',
+  dist: dirname(fastmcpEntry),
+  files: /\.(cjs|js)$/,
+  from: '          streamEndpoint\n        });',
+  to: '          sseEndpoint: null,\n          streamEndpoint\n        });',
+});
+
 // mcp-proxy is pinned only for our own installs (package.json overrides); npm
 // consumers resolve fastmcp's semver range, whose future builds may move or
 // change this writer. Skip there rather than fail their install —
@@ -116,6 +126,16 @@ try {
   );
 }
 if (mcpProxyEntry) {
+  // npm can retain the same proxy dependency across package upgrades. Remove
+  // the earlier message-auth hook too: it ran even with sseEndpoint disabled.
+  patch({
+    name: 'remove legacy message authentication',
+    dist: dirname(mcpProxyEntry),
+    files: /\.(mjs|js)$/,
+    from: /if \(req\.method === "POST" && req\.url\?\.startsWith\("\/messages"\)\) \{\n\t\t\tconst activeSSESession = [^\n]+\n\t\t\treq\.browserlessSession = [^\n]+\n\t\t\tif \(await authenticateSessionRequest\([^\n]+\n\t\t\}\n\t\t/g,
+    to: '',
+    required: false,
+  });
   const requireSecurityPatches =
     JSON.parse(
       readFileSync(join(dirname(mcpProxyEntry), '../package.json'), 'utf8'),
@@ -164,17 +184,14 @@ if (mcpProxyEntry) {
   });
   // Node ignores a request listener's returned promise. Contain rejections at
   // that boundary for both HTTP and HTTPS, without a global rejection handler.
-  for (const createServer of [
-    'http.createServer(',
-    'https.createServer(options, ',
-  ]) {
-    patch({
-      name: `${createServer.startsWith('https') ? 'HTTPS' : 'HTTP'} request rejection containment`,
-      dist: dirname(mcpProxyEntry),
-      files: /\.(mjs|js)$/,
-      from: `${createServer}requestListener)`,
-      to: `${createServer}(req, res) => {
-        requestListener(req, res).catch((error) => {
+  // mcp-proxy 6.11.3 made its listener synchronous (it contains its own
+  // rejections), so adopt whatever the listener returns instead of assuming a
+  // promise. npm keeps an unchanged dependency's files across upgrades, so an
+  // install still carrying the earlier `requestListener(req, res).catch(`
+  // wrapper is rewritten in place rather than reported as a missing target.
+  const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const containRequest = (createServer, call) => `${createServer}(req, res) => {
+        ${call}.catch((error) => {
           console.error("[mcp-proxy] error handling request", error);
           if (res.writableEnded || res.destroyed) return;
           try {
@@ -189,7 +206,28 @@ if (mcpProxyEntry) {
             res.destroy();
           }
         });
-      })`,
+      })`;
+  for (const createServer of [
+    'http.createServer(',
+    'https.createServer(options, ',
+  ]) {
+    patch({
+      name: `${createServer.startsWith('https') ? 'HTTPS' : 'HTTP'} request rejection containment`,
+      dist: dirname(mcpProxyEntry),
+      files: /\.(mjs|js)$/,
+      from: new RegExp(
+        [
+          `${createServer}requestListener)`,
+          containRequest(createServer, 'requestListener(req, res)'),
+        ]
+          .map(escapeRegExp)
+          .join('|'),
+        'g',
+      ),
+      to: containRequest(
+        createServer,
+        'Promise.resolve(requestListener(req, res))',
+      ),
       required: requireSecurityPatches,
     });
   }
@@ -403,50 +441,6 @@ const handleStreamRequest = async ({`,
     to: 'console.log("[mcp-proxy] received delete request");\n\t\tif (await authenticateSessionRequest({ authenticate, oauth, req, res })) return true;',
     required: false,
   });
-  for (const errorName of ['error$1', 'error']) {
-    patch({
-      name: 'SSE connection error privacy',
-      dist: dirname(mcpProxyEntry),
-      files: /\.(mjs|js)$/,
-      from: `console.error("[mcp-proxy] error connecting to server", ${errorName});`,
-      to: 'console.error("[mcp-proxy] error connecting to server");',
-      required: false,
-    });
-  }
-  // Move construction after authentication and retain the opener in one patch.
-  // Unmatched proxy layouts must keep their original transport construction.
-  const sseServerCreation =
-    'let server;\n\t\ttry {\n\t\t\tserver = await createServer(req);\n\t\t} catch (error$1) {\n\t\t\tif (await handleResponseError(error$1, res)) return true;\n\t\t\tres.writeHead(500).end("Error creating server");\n\t\t\treturn true;\n\t\t}';
-  // Older proxies store the transport; newer ones retain { server, transport }.
-  for (const [errorName, record] of [
-    ['error$1', 'transport'],
-    ['error', '{\n\t\t\tserver,\n\t\t\ttransport\n\t\t}'],
-  ]) {
-    const creation = sseServerCreation.replaceAll('error$1', errorName);
-    const retainedRecord =
-      record === 'transport'
-        ? 'Object.assign(transport, { browserlessSession: server })'
-        : record;
-    patch({
-      name: 'session request authentication SSE opener',
-      dist: dirname(mcpProxyEntry),
-      files: /\.(mjs|js)$/,
-      from: `const transport = new SSEServerTransport("/messages", res);\n\t\t${creation}\n\t\tactiveTransports[transport.sessionId] = ${record};`,
-      to:
-        creation +
-        '\n\t\tconst openerToken = server.auth?.authMethod === "api_key_query" ? server.auth.token : null;\n\t\tconst messageEndpoint = openerToken ? `/messages?${new URLSearchParams({ token: openerToken })}` : "/messages";\n\t\tconst transport = new SSEServerTransport(messageEndpoint, res);\n\t\t' +
-        `activeTransports[transport.sessionId] = ${retainedRecord};`,
-      required: false,
-    });
-  }
-  patch({
-    name: 'session request authentication SSE messages',
-    dist: dirname(mcpProxyEntry),
-    files: /\.(mjs|js)$/,
-    from: 'if (sseEndpoint && await handleSSERequest({',
-    to: 'if (req.method === "POST" && req.url?.startsWith("/messages")) {\n\t\t\tconst activeSSESession = activeSSETransports[new URL(req.url, "https://example.com").searchParams.get("sessionId")];\n\t\t\treq.browserlessSession = activeSSESession?.browserlessSession ?? activeSSESession?.server;\n\t\t\tif (await authenticateSessionRequest({ authenticate, oauth, req, res })) return;\n\t\t}\n\t\tif (sseEndpoint && await handleSSERequest({',
-    required: false,
-  });
 }
 
 // Supply transport context alongside retained request history. npm overrides
@@ -585,10 +579,10 @@ try {
   // without buffering history or deadlocking a valid replay's first write.
   patchReplay(edgeDist, 'activeSessionId', () => [
     [
-      'this._replaysInFlight += 1;\n    void (async () => {',
+      'this._replaysInFlight.add(stream);\n    void (async () => {',
       `let resolveReplayResponse;
     const replayResponse = new Promise(resolve => { resolveReplayResponse = resolve; });
-    this._replaysInFlight += 1;
+    this._replaysInFlight.add(stream);
     void (async () => {`,
     ],
     [
@@ -596,18 +590,20 @@ try {
       'send: async (eventId, message) => {\n            resolveReplayResponse();\n            await this.writeSSEEventWithId(writer, eventId, message);',
     ],
     [
-      'if (this._streamGeneration !== generation) {',
-      `if (!streamId) {
+      '        });\n        if (this._streamGeneration !== generation) {\n          return;',
+      `        });
+        if (!streamId) {
           resolveReplayResponse(this.createErrorResponse(400, -32000, "Invalid replay cursor"));
           await this.closeQuietly(writer);
           return;
         }
         resolveReplayResponse();
-        if (this._streamGeneration !== generation) {`,
+        if (this._streamGeneration !== generation) {
+          return;`,
     ],
     [
-      'this._replaysInFlight -= 1;',
-      'this._replaysInFlight -= 1;\n        resolveReplayResponse();',
+      'this._replaysInFlight.delete(stream);',
+      'this._replaysInFlight.delete(stream);\n        resolveReplayResponse();',
     ],
     [
       '})().catch(() => {\n    });\n    return new Response(readable, {',

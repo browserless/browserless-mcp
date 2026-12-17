@@ -7,14 +7,13 @@ import { z } from 'zod';
 import { clearSession } from '../../src/lib/download-store.js';
 import { registerSurface } from '../../src/tools/register.js';
 import { registerStatusResource } from '../../src/resources/status.js';
-import { PERFORMANCE_URI } from '../../src/lib/performance-summary.js';
 import {
   announceToolListOnConnect,
   COMPLIANT_EXPORT_DESCRIPTION,
   COMPLIANT_MAP_DESCRIPTION,
   COMPLIANT_PERFORMANCE_DESCRIPTION,
-  PERFORMANCE_RUN_DESCRIPTION,
   PERFORMANCE_RESULT_DESCRIPTION,
+  PERFORMANCE_WIDGET_NOTE,
   COMPLIANT_SEARCH_DESCRIPTION,
   READ_PAGE_DESCRIPTION,
   visibleSkills,
@@ -38,6 +37,9 @@ import {
 } from '../../src/skills/sites.js';
 import { COMPLIANT_AGENT_SYSTEM_PROMPT } from '../../src/skills/system-prompt.js';
 import type { McpConfig, SkillId } from '../../src/@types/types.js';
+import { PDF_DESCRIPTION } from '../../src/tools/pdf.js';
+import { fileLinks } from '../../src/lib/view-store.js';
+import { PERFORMANCE_AUDIT_TTL_MS } from '../../src/lib/performance-audits.js';
 
 const baseConfig: McpConfig = {
   browserlessToken: 'test-token',
@@ -65,6 +67,11 @@ type CapturedTool = {
   description: string;
   parameters: z.ZodType;
   execute: (a: unknown, c: unknown) => Promise<unknown>;
+  annotations?: {
+    title?: string;
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+  };
 };
 
 // Drive the REAL registration seam (src/tools/register.ts, which index.ts also
@@ -260,30 +267,45 @@ describe('compliance mode — compliant tool surface', () => {
     expect(names).to.deep.equal([
       'browserless_export',
       'browserless_map',
+      'browserless_pdf',
       'browserless_performance',
       'browserless_performance_result',
-      'browserless_performance_run',
       'browserless_read_page',
       'browserless_search',
     ]);
   });
 
-  it('full stdio mode registers exactly the 21 tools (regression guard)', () => {
+  // Connector directories require every tool to declare a title and a
+  // readOnlyHint or destructiveHint.
+  it('every connector tool declares a title and a read or destructive hint', () => {
+    for (const [name, tool] of captureTools(true).byName) {
+      expect(tool.annotations?.title, name).to.be.a('string').and.match(/\S/);
+      expect(
+        typeof tool.annotations?.readOnlyHint === 'boolean' ||
+          typeof tool.annotations?.destructiveHint === 'boolean',
+        name,
+      ).to.equal(true);
+    }
+  });
+
+  it('full stdio mode registers exactly the 23 tools (regression guard)', () => {
     const { names } = captureTools(false);
     expect(names).to.deep.equal([
       'browserless_account',
       'browserless_agent',
+      'browserless_agent_runs',
       'browserless_crawl',
       'browserless_export',
+      'browserless_feedback',
       'browserless_function',
       'browserless_link_checkout',
       'browserless_link_connect',
       'browserless_live_url',
       'browserless_logs',
       'browserless_map',
+      'browserless_pdf',
       'browserless_performance',
       'browserless_performance_result',
-      'browserless_performance_run',
       'browserless_profiles',
       'browserless_search',
       'browserless_sessions',
@@ -295,9 +317,60 @@ describe('compliance mode — compliant tool surface', () => {
     ]);
   });
 
+  it('browserless_feedback is full-only (excluded from the compliant surface)', () => {
+    expect(captureTools(true).byName.has('browserless_feedback')).to.be.false;
+    expect(captureTools(false).byName.has('browserless_feedback')).to.be.true;
+  });
+
   it('browserless_profiles is full-only (excluded from the compliant surface)', () => {
     expect(captureTools(true).byName.has('browserless_profiles')).to.be.false;
     expect(captureTools(false).byName.has('browserless_profiles')).to.be.true;
+  });
+
+  it('browserless_pdf replies on the connector with the text first and the PDF second', async () => {
+    const pdf = Buffer.concat([
+      Buffer.from('%PDF-1.4\n'),
+      Buffer.alloc(64, 32),
+    ]);
+    sinon
+      .stub(globalThis, 'fetch')
+      .resolves(
+        new Response(pdf, { headers: { 'Content-Type': 'application/pdf' } }),
+      );
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerSurface(server, {
+      ...baseConfig,
+      complianceMode: true,
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example',
+    });
+    const tool = spy
+      .getCalls()
+      .map((c) => c.args[0] as unknown as CapturedTool)
+      .find((t) => t.name === 'browserless_pdf')!;
+    const result = (await tool.execute(
+      tool.parameters.parse({ url: 'https://example.com' }),
+      {
+        reportProgress: sinon.stub().resolves(),
+        log: {
+          debug: sinon.stub(),
+          info: sinon.stub(),
+          warn: sinon.stub(),
+          error: sinon.stub(),
+        },
+        sessionId: 'pdf-connector-reply',
+      },
+    )) as { content: Content[] };
+    expect(result.content.map((block) => block.type)).to.deep.equal([
+      'text',
+      'resource',
+    ]);
+    const [text] = result.content;
+    expect(text.type === 'text' && text.text).to.match(
+      /https:\/\/mcp\.example\/mcp\/connector\/files\/[A-Za-z0-9_-]{43}/,
+    );
+    await fileLinks.clear();
   });
 
   it('browserless_read_page is connector-only', () => {
@@ -318,12 +391,17 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds stage_file and the handoff reader for exactly 23 tools', () => {
+  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 26 tools', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(23);
+    expect(http).to.have.length(26);
     expect(http).to.deep.equal(
-      [...stdio, 'browserless_stage_file', 'browserless_handoff_state'].sort(),
+      [
+        ...stdio,
+        'browserless_stage_file',
+        'browserless_handoff_state',
+        'browserless_create_live_url',
+      ].sort(),
     );
   });
 
@@ -375,9 +453,11 @@ describe('compliance mode — compliant tool surface', () => {
     it('compliant mode exposes only the self-contained performance UI resource', () => {
       const { promptNames, resourceUris } = captureTools(true);
       expect(promptNames).to.deep.equal([]);
-      expect(resourceUris).to.deep.equal(
-        [PERFORMANCE_URI, 'ui://browserless/performance/v3.html'].sort(),
-      );
+      expect(resourceUris).to.deep.equal([
+        'ui://browserless/performance/v3.html',
+        'ui://browserless/performance/v4.html',
+        'ui://browserless/performance/v6.html',
+      ]);
     });
 
     it('full mode serves the prompts + api-docs resource', () => {
@@ -539,6 +619,7 @@ describe('compliance mode — compliant tool surface', () => {
       for (const extra of [
         { emulationOs: 'windows' },
         { emulatedDevice: 'pixel-8' },
+        { deviceType: 'tablet' },
         { screen: '1920x1080' },
         { deviceScaleFactor: 1 },
         { deviceSlot: 0 },
@@ -829,6 +910,7 @@ describe('compliance mode — compliant tool surface', () => {
         { proxy: { proxy: 'datacenter' } },
         { emulationOs: 'windows' },
         { emulatedDevice: 'pixel-8' },
+        { deviceType: 'tablet' },
         { screen: '1920x1080' },
         { deviceScaleFactor: 1 },
         { deviceSlot: 0 },
@@ -919,7 +1001,6 @@ describe('compliance mode — compliant tool surface', () => {
         'waitForTimeout',
       ],
       browserless_performance: ['categories', 'device', 'timeout', 'url'],
-      browserless_performance_run: ['auditRef'],
       browserless_performance_result: ['auditRef'],
       browserless_search: [
         'categories',
@@ -948,6 +1029,7 @@ describe('compliance mode — compliant tool surface', () => {
         'waitForSelector',
         'waitForTimeout',
       ],
+      browserless_pdf: ['orientation', 'paperSize', 'url'],
     };
 
     it('each compliant tool exposes exactly its expected top-level keys', () => {
@@ -1002,10 +1084,10 @@ describe('compliance mode — compliant tool surface', () => {
         browserless_export: COMPLIANT_EXPORT_DESCRIPTION,
         browserless_map: COMPLIANT_MAP_DESCRIPTION,
         browserless_performance: COMPLIANT_PERFORMANCE_DESCRIPTION,
-        browserless_performance_run: PERFORMANCE_RUN_DESCRIPTION,
         browserless_performance_result: PERFORMANCE_RESULT_DESCRIPTION,
         browserless_read_page: READ_PAGE_DESCRIPTION,
         browserless_search: COMPLIANT_SEARCH_DESCRIPTION,
+        browserless_pdf: PDF_DESCRIPTION,
       };
       const { byName } = captureTools(true);
       expect([...byName.keys()].sort()).to.deep.equal(
@@ -1019,6 +1101,28 @@ describe('compliance mode — compliant tool surface', () => {
           /SearXNG|Puppeteer|\/export API|\/performance API|crawl|stdio|curl|download|upgrade|pricing|\bplan\b/i,
         );
       }
+    });
+
+    // A readOnlyHint tool must not read like it starts a background job
+    // ("pending reference", "keeps running").
+    it('describes the performance audit as a read on both surfaces', () => {
+      const minutes = PERFORMANCE_AUDIT_TTL_MS / 60_000;
+      expect(PERFORMANCE_WIDGET_NOTE).to.include(`up to ${minutes} minutes`);
+      for (const compliant of [true, false]) {
+        const tool = captureTools(compliant).byName.get(
+          'browserless_performance',
+        );
+        expect(
+          tool?.annotations?.readOnlyHint,
+          `compliant=${compliant}`,
+        ).to.equal(true);
+        expect(tool?.description, `compliant=${compliant}`)
+          .to.include(PERFORMANCE_WIDGET_NOTE)
+          .and.not.match(/\bpending\b|keeps running/i);
+      }
+      expect(COMPLIANT_PERFORMANCE_DESCRIPTION).to.include(
+        'The audit only loads and measures the page; it does not change it.',
+      );
     });
 
     // Cross-tool invariant: the compliant surface exposes ZERO auth-profile

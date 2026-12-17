@@ -1,6 +1,6 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 
 export interface UpgradeServerHandle {
   url: string;
@@ -122,7 +122,11 @@ export const makeStallingServer = async (
 
 // for tests only
 export const makeRespondingServer = async (
-  responder: (method: string, params: unknown) => unknown | Promise<unknown>,
+  responder: (
+    method: string,
+    params: unknown,
+    ws: WebSocket,
+  ) => unknown | Promise<unknown>,
 ) => {
   const wss = new WebSocketServer({ noServer: true });
   const server = http.createServer();
@@ -141,7 +145,8 @@ export const makeRespondingServer = async (
           method: string;
           params: unknown;
         };
-        const out = await responder(msg.method, msg.params);
+        const out = await responder(msg.method, msg.params, ws);
+        if (ws.readyState !== WebSocket.OPEN) return;
         ws.send(
           JSON.stringify(
             out instanceof AgentErrorFrame

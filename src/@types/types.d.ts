@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type WebSocket from 'ws';
 import type {
+  ScrapeActionSchema,
   ScrapeFormatSchema,
   SmartScraperParamsSchema,
   SmartScraperResponseSchema,
@@ -39,9 +40,13 @@ import type { AuthMethod, McpTransport } from '../lib/attribution.js';
 /*  Session & auth                                                     */
 /* ------------------------------------------------------------------ */
 
+export type ArtifactDelivery = 'http' | 'mcp-resource';
+
 export interface BrowserlessSession extends Record<string, unknown> {
   token: string;
   apiUrl: string;
+  /** Explicit connection preference, not a capability or authorization grant. */
+  artifactDelivery?: 'mcp-resource';
   /**
    * A pre-created browser session id to ATTACH to (via /chromium/agent?sessionId),
    * threaded by the caller through the `x-browserless-session-id` header. Used by
@@ -231,6 +236,10 @@ export interface ActiveSession {
   // The creation session id returned by POST /profile. Reconnects attach to it
   // via /chromium/agent?sessionId rather than launching a new browser.
   creationSessionId?: string;
+  // Base URL for /chromium/agent: the worker route POST /profile's `connect`
+  // URL names (e.g. `<api>/e/<pin>`), since only that worker holds the
+  // creation session. Defaults to apiUrl, which keeps keying the session.
+  readonly attachApiUrl?: string;
   // Origin tag forwarded to the browser WS as `x-browserless-mcp-source` so the
   // server can attribute captured skills (mcp_client, cli_agent, …).
   readonly source?: string;
@@ -506,9 +515,16 @@ export interface MapLink {
   description?: string;
 }
 
+export interface MapCoverage {
+  sitemapUrls: number | null;
+  pagesScanned: string[];
+  timedOut: boolean;
+}
+
 export interface MapResponse {
   success: boolean;
   links?: MapLink[];
+  coverage?: MapCoverage;
   error?: string;
 }
 
@@ -530,6 +546,8 @@ export interface CrawlStartResponse {
   id: string;
   url: string;
   error?: string;
+  apiStatus?: number;
+  code?: string;
 }
 
 export interface CrawlPageMetadata {
@@ -562,6 +580,8 @@ export interface CrawlStatusResponse {
 /*  API client requests, results, and interface                        */
 /* ------------------------------------------------------------------ */
 
+export type ScrapeAction = z.infer<typeof ScrapeActionSchema>;
+
 export interface SmartScrapeRequest {
   url: string;
   formats?: ScrapeFormat[];
@@ -573,6 +593,9 @@ export interface SmartScrapeRequest {
   excludeTags?: string[];
   headers?: Record<string, string>;
   waitFor?: number;
+  actions?: ScrapeAction[];
+  location?: { country?: string };
+  maxAge?: number;
 }
 
 export type SmartScrapeResult = SmartScraperResponse & { cacheHit: boolean };
@@ -589,6 +612,13 @@ export interface DownloadRequest {
   context?: Record<string, unknown>;
   timeout?: number;
   profile?: string;
+}
+
+export interface PdfRequest {
+  url: string;
+  format: 'letter' | 'a4';
+  landscape: boolean;
+  timeout?: number;
 }
 
 export interface ExportRequest {
@@ -755,6 +785,8 @@ export interface StripeLinkCheckoutResponse {
 }
 
 export interface LiveURLOptions {
+  targetId?: string;
+  mode?: 'follow' | 'tab';
   interactable?: boolean;
   timeout?: number;
   quality?: number;
@@ -788,6 +820,21 @@ export interface LiveURLCreated {
   targetId?: string;
 }
 
+export interface BrowserPage {
+  targetId: string;
+  url: string;
+  title: string;
+  active: boolean;
+  browserContextId: string;
+  liveURL?: string;
+  liveURLId?: string;
+  interactable?: boolean;
+}
+
+export interface BrowserPages {
+  pages: BrowserPage[];
+}
+
 export interface LiveURLState {
   status: 'open' | 'expired' | 'closed';
   reason:
@@ -803,6 +850,7 @@ export interface LiveURLState {
 }
 
 export interface ApiClient {
+  listPages(browserId: string, mint?: boolean): Promise<BrowserPages>;
   getBrowserIdForTarget(targetId: string): Promise<string | undefined>;
   createLiveURL(
     browserId: string,
@@ -814,6 +862,7 @@ export interface ApiClient {
   runFunction(params: FunctionRequest): Promise<GenericApiResult>;
   download(params: DownloadRequest): Promise<GenericApiResult>;
   exportPage(params: ExportRequest): Promise<GenericApiResult>;
+  pdf(params: PdfRequest): Promise<GenericApiResult>;
   search(params: SearchRequest): Promise<SearchResponse>;
   map(params: MapRequest): Promise<MapResponse>;
   performance(
@@ -823,6 +872,12 @@ export interface ApiClient {
   crawl(params: CrawlRequest): Promise<CrawlStartResponse>;
   getCrawl(crawlId: string, skip?: number): Promise<CrawlStatusResponse>;
   cancelCrawl(crawlId: string): Promise<CrawlCancelResponse>;
+  getAgentRun(runId: string): Promise<unknown>;
+  listAgentRuns(params: {
+    limit?: number;
+    cursor?: string;
+    status?: string;
+  }): Promise<unknown>;
   listProfiles(params?: ListProfilesRequest): Promise<ProfileSummary[]>;
   stripeLinkConnection(
     action: StripeLinkAction,

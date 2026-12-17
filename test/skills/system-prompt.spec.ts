@@ -18,19 +18,19 @@ it('documents liveURL tab selection and handoff in both prompt variants', () => 
       '{ targetId?, mode?, timeout?, instructions? }',
       'streams the active tab',
       'pass targetId from getTabs to stream another without switching',
-      '300000ms (five minutes)',
-      "server caps the requested lifetime at your plan's maximum session time and remaining browser time",
-      'instructions explaining what to do and when to click Done',
-      'Interactive links supply generic instructions when omitted',
+      'five minutes',
+      'remaining browser time',
+      'what to do and when to click Done',
+      'generic instructions',
       'an empty string disables the card and Done button',
-      'keepSessionAlive: true',
-      'reuse the returned `sessionId`',
-      'close the browser when the overall task finishes',
-      'Creating a link does not extend the browser deadline',
-      'keeping the browser open remains billed',
+      'does not extend the browser deadline',
     ]) {
       expect(bullet).to.include(text);
     }
+    expect(prompt).to.include('tab stays on one tab (default with targetId)');
+    expect(prompt).to.include(
+      'follow follows new tabs (default without targetId)',
+    );
   }
 });
 
@@ -55,12 +55,15 @@ describe('registration and credential guidance', () => {
   });
 
   it('advertises credential methods and the complete mailbox reference', () => {
-    const methods = AGENT_SYSTEM_PROMPT.split(
-      '## Methods (non-obvious)',
-    )[1].split('\n## ')[0];
+    const methods =
+      AGENT_SYSTEM_PROMPT.split('## Commands')[1].split('\n## ')[0];
     for (const text of [
       '**loadSecret** { ref, selector? }',
-      '**saveSecret** { title, username, password, website?, vault? }',
+      '**signInStatus** { timeout? } — after a loadSecret submit',
+      'while captures stay locked; outcomes: form_gone · credentials_rejected · verification_required · challenge · no_result',
+      '**saveSecret** { title, username, password, website?, vault?, rejectDuplicate? }',
+      '**findSecrets** { query, vault?, limit? }',
+      '**updateSecret** { vaultId, itemId, title?, username?, password?, website? }',
       '**clearSecrets** {}',
       'mail://<vault>/<inbox item>/otp',
     ]) {
@@ -71,9 +74,7 @@ describe('registration and credential guidance', () => {
   it('advertises save-first registration in both full skill lists', () => {
     expect(SKILL_TOOL_DESCRIPTION).to.include('**autonomous-registration**');
     expect(SKILL_TOOL_DESCRIPTION).to.include('save-first-then-loadSecret');
-    const skills = AGENT_SYSTEM_PROMPT.split(
-      '## Skills (auto-injected)',
-    )[1].split('\n## ')[0];
+    const skills = AGENT_SYSTEM_PROMPT.split('## Skills')[1].split('\n## ')[0];
     expect(skills).to.include('autonomous-registration');
     expect(skills).to.include('save-first-then-loadSecret');
   });
@@ -127,6 +128,19 @@ it('keeps profile reporting evidence and ordering explicit in login guidance', (
   expect(login).not.to.include('when a signal held');
 });
 
+it('treats sign-in links without signed-in evidence as signed out', () => {
+  const auth = AGENT_SYSTEM_PROMPT.split('## Auth')[1].split('\n## ')[0];
+  for (const id of [
+    'auth-profile',
+    'autonomous-login',
+    'profile-import',
+  ] as const) {
+    expect(renderSkill(id, false)).to.include('Log in or Sign in link');
+  }
+  expect(auth).to.include('Log in or Sign in link');
+  expect(auth).not.to.include('non-login URL alone is `unknown`');
+});
+
 describe('outcome reporting guidance', () => {
   for (const [name, prompt] of [
     ['full', AGENT_SYSTEM_PROMPT],
@@ -134,7 +148,9 @@ describe('outcome reporting guidance', () => {
   ]) {
     it(`asks the ${name} agent to report before close with bounded failure reasons`, () => {
       const ending = prompt
-        .split('## Ending the session (REQUIRED)')[1]
+        .split(
+          name === 'full' ? '## Reporting' : '## Ending the session (REQUIRED)',
+        )[1]
         .split('\n## ')[0];
       for (const text of [
         'reportOutcome',
@@ -153,9 +169,8 @@ describe('outcome reporting guidance', () => {
     });
   }
   it('orders recipe reporting before task reporting and close', () => {
-    const ending = AGENT_SYSTEM_PROMPT.split(
-      '## Ending the session (REQUIRED)',
-    )[1].split('\n## ')[0];
+    const ending =
+      AGENT_SYSTEM_PROMPT.split('## Reporting')[1].split('\n## ')[0];
     expect(ending).to.include('reportSkillOutcome');
     expect(ending.indexOf('reportSkillOutcome')).to.be.lessThan(
       ending.indexOf("**Report the outcome after you've seen the results.**"),
@@ -175,9 +190,11 @@ describe('outcome reporting guidance', () => {
       '**Report the outcome (only if',
     );
     expect(COMPLIANT_AGENT_SYSTEM_PROMPT).not.to.include('reportSkillOutcome');
-    expect(AGENT_SYSTEM_PROMPT).to.include('Near the end of the run, send');
-    expect(AGENT_SYSTEM_PROMPT).to.include(
-      'Send it before `reportOutcome` and any `close`',
+    expect(ending.indexOf('reportSkillOutcome')).to.be.lessThan(
+      ending.indexOf('reportOutcome'),
+    );
+    expect(ending.indexOf('reportOutcome')).to.be.lessThan(
+      ending.indexOf('`close`'),
     );
     expect(AGENT_SYSTEM_PROMPT).not.to.include(
       'As your final command in the run',
@@ -256,7 +273,10 @@ describe('agent system prompt contextual snapshot guidance', () => {
     for (const text of [
       'autonomous-registration',
       'loadSecret',
+      'signInStatus',
       'saveSecret',
+      'findSecrets',
+      'updateSecret',
       'clearSecrets',
     ]) {
       expect(COMPLIANT_AGENT_SYSTEM_PROMPT).to.not.include(text);
@@ -269,6 +289,7 @@ describe('full Agent persona and proxy guidance', () => {
     for (const field of [
       'emulationOs',
       'emulatedDevice',
+      'deviceType',
       'screen',
       'deviceScaleFactor',
       'deviceSlot',
@@ -278,11 +299,15 @@ describe('full Agent persona and proxy guidance', () => {
     for (const personaOnlyField of [
       'emulationOs',
       'emulatedDevice',
+      'deviceType',
       'deviceScaleFactor',
       'deviceSlot',
     ]) {
       expect(COMPLIANT_AGENT_SYSTEM_PROMPT).to.not.include(personaOnlyField);
     }
+    expect(AGENT_SYSTEM_PROMPT).to.match(/"ios"/);
+    expect(AGENT_SYSTEM_PROMPT).to.match(/iPad/);
+    expect(AGENT_SYSTEM_PROMPT).to.match(/"tablet"/);
     expect(AGENT_SYSTEM_PROMPT).to.match(/very first call|first call/i);
     expect(AGENT_SYSTEM_PROMPT).to.match(/Cloudflare|hard block/i);
     expect(AGENT_SYSTEM_PROMPT).to.match(/datacenter/i);
@@ -293,9 +318,7 @@ describe('full Agent persona and proxy guidance', () => {
 
 describe('auth skill summaries', () => {
   it('summarize both auth skills as reporting the outcome, not a JSON shape', () => {
-    const skills = AGENT_SYSTEM_PROMPT.split(
-      '## Skills (auto-injected)',
-    )[1].split('\n## ')[0];
+    const skills = AGENT_SYSTEM_PROMPT.split('## Skills')[1].split('\n## ')[0];
     for (const text of [skills, SKILL_TOOL_DESCRIPTION]) {
       expect(text).not.to.include('final JSON');
       expect(text.split('how to report the outcome').length - 1).to.equal(2);

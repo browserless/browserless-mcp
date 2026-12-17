@@ -114,11 +114,11 @@ describe('browserless_export tool', () => {
     expect(fetchStub.called).to.equal(false);
   });
 
-  for (const [status, reason, category] of [
-    [400, 'invalid_params', 'user_error'],
-    [401, 'unauthorized', 'user_error'],
-    [408, 'timeout', 'timeout'],
-    [429, 'rate_limited', 'user_error'],
+  for (const [status, reason, category, code] of [
+    [400, 'invalid_params', 'user_error', 'INVALID_PARAMS'],
+    [401, 'unauthorized', 'user_error', 'UNAUTHORIZED'],
+    [408, 'timeout', 'timeout', 'TIMEOUT'],
+    [429, 'rate_limited', 'user_error', 'RATE_LIMITED'],
   ] as const) {
     it(`reports safe failure analytics for API status ${status}`, async () => {
       fetchStub.resolves(
@@ -139,8 +139,12 @@ describe('browserless_export tool', () => {
           (error: unknown) => error,
         );
       expect(err).to.be.instanceOf(UserError);
+      const guidance =
+        status === 429
+          ? '\n\nUpgrade your Browserless plan for higher limits: https://www.browserless.io/pricing'
+          : '';
       expect((err as Error).message).to.equal(
-        `Export failed (status ${status}): secret-body`,
+        `Export failed (status ${status}): secret-body${guidance}`,
       );
       expect(fire.calledOnce).to.be.true;
       const props = fire.firstCall.args[2];
@@ -150,6 +154,7 @@ describe('browserless_export tool', () => {
         status_code: status,
         error_category: category,
         error_reason: reason,
+        error_code: code,
         error_source: 'api',
         error_status_code: status,
         error_status_origin: 'api',

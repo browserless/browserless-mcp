@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { metrics, trace, logs } from '@opentelemetry/api';
+import { metrics, trace, logs, ROOT_CONTEXT } from '@opentelemetry/api';
 import {
   LoggerProvider,
   SimpleLogRecordProcessor,
@@ -18,12 +18,14 @@ import {
   noteAccountRequest,
   resetSyncInstruments,
 } from '../../src/lib/metrics-recorders.js';
+import { resetMcpSemconvForTests } from '../../src/lib/mcp-semconv.js';
 
 describe('metrics (OTLP telemetry)', () => {
   afterEach(() => {
     metrics.disable();
     logs.disable();
     trace.disable();
+    resetMcpSemconvForTests();
     resetSyncInstruments();
   });
 
@@ -83,6 +85,8 @@ describe('metrics (OTLP telemetry)', () => {
       endpoint: 'http://127.0.0.1:59999',
       serviceName: 'browserless-mcp',
       serviceVersion: '0.0.0',
+      surface: 'full',
+      ownerOf: () => undefined,
       getLiveSessionCount: () => 0,
     });
     try {
@@ -97,7 +101,7 @@ describe('metrics (OTLP telemetry)', () => {
     expect(console.warn).to.equal(originalWarn);
   });
 
-  it('exports standard runtime metrics, application metrics and logs without enabling traces', async () => {
+  it('exports sampled MCP traces, runtime metrics and logs', async () => {
     const received: { path?: string; type?: string; body: Buffer }[] = [];
     const sink = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -116,11 +120,14 @@ describe('metrics (OTLP telemetry)', () => {
     const base = `http://127.0.0.1:${address.port}`;
     const previous = {
       OTEL_TRACES_EXPORTER: process.env.OTEL_TRACES_EXPORTER,
+      OTEL_TRACES_SAMPLER_ARG: process.env.OTEL_TRACES_SAMPLER_ARG,
       OTEL_METRIC_EXPORT_INTERVAL: process.env.OTEL_METRIC_EXPORT_INTERVAL,
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
         process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
     };
     process.env.OTEL_TRACES_EXPORTER = 'otlp';
+    // Old deployment settings must not change the fixed rate.
+    process.env.OTEL_TRACES_SAMPLER_ARG = '0';
     process.env.OTEL_METRIC_EXPORT_INTERVAL = '1000';
     process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = `${base}/v1/traces`;
     let shutdown: (() => Promise<void>) | undefined;
@@ -129,11 +136,40 @@ describe('metrics (OTLP telemetry)', () => {
         endpoint: `${base}/`,
         serviceName: 'telemetry-fixture',
         serviceVersion: '0.0.0',
+        surface: 'full',
+        ownerOf: () => undefined,
         getLiveSessionCount: () => 3,
       });
       recordToolRequest('browserless_agent', false, 123, 'timeout');
       console.warn('telemetry-warning-fixture');
-      trace.getTracer('fixture').startSpan('must-not-export').end();
+      // Trace IDs immediately below and at the SDK's 1% cutoff.
+      for (const [name, method, traceId] of [
+        [
+          'semconv-fixture-kept',
+          'tools/call',
+          '000000000000000000000000028f5c28',
+        ],
+        [
+          'routine-fixture-kept',
+          'tools/list',
+          '000000000000000000000000028f5c27',
+        ],
+        ['must-not-export', 'tools/list', '000000000000000000000000028f5c28'],
+      ]) {
+        const parent = trace.setSpanContext(ROOT_CONTEXT, {
+          traceId,
+          spanId: '0000000000000001',
+          traceFlags: 0,
+        });
+        trace
+          .getTracer('fixture')
+          .startSpan(
+            name,
+            { attributes: { 'mcp.method.name': method } },
+            parent,
+          )
+          .end();
+      }
       // Wait for actual exported samples, not a fixed delay on a busy CI host.
       const deadline = Date.now() + 5000;
       while (
@@ -151,9 +187,20 @@ describe('metrics (OTLP telemetry)', () => {
       shutdown = undefined;
 
       expect([...new Set(received.map((r) => r.path))]).to.have.members([
+        '/v1/traces',
         '/v1/metrics',
         '/v1/logs',
       ]);
+      const traceBody = Buffer.concat(
+        received.filter((r) => r.path === '/v1/traces').map((r) => r.body),
+      ).toString();
+      expect(traceBody.match(/semconv-fixture-kept/g)).to.have.length(1);
+      expect(traceBody).to.include('routine-fixture-kept');
+      expect(traceBody).not.to.include('must-not-export');
+      for (const { body } of received) {
+        expect(body.includes('browserless.mcp.surface')).to.equal(true);
+        expect(body.includes('full')).to.equal(true);
+      }
       expect(
         received.every((r) => r.type === 'application/x-protobuf'),
       ).to.equal(true);

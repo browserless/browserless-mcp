@@ -4,6 +4,7 @@ import { FastMCP, UserError } from 'fastmcp';
 import { z } from 'zod';
 import { assertHttpScheme, defineTool } from '../../src/lib/define-tool.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
+import { FEEDBACK_HINT } from '../../src/lib/feedback-hint.js';
 import type { McpConfig } from '../../src/@types/types.js';
 
 describe('assertHttpScheme', () => {
@@ -124,6 +125,71 @@ describe('defineTool analytics', () => {
   beforeEach(() => mockContext.reportProgress.resetHistory());
   afterEach(() => sinon.restore());
 
+  for (const [status, body, link] of [
+    [
+      401,
+      "You've reached the units usage limit under our free plan",
+      '/pricing',
+    ],
+    [401, 'Your account has run out of credits', '/pricing'],
+    [401, 'Spend cap reached for this account', '/account/'],
+    [401, 'Invalid API key', undefined],
+    [429, 'Too many requests', '/pricing'],
+    [429, 'Session is already being accessed by another client', undefined],
+  ] as const) {
+    it(`adds account guidance to API failures when applicable (${status}: ${body})`, async () => {
+      const fetch = sinon
+        .stub(globalThis, 'fetch')
+        .resolves(new Response(body, { status }));
+      const { execute } = register({
+        run: ({ client }) => client.map({ url: 'https://example.com' }),
+      });
+      const error = await rejects(execute({}, mockContext as never));
+      const message = `Server error ${status}: ${body}`;
+      if (link) {
+        expect(error.message).to.include(`${message}\n\n`);
+        expect(error.message).to.include(`https://www.browserless.io${link}`);
+      } else {
+        expect(error.message).to.equal(message);
+      }
+      expect(fetch.calledOnce).to.equal(true);
+    });
+  }
+
+  it('adds pricing guidance for an API RATE_LIMITED code without HTTP 429', async () => {
+    sinon
+      .stub(globalThis, 'fetch')
+      .resolves(
+        Response.json(
+          { error: { code: 'RATE_LIMITED', message: 'Too many requests' } },
+          { status: 400 },
+        ),
+      );
+    const { execute } = register({
+      run: ({ client }) => client.map({ url: 'https://example.com' }),
+    });
+    const error = await rejects(execute({}, mockContext as never));
+    expect(error.message).to.include('https://www.browserless.io/pricing');
+  });
+
+  for (const origin of ['api', 'target_website'] as const) {
+    it(`uses the origin of a formatted 429 failure (${origin})`, async () => {
+      const { execute } = register({
+        failureStatus: { origin },
+        analyticsProps: () => ({ ok: false, status_code: 429 }),
+        format: () => {
+          throw new UserError('Too many requests');
+        },
+      });
+      const error = await rejects(execute({}, mockContext as never));
+      if (origin === 'api') {
+        expect(error.message).to.include('https://www.browserless.io/pricing');
+      } else {
+        expect(error.message).to.equal('Too many requests');
+      }
+    });
+  }
+
   it('joins connector text blocks with a blank line without trimming content', async () => {
     const { execute } = register(
       {
@@ -138,6 +204,36 @@ describe('defineTool analytics', () => {
       content: [{ type: 'text', text: ' first section\n\n\nsecond section ' }],
     });
   });
+
+  for (const connectorAttachments of [true, false])
+    it(`keeps embedded files on the connector only when the tool opts in (${connectorAttachments})`, async () => {
+      const resource = {
+        type: 'resource' as const,
+        resource: {
+          uri: 'browserless://pdf/example.com.pdf',
+          mimeType: 'application/pdf',
+          blob: 'JVBERi0=',
+        },
+      };
+      const { execute } = register(
+        {
+          connectorAttachments,
+          format: () => [
+            { type: 'text', text: 'a' },
+            resource,
+            { type: 'text', text: 'b' },
+            { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+          ],
+        },
+        { ...mockConfig, complianceMode: true },
+      );
+      expect(await execute({}, mockContext as never)).to.deep.equal({
+        content: [
+          { type: 'text', text: 'a\n\nb' },
+          ...(connectorAttachments ? [resource] : []),
+        ],
+      });
+    });
 
   for (const message of [
     'Your account has run out of credits, please upgrade your plan https://browserless.io/account/upgrade',
@@ -613,5 +709,79 @@ describe('defineTool analytics', () => {
     expect(skill.calledOnceWithExactly('test-token', { skill_id: 'forms' })).to
       .be.true;
     expect(fire.calledOnce).to.be.true;
+  });
+});
+
+describe('defineTool feedback hint', () => {
+  afterEach(() => sinon.restore());
+
+  const withProps = (message: string, props: Record<string, unknown>) =>
+    Object.assign(new Error(message), props);
+
+  const thrown = (
+    error: Error,
+    { name = 'test_tool', config = mockConfig } = {},
+  ) =>
+    rejects(
+      register(
+        {
+          name,
+          run: async () => {
+            throw error;
+          },
+        },
+        config,
+      ).execute({}, mockContext as never),
+    );
+
+  it('appends the hint to a 5xx API error and keeps the error intact', async () => {
+    const error = withProps('Server error 503', { apiStatus: 503 });
+
+    const caught = await thrown(error);
+
+    expect(caught).to.equal(error);
+    expect((caught as Error & { apiStatus: number }).apiStatus).to.equal(503);
+    expect(caught.message).to.equal(`Server error 503${FEEDBACK_HINT}`);
+  });
+
+  it('appends the hint to a lost session', async () => {
+    const caught = await thrown(
+      withProps('Session lost', { code: 'SESSION_LOST' }),
+    );
+
+    expect(caught.message).to.equal(`Session lost${FEEDBACK_HINT}`);
+  });
+
+  for (const [label, error] of [
+    ['a 4xx API error', () => withProps('Bad request', { apiStatus: 400 })],
+    [
+      'a selector miss',
+      () => withProps('No element', { code: 'SELECTOR_NOT_FOUND' }),
+    ],
+    ['an unclassified error', () => new Error('boom')],
+  ] as const) {
+    it(`leaves ${label} alone`, async () => {
+      const original = error();
+      const caught = await thrown(original);
+      expect(caught.message).to.not.contain('browserless_feedback');
+    });
+  }
+
+  it('never hints on the compliant surface', async () => {
+    const caught = await thrown(
+      withProps('Server error 503', { apiStatus: 503 }),
+      { config: { ...mockConfig, complianceMode: true } },
+    );
+
+    expect(caught.message).to.not.contain('browserless_feedback');
+  });
+
+  it('never hints on a failure of the feedback tool itself', async () => {
+    const caught = await thrown(
+      withProps('Server error 503', { apiStatus: 503 }),
+      { name: 'browserless_feedback' },
+    );
+
+    expect(caught.message).to.equal('Server error 503');
   });
 });

@@ -125,7 +125,47 @@ describe('failureDetails', () => {
     expect(failureDetails(undefined)).to.deep.equal({
       error_reason: 'unknown',
       error_source: 'unknown',
+      error_code: 'UNKNOWN',
       error_message: 'Request failed: unknown.',
+    });
+  });
+
+  for (const [status, code, reason] of [
+    [408, 'TIMEOUT', 'timeout'],
+    [429, 'RATE_LIMITED', 'rate_limited'],
+    [503, 'SERVER_ERROR', 'server_error'],
+    [409, 'UNKNOWN', 'unknown'],
+  ] as const) {
+    it(`derives error_code ${code} from status ${status} alone`, () => {
+      expect(failureDetails({ status })).to.include({
+        error_code: code,
+        error_reason: reason,
+        error_status_code: status,
+      });
+    });
+  }
+
+  it('derives error_code from a reason-only category', () => {
+    expect(failureDetails(undefined, { category: 'TIMEOUT' })).to.include({
+      error_code: 'TIMEOUT',
+      error_reason: 'timeout',
+    });
+  });
+
+  it('keeps an explicit code over the derived category name', () => {
+    expect(
+      failureDetails({ code: 'NAVIGATION_TIMEOUT', status: 503 }),
+    ).to.include({
+      error_code: 'NAVIGATION_TIMEOUT',
+      error_reason: 'timeout',
+      error_status_code: 503,
+    });
+  });
+
+  it('replaces an opaque code with the category name', () => {
+    expect(failureDetails({ code: 'sk-private', status: 429 })).to.include({
+      error_code: 'RATE_LIMITED',
+      error_reason: 'rate_limited',
     });
   });
 });

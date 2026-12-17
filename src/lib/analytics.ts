@@ -58,6 +58,12 @@ export class AnalyticsHelper {
     this.initialized = true;
   }
 
+  public isActive(): boolean {
+    return (
+      this.enabled && this.initialized && !!this.sqsClient && !!this.queueUrl
+    );
+  }
+
   public async send(
     eventName: string,
     sessionId: number,

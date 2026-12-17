@@ -5,7 +5,6 @@ import {
   assertSessionPrincipal,
   authOutcome,
   requestSessionId,
-  requestSessions,
   sessionNotFoundResponse,
   sessionPrincipal,
   type SessionLike,
@@ -47,48 +46,45 @@ async function notFound(run: () => void) {
 describe('session binding', () => {
   afterEach(() => resetSessionReaperForTests());
 
-  it('uses the session id selected by the request transport', () => {
-    for (const [request, expected] of [
-      [{ method: 'POST', url: '/messages?sessionId=a' }, 'a'],
-      [{ method: 'POST', url: '/messagesX?sessionId=a' }, 'a'],
-      [{ method: 'POST', url: '/messages?sessionId=a&sessionId=b' }, 'a'],
-      [{ method: 'POST', url: '/messages' }, undefined],
-      [{ method: 'POST', url: '/messages?sessionId=' }, ''],
-      [
-        {
-          method: 'POST',
-          url: '/messages?sessionId=a',
-          headers: { 'mcp-session-id': 'h' },
-        },
-        'a',
-      ],
-      [{ method: 'GET', url: '/messages?sessionId=a' }, undefined],
-      [{ method: 'POST', url: '/mcp?sessionId=a' }, undefined],
-      [
-        { method: 'POST', url: '/mcp', headers: { 'mcp-session-id': 'h' } },
-        'h',
-      ],
-      [
-        {
-          method: 'POST',
-          url: '/mcp',
-          headers: { 'mcp-session-id': ['h1', 'h2'] },
-        },
-        'h1',
-      ],
-    ] as [Parameters<typeof requestSessionId>[0], string | undefined][]) {
-      expect(requestSessionId(request)).to.equal(expected);
+  it('inherits native mode when omitted and rejects a mode switch after principal validation', async () => {
+    const native: BrowserlessSession = {
+      ...key,
+      artifactDelivery: 'mcp-resource',
+    };
+    const sessions = [
+      { sessionId: 'native', auth: native },
+      { sessionId: 'legacy', auth: key },
+    ];
+    const omitted = { ...key };
+    expect(() =>
+      admitSessionRequest('native', omitted, sessions),
+    ).not.to.throw();
+    expect(omitted).to.include({ artifactDelivery: 'mcp-resource' });
+    expect(() =>
+      admitSessionRequest('native', native, sessions),
+    ).not.to.throw();
+    let error: unknown;
+    try {
+      admitSessionRequest('legacy', native, sessions);
+    } catch (cause) {
+      error = cause;
     }
+    expect(error).to.be.instanceOf(Response);
+    expect((error as Response).status).to.equal(400);
+    expect(await (error as Response).text()).to.match(/reconnect/i);
+    await notFound(() =>
+      admitSessionRequest('legacy', { ...native, token: 'foreign' }, sessions),
+    );
   });
 
-  it('includes the opening session before registration without changing the live list', () => {
-    const sessions = [{ sessionId: 'registered', auth: key }];
-    const opening = { sessionId: 'opening', auth: oauth };
-    expect(requestSessions({}, sessions)).to.equal(sessions);
+  it('uses only the session header for identity binding', () => {
+    expect(requestSessionId({})).to.equal(undefined);
+    expect(requestSessionId({ headers: { 'mcp-session-id': 'h' } })).to.equal(
+      'h',
+    );
     expect(
-      requestSessions({ browserlessSession: opening }, sessions),
-    ).to.deep.equal([...sessions, opening]);
-    expect(sessions).to.have.length(1);
+      requestSessionId({ headers: { 'mcp-session-id': ['h1', 'h2'] } }),
+    ).to.equal('h1');
   });
 
   it('observes refusal reasons without changing admission or responses', async () => {

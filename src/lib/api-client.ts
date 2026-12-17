@@ -6,6 +6,7 @@ import {
 } from './utils.js';
 import type {
   ApiClient,
+  BrowserPages,
   CrawlCancelResponse,
   CrawlRequest,
   CrawlStartResponse,
@@ -21,6 +22,7 @@ import type {
   MapRequest,
   MapResponse,
   McpConfig,
+  PdfRequest,
   PerformanceRequest,
   PerformanceResponse,
   ProfileSummary,
@@ -452,9 +454,40 @@ export function createApiClient(
   };
   const _cache = cache ?? new ResponseCache(config.cacheTtlMs);
 
+  const readAgentRun = (
+    path: string,
+    query?: ApiFetchOptions<unknown>['query'],
+  ) =>
+    apiFetch<unknown>(config, {
+      path,
+      query,
+      method: 'GET',
+      timeout: config.requestTimeout,
+      maxRetries: 0,
+      handleResponse: async (res) => {
+        if (!res.ok) {
+          const messages: Record<number, string> = {
+            404: 'Run not found',
+            403: 'Agent runs need an account-scoped API key.',
+            429: 'Agent run reads are busy. Try again shortly.',
+            503: 'Agent runs are temporarily unavailable.',
+          };
+          throw new Error(messages[res.status] ?? `API error ${res.status}`);
+        }
+        return res.json().catch(() => {
+          throw new Error('Unexpected agent run response.');
+        });
+      },
+    });
+
   return {
+    getAgentRun: (runId) =>
+      readAgentRun(`/agent/run/${encodeURIComponent(runId)}`),
+    listAgentRuns: (query) => readAgentRun('/agent/run', query),
     async smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult> {
       const formats = params.formats ?? ['markdown'];
+      const hasActions = !!params.actions?.length;
+      const bypassCache = hasActions || params.maxAge !== undefined;
       const tokenHash = hashToken(config.browserlessToken);
       const canonicalHeaders = params.headers
         ? Object.entries(params.headers)
@@ -475,6 +508,7 @@ export function createApiClient(
         includeTags: params.includeTags ?? [],
         excludeTags: params.excludeTags ?? [],
         waitFor: params.waitFor ?? null,
+        location: params.location?.country?.toLowerCase() ?? null,
         headers: canonicalHeaders
           ? hashToken(JSON.stringify(canonicalHeaders))
           : null,
@@ -483,7 +517,9 @@ export function createApiClient(
           : null,
       });
 
-      const cached = _cache.get<SmartScraperResponse>(cacheKey);
+      const cached = bypassCache
+        ? undefined
+        : _cache.get<SmartScraperResponse>(cacheKey);
       if (cached) {
         return { ...cached, cacheHit: true };
       }
@@ -501,11 +537,16 @@ export function createApiClient(
           headers: params.headers,
           waitFor: params.waitFor,
           jsonOptions: params.jsonOptions,
+          actions: params.actions,
+          location: params.location,
+          maxAge: params.maxAge,
         }),
         timeout,
         profile: params.profile,
+        ...(hasActions ? { maxRetries: 0 } : {}),
       });
       if (
+        !bypassCache &&
         !(formats.includes('json') && result.json == null) &&
         !(formats.includes('summary') && !result.summary)
       ) {
@@ -556,6 +597,22 @@ export function createApiClient(
       });
     },
 
+    async pdf(params: PdfRequest): Promise<GenericApiResult> {
+      const timeout = params.timeout ?? config.requestTimeout;
+      // A closed list: never spread caller input into this body.
+      return apiFetch<GenericApiResult>(config, {
+        path: '/pdf',
+        query: { timeout },
+        body: {
+          url: params.url,
+          options: { format: params.format, landscape: params.landscape },
+          blockConsentModals: true,
+        },
+        timeout,
+        handleResponse: readGeneric,
+      });
+    },
+
     async listProfiles(
       params?: ListProfilesRequest,
     ): Promise<ProfileSummary[]> {
@@ -564,6 +621,16 @@ export function createApiClient(
         method: 'GET',
         query: { limit: params?.limit, offset: params?.offset },
         timeout: config.requestTimeout,
+      });
+    },
+
+    async listPages(browserId, mint): Promise<BrowserPages> {
+      return apiFetch(config, {
+        path: `/browser/${encodeURIComponent(browserId)}/pages`,
+        method: 'GET',
+        query: { mint },
+        timeout: config.requestTimeout,
+        ...(mint ? { maxRetries: 0 } : {}),
       });
     },
 
@@ -763,7 +830,10 @@ export function createApiClient(
                 typeof parsed === 'object' &&
                 (parsed as { success?: unknown }).success === false
               ) {
-                return parsed as CrawlStartResponse;
+                return {
+                  ...(parsed as CrawlStartResponse),
+                  apiStatus: res.status,
+                };
               }
             } catch {
               // Non-JSON body — fall through.

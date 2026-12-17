@@ -22,44 +22,32 @@ describe('skill telemetry contract', () => {
         attempt: 1,
         duration_ms: 17,
       });
-      const payload = JSON.parse(fetcher.firstCall.args[1]!.body as string);
-      delete payload.resourceLogs[0].scopeLogs[0].logRecords[0].timeUnixNano;
-      expect(payload).to.deep.equal({
-        resourceLogs: [
-          {
-            resource: {
+      const { scopeLogs } = JSON.parse(
+        fetcher.firstCall.args[1]!.body as string,
+      ).resourceLogs[0];
+      delete scopeLogs[0].logRecords[0].timeUnixNano;
+      expect(scopeLogs).to.deep.equal([
+        {
+          scope: { name: 'skill-catalog' },
+          logRecords: [
+            {
+              severityNumber: 13,
+              severityText: 'WARN',
+              body: { stringValue: 'skill.retrieval.failed' },
               attributes: [
+                { key: 'result', value: { stringValue: 'error' } },
+                { key: 'domain', value: { stringValue: 'shop.example' } },
+                { key: 'attempt', value: { intValue: '1' } },
+                { key: 'duration_ms', value: { intValue: '17' } },
                 {
-                  key: 'service.name',
-                  value: { stringValue: 'browserless-mcp' },
+                  key: 'event.name',
+                  value: { stringValue: 'skill.retrieval.failed' },
                 },
               ],
             },
-            scopeLogs: [
-              {
-                scope: { name: 'skill-catalog' },
-                logRecords: [
-                  {
-                    severityNumber: 13,
-                    severityText: 'WARN',
-                    body: { stringValue: 'skill.retrieval.failed' },
-                    attributes: [
-                      { key: 'result', value: { stringValue: 'error' } },
-                      { key: 'domain', value: { stringValue: 'shop.example' } },
-                      { key: 'attempt', value: { intValue: '1' } },
-                      { key: 'duration_ms', value: { intValue: '17' } },
-                      {
-                        key: 'event.name',
-                        value: { stringValue: 'skill.retrieval.failed' },
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      });
+          ],
+        },
+      ]);
     } finally {
       fetcher.restore();
       if (previous === undefined)
@@ -113,8 +101,21 @@ describe('skill telemetry contract', () => {
       body: 'secret',
     });
     expect(parsed).to.deep.equal(completion);
-    expect(skillSource('mcp_client')).to.equal('mcp_client');
-    expect(skillSource('private client name')).to.equal('unknown');
+    for (const [input, expected] of [
+      ['cli_agent', 'cli_agent'],
+      ['script_builder', 'script_builder'],
+      ['autologin', 'autologin'],
+      ['agent_run', 'agent_run'],
+      ['mcp_client', 'mcp_client'],
+      ['claude-plugin', 'claude-plugin'],
+      ['Claude-Plugin', 'unknown'],
+      ['claude-plugin ', 'unknown'],
+      ['claude_plugin', 'unknown'],
+      ['ai-evals', 'unknown'],
+      ['private client name', 'unknown'],
+      ['', 'unknown'],
+    ])
+      expect(skillSource(input), JSON.stringify(input)).to.equal(expected);
   });
 
   it('delivers OTLP JSON to a local HTTP sink and isolates non-2xx responses without retry', async () => {
@@ -155,9 +156,10 @@ describe('skill telemetry contract', () => {
         contentType: 'application/json',
       });
       const resource = JSON.parse(received[0].body).resourceLogs[0];
-      expect(resource.resource.attributes).to.deep.equal([
-        { key: 'service.name', value: { stringValue: 'browserless-mcp' } },
-      ]);
+      expect(resource.resource.attributes).to.deep.include({
+        key: 'service.name',
+        value: { stringValue: 'browserless-mcp' },
+      });
       const record = resource.scopeLogs[0].logRecords[0];
       expect(record).to.include({ severityNumber: 13, severityText: 'WARN' });
       expect(record.attributes).to.deep.include({

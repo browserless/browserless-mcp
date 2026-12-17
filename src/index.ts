@@ -12,7 +12,10 @@ import { announceToolListOnConnect, isCompliant } from './tools/compliance.js';
 import { serverInstructions } from './skills/system-prompt.js';
 import { registerUploadRoute } from './resources/upload-route.js';
 import { registerDownloadRoute } from './resources/download-route.js';
-import { registerMediaPreviewRoute } from './resources/media-preview.js';
+import {
+  registerFileLinkRoute,
+  registerMediaPreviewRoute,
+} from './resources/media-preview.js';
 import { registerCloseRoute } from './resources/close-route.js';
 import { clearSession } from './lib/download-store.js';
 import { dropMcpSession, startSweepTimer } from './lib/agent-client.js';
@@ -21,14 +24,14 @@ import {
   forgetSession,
   startSessionReaper,
 } from './lib/session-reaper.js';
-import { AnalyticsHelper } from './lib/analytics.js';
+import { createAnalyticsHelper } from './lib/connector-analytics.js';
 import { isHostedTelemetryEnabled } from './lib/otlp-log.js';
 import { resolveBrowserlessRequestAuth } from './lib/http-auth.js';
 import {
   admitSessionRequest,
   authOutcome,
+  findLiveSession,
   requestSessionId,
-  requestSessions,
   type SessionRefusal,
   type SessionLike,
 } from './lib/session-binding.js';
@@ -63,11 +66,7 @@ const pkg = JSON.parse(
 
 const config = getConfig();
 
-const analytics = new AnalyticsHelper(
-  config.analyticsEnabled,
-  config.sqsQueueUrl,
-  config.sqsRegion,
-);
+const analytics = createAnalyticsHelper(config);
 const amplitudeAnalytics = initializeAmplitudeAnalytics(
   config.amplitudeApiKey,
   pkg.version,
@@ -197,15 +196,10 @@ const hybridAuthenticate =
             request,
             config,
           )) as BrowserlessSession;
-          admitSessionRequest(
-            sid,
-            session,
-            requestSessions(request, server.sessions),
-            (r, o) => {
-              refusal = r;
-              owner = o;
-            },
-          );
+          admitSessionRequest(sid, session, server.sessions, (r, o) => {
+            refusal = r;
+            owner = o;
+          });
           recordMcpRequest(
             'authenticated',
             performance.now() - authStartedAt,
@@ -218,7 +212,7 @@ const hybridAuthenticate =
               failed: false,
               auth: session,
               store: eventStore,
-              sessions: () => requestSessions(request, server.sessions),
+              sessions: () => server.sessions,
             }),
           );
           return session;
@@ -237,7 +231,7 @@ const hybridAuthenticate =
               refusal,
               owner,
               store: eventStore,
-              sessions: () => requestSessions(request, server.sessions),
+              sessions: () => server.sessions,
             }),
           );
           throw err;
@@ -265,7 +259,7 @@ const server = new FastMCP<BrowserlessSession>({
 instrumentFastMcpTools(server, amplitudeAnalytics);
 registerSurface(server, config, analytics);
 
-// Export metrics + logs to an OTLP collector. Gated like the rest of the fleet:
+// Export traces, metrics and logs to an OTLP collector. Gated like the rest of the fleet:
 // the OTEL_ENABLED master toggle must be "true" (the flag enterprise/workers use)
 // AND OTEL_EXPORTER_OTLP_ENDPOINT must point at a collector — and only on the
 // httpStream transport, since stdio keeps stdout a clean JSON-RPC channel
@@ -280,6 +274,10 @@ if (isHostedTelemetryEnabled(config.transport) && otelEndpoint) {
       endpoint: otelEndpoint,
       serviceName: process.env.OTEL_SERVICE_NAME ?? 'browserless-mcp',
       serviceVersion: pkg.version,
+      surface,
+      ownerOf: (id) =>
+        findLiveSession(id, server.sessions)?.auth as
+          BrowserlessSession | undefined,
       getLiveSessionCount: () => server.sessions.length,
     });
   } catch (err) {
@@ -394,6 +392,14 @@ if (config.transport === 'httpStream') {
   // Out-of-band file staging for uploads (the LLM curls a file here and gets a
   // handle, instead of base64-ing it through the conversation). httpStream only.
   registerUploadRoute(server, config);
+  const imageDigest = process.env.MCP_IMAGE_DIGEST;
+  if (imageDigest && /^sha256:[0-9a-f]{64}$/.test(imageDigest)) {
+    server.getApp().get('/mcp/deployment-health', (c) =>
+      c.json({ digest: imageDigest, surface }, 200, {
+        'Cache-Control': 'no-store',
+      }),
+    );
+  }
   if (oauthProvider) {
     const limiter = createRegisterRateLimiter({
       redis: redisClient,
@@ -431,6 +437,7 @@ if (config.transport === 'httpStream') {
   // Single-use, out-of-band fetch for captured downloads (the LLM GETs the file
   // instead of pulling bytes through the conversation). httpStream only.
   registerDownloadRoute(server, config);
+  registerFileLinkRoute(server);
   if (!isCompliant(config)) registerMediaPreviewRoute(server);
 
   registerCloseRoute(server, config);

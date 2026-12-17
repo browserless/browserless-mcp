@@ -12,12 +12,8 @@ import {
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import {
-  admitSessionRequest,
-  requestSessionId,
-  requestSessions,
-} from '../src/lib/session-binding.js';
 
 const root = process.cwd();
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -114,7 +110,10 @@ describe('package integrity — installable by --omit=dev consumers', () => {
           join(dist, '../package.json'),
           JSON.stringify({ main: 'dist/FastMCP.cjs' }),
         );
-        writeFileSync(join(dist, 'FastMCP.cjs'), '  updateAuth(auth) {');
+        writeFileSync(
+          join(dist, 'FastMCP.cjs'),
+          '  updateAuth(auth) {\n          streamEndpoint\n        });',
+        );
         const chunk = join(dist, 'chunk.js');
         writeFileSync(chunk, original);
         const script = join(fixture, 'patch-fastmcp.mjs');
@@ -158,7 +157,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
         );
         writeFileSync(
           join(dist, 'FastMCP.cjs'),
-          'this.#capabilities.tools = {};\n  updateAuth(auth) {',
+          'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
         );
         for (const format of ['js', 'cjs'])
           writeFileSync(
@@ -240,7 +239,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
         );
         writeFileSync(
           join(dist, 'FastMCP.cjs'),
-          'this.#capabilities.tools = {};\n  updateAuth(auth) {',
+          'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
         );
         const prime = join(dist, 'edge/a.js');
         const drifted = join(dist, 'edge/z.js');
@@ -347,7 +346,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
           );
           writeFileSync(
             join(fastmcp, 'FastMCP.cjs'),
-            'this.#capabilities.tools = {};\n  updateAuth(auth) {',
+            'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
           );
           writeFileSync(
             join(proxy, '../package.json'),
@@ -375,103 +374,179 @@ describe('package integrity — installable by --omit=dev consumers', () => {
       }
     }
   });
-  for (const supported of [false, true]) {
-    it(`handles an SSE session-record fixture with supported=${supported}`, async () => {
-      const fixture = mkdtempSync(join(tmpdir(), 'sse-patch-'));
-      try {
-        mkdirSync(join(fixture, 'scripts'));
-        writeFileSync(
-          join(fixture, 'package.json'),
-          JSON.stringify({ overrides: pkg.overrides }),
-        );
-        for (const name of ['fastmcp', 'mcp-proxy']) {
-          const dir = join(fixture, 'node_modules', name);
-          mkdirSync(dir, { recursive: true });
-          writeFileSync(
-            join(dir, 'package.json'),
-            JSON.stringify({
-              version: '6.8.0',
-              main: name === 'mcp-proxy' ? 'dist/index.js' : 'index.js',
-            }),
-          );
-        }
-        writeFileSync(
-          join(fixture, 'node_modules/fastmcp/index.js'),
-          'this.#capabilities.tools = {};\n  updateAuth(auth) {',
-        );
-        // Match the 6.8.0 opener and request-dispatch anchors, not just construction.
-        const source = supported
-          ? 'const transport = new SSEServerTransport("/messages", res);\n\t\tlet server;\n\t\ttry {\n\t\t\tserver = await createServer(req);\n\t\t} catch (error) {\n\t\t\tif (await handleResponseError(error, res)) return true;\n\t\t\tres.writeHead(500).end("Error creating server");\n\t\t\treturn true;\n\t\t}\n\t\tactiveTransports[transport.sessionId] = {\n\t\t\tserver,\n\t\t\ttransport\n\t\t};\nif (sseEndpoint && await handleSSERequest({ req, res })) return;'
-          : 'const transport = new SSEServerTransport("/messages", res);\n\t\tlet server;\n\t\tserver = await createServer(req);\n\t\tactiveTransports[transport.sessionId] = { server, transport };';
-        const proxy = join(fixture, 'node_modules/mcp-proxy/dist/index.js');
-        mkdirSync(dirname(proxy));
-        writeFileSync(proxy, source);
-        const script = join(fixture, 'scripts/patch-fastmcp.mjs');
-        copyFileSync(join(root, 'scripts/patch-fastmcp.mjs'), script);
-        let patched = source;
-        for (let run = 0; run < 2; run++) {
-          execFileSync(process.execPath, [script], { stdio: 'pipe' });
-          const output = readFileSync(proxy, 'utf8');
-          if (!supported || run === 1) expect(output).to.equal(patched);
-          patched = output;
-        }
-        if (supported) {
-          const auth = {
-            token: 'fixture+&key',
-            apiUrl: 'http://127.0.0.1:9',
-            authMethod: 'api_key_query' as const,
-          };
-          const session = { sessionId: 'fixture', auth };
-          const records = {};
-          const request = {
-            method: 'POST',
-            url: '/messages?sessionId=fixture',
-          };
-          const authenticate = () =>
-            admitSessionRequest(
-              requestSessionId(request),
-              auth,
-              requestSessions(request, []),
-            );
-          const transport = await runInNewContext(
-            `(async () => { ${patched}\nreturn transport; })()`,
-            {
-              URL,
-              URLSearchParams,
-              req: request,
-              res: {},
-              activeTransports: records,
-              activeSSETransports: records,
-              sseEndpoint: '/sse',
-              oauth: undefined,
-              authenticate,
-              createServer: async () => session,
-              SSEServerTransport: class {
-                sessionId = 'fixture';
-                constructor(readonly endpoint: string) {}
-              },
-              authenticateSessionRequest: async () => {
-                authenticate();
-                return false;
-              },
-              // Native message authentication must also succeed before registration.
-              handleSSERequest: async () => {
-                authenticate();
-                return false;
-              },
-            },
-          );
-          expect(
-            new URL(transport.endpoint, 'http://localhost').searchParams.get(
-              'token',
-            ),
-          ).to.equal(auth.token);
-        }
-      } finally {
-        rmSync(fixture, { recursive: true, force: true });
+
+  it('contains request rejections for async and sync request listeners', async () => {
+    // mcp-proxy 6.11.3 made its request listener synchronous, so a consumer
+    // resolving it must not have `.catch` called on the listener's undefined.
+    const fixture = mkdtempSync(join(tmpdir(), 'request-containment-'));
+    const consoleError = console.error;
+    try {
+      const scripts = join(fixture, 'scripts');
+      const fastmcp = join(fixture, 'node_modules/fastmcp/dist');
+      const proxy = join(fixture, 'node_modules/mcp-proxy/dist');
+      for (const dir of [scripts, fastmcp, proxy])
+        mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(fixture, 'package.json'),
+        JSON.stringify({ overrides: pkg.overrides }),
+      );
+      writeFileSync(
+        join(fastmcp, '../package.json'),
+        JSON.stringify({ main: 'dist/FastMCP.cjs' }),
+      );
+      writeFileSync(
+        join(fastmcp, 'FastMCP.cjs'),
+        'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+      );
+      writeFileSync(
+        join(proxy, '../package.json'),
+        JSON.stringify({ version: '99.0.0', main: 'dist/index.mjs' }),
+      );
+      const entry = join(proxy, 'index.mjs');
+      writeFileSync(
+        entry,
+        [
+          'const http = { createServer: (listener) => listener };',
+          'const https = { createServer: (_options, listener) => listener };',
+          'export const listeners = (requestListener, options) => [',
+          '  http.createServer(requestListener),',
+          '  https.createServer(options, requestListener),',
+          '];',
+        ].join('\n'),
+      );
+      const script = join(scripts, 'patch-fastmcp.mjs');
+      copyFileSync(join(root, 'scripts/patch-fastmcp.mjs'), script);
+      const run = () =>
+        execFileSync(process.execPath, [script], { stdio: 'pipe' });
+      run();
+      const patched = readFileSync(entry, 'utf8');
+      expect(patched).not.to.include('requestListener(req, res).catch(');
+      // npm keeps an unchanged dependency's files across upgrades, so an
+      // install carrying the previous wrapper is rewritten, not reported missing.
+      writeFileSync(
+        entry,
+        patched.replaceAll(
+          'Promise.resolve(requestListener(req, res))',
+          'requestListener(req, res)',
+        ),
+      );
+      run();
+      expect(readFileSync(entry, 'utf8')).to.equal(patched);
+
+      const response = () => ({
+        status: 0,
+        body: '',
+        headersSent: false,
+        writableEnded: false,
+        destroyed: false,
+        getHeaderNames: () => [],
+        removeHeader: () => {},
+        destroy() {
+          this.destroyed = true;
+        },
+        writeHead(status: number) {
+          this.status = status;
+          return this;
+        },
+        end(body = '') {
+          this.body = body;
+          this.writableEnded = true;
+          return this;
+        },
+      });
+      type Handler = (req: object, res: ReturnType<typeof response>) => void;
+      const { listeners } = (await import(pathToFileURL(entry).href)) as {
+        listeners: (listener: Handler, options: object) => Handler[];
+      };
+      console.error = () => {};
+      for (const handler of listeners((_req, res) => res.end('ok'), {})) {
+        const res = response();
+        expect(() => handler({}, res)).not.to.throw();
+        expect(res.body).to.equal('ok');
       }
-    });
-  }
+      for (const handler of listeners(async () => {
+        throw new Error('local request failure');
+      }, {})) {
+        const res = response();
+        handler({}, res);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(res.status).to.equal(500);
+        expect(res.body).to.equal('Internal Server Error');
+      }
+    } finally {
+      console.error = consoleError;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+  it('disables legacy transport in both HTTP modes and Node formats', () => {
+    const sources = distSources().filter((s) =>
+      s.includes('const streamEndpoint = joinPaths('),
+    );
+    expect(sources).to.have.length(2);
+    for (const source of sources) {
+      expect(source.match(/sseEndpoint: null,/g)).to.have.length(2);
+    }
+  });
+
+  it('removes the previous message-auth hook from a reused proxy install', async () => {
+    const fixture = mkdtempSync(join(tmpdir(), 'transport-upgrade-'));
+    try {
+      mkdirSync(join(fixture, 'scripts'));
+      writeFileSync(
+        join(fixture, 'package.json'),
+        JSON.stringify({ overrides: pkg.overrides }),
+      );
+      for (const name of ['fastmcp', 'mcp-proxy']) {
+        const dir = join(fixture, 'node_modules', name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, 'package.json'),
+          JSON.stringify({
+            version: '99.0.0',
+            main: name === 'mcp-proxy' ? 'dist/index.js' : 'index.js',
+          }),
+        );
+      }
+      writeFileSync(
+        join(fixture, 'node_modules/fastmcp/index.js'),
+        'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+      );
+      const proxy = join(fixture, 'node_modules/mcp-proxy/dist/index.js');
+      mkdirSync(dirname(proxy));
+      writeFileSync(
+        proxy,
+        `async (req, res) => {
+		if (req.method === "POST" && req.url?.startsWith("/messages")) {
+			const activeSSESession = activeSSETransports[new URL(req.url, "https://example.com").searchParams.get("sessionId")];
+			req.browserlessSession = activeSSESession?.browserlessSession ?? activeSSESession?.server;
+			if (await authenticateSessionRequest({ authenticate, oauth, req, res })) return;
+		}
+		if (sseEndpoint && await handleSSERequest({ req, res })) return;
+        res.writeHead(404).end();
+      }`,
+      );
+      const script = join(fixture, 'scripts/patch-fastmcp.mjs');
+      copyFileSync(join(root, 'scripts/patch-fastmcp.mjs'), script);
+      execFileSync(process.execPath, [script], { stdio: 'pipe' });
+      const patched = readFileSync(proxy, 'utf8');
+      execFileSync(process.execPath, [script], { stdio: 'pipe' });
+      expect(readFileSync(proxy, 'utf8')).to.equal(patched);
+      const listener = runInNewContext(patched, { sseEndpoint: null });
+      let status: number | undefined;
+      await listener(
+        { method: 'POST', url: '/messages?sessionId=retired' },
+        {
+          writeHead: (value: number) => {
+            status = value;
+            return { end() {} };
+          },
+        },
+      );
+      expect(status).to.equal(404);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 
   it("has unchained mcp-proxy's bundled SSE stream writer", () => {
     const sources = mcpProxySources();
@@ -522,7 +597,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
     }
   });
 
-  it('authenticates session GET, DELETE and legacy SSE message requests', () => {
+  it('authenticates Streamable HTTP session GET and DELETE requests', () => {
     const sources = mcpProxySources().filter((s) =>
       s.includes('const handleStreamRequest = async ({'),
     );
@@ -532,20 +607,8 @@ describe('package integrity — installable by --omit=dev consumers', () => {
     ).to.have.length(2);
     expect(
       sources[0].split('await authenticateSessionRequest('),
-    ).to.have.length(4);
-    expect(sources[0].split('browserlessSession: server')).to.have.length(2);
-    expect(
-      sources[0].split('const activeSSESession = activeSSETransports['),
-    ).to.have.length(2);
-    expect(sources[0]).to.include(
-      'new SSEServerTransport(messageEndpoint, res)',
-    );
-    expect(sources[0]).to.include(
-      'new URLSearchParams({ token: openerToken })',
-    );
-    expect(sources[0]).not.to.include(
-      'console.error("[mcp-proxy] error connecting to server", error$1)',
-    );
+    ).to.have.length(3);
+    expect(sources[0]).not.to.include('const activeSSESession =');
   });
 
   it('exposes session auth in every Node session format', () => {

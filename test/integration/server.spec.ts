@@ -23,8 +23,8 @@ import { z } from 'zod';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { defineTool } from '../../src/lib/define-tool.js';
 import { resolveBrowserlessRequestAuth } from '../../src/lib/http-auth.js';
+import { isApiKeyCheck, stubApiKeyCheck } from '../helpers/api-key-check.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { registerSmartScraperTool } from '../../src/tools/smartscraper.js';
 import { registerApiDocsResource } from '../../src/resources/api-docs.js';
@@ -60,6 +60,7 @@ describe('MCP Server Integration', () => {
   let server: FastMCP;
 
   it('runs the download recipe with a local owner token and fails safely otherwise', async () => {
+    stubApiKeyCheck();
     const port = await freePort();
     const dir = await mkdtemp(join(tmpdir(), 'mcp-curl-'));
     const owner = downloadOwner('owner-token');
@@ -125,6 +126,8 @@ describe('MCP Server Integration', () => {
           TRANSPORT: 'httpStream',
           PORT: String(port),
           MCP_COMPLIANCE_MODE: String(compliant),
+          MCP_IMAGE_DIGEST: `sha256:${'a'.repeat(64)}`,
+          BROWSERLESS_API_URL: 'http://127.0.0.1:9',
           OAUTH_ENABLED: 'false',
           REDIS_URL: '',
           AMPLITUDE_API_KEY: '',
@@ -148,6 +151,13 @@ describe('MCP Server Integration', () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         expect(ready, 'surface server starts').to.equal(true);
+        const deployment = await fetch(`${base}/mcp/deployment-health`);
+        expect(deployment.status).to.equal(200);
+        expect(deployment.headers.get('cache-control')).to.equal('no-store');
+        expect(await deployment.json()).to.deep.equal({
+          digest: `sha256:${'a'.repeat(64)}`,
+          surface: compliant ? 'connector' : 'full',
+        });
         await client.connect(
           new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
             requestInit: {
@@ -169,21 +179,23 @@ describe('MCP Server Integration', () => {
         const connectorNames = [
           'browserless_export',
           'browserless_map',
+          'browserless_pdf',
           'browserless_performance',
           'browserless_performance_result',
-          'browserless_performance_run',
           'browserless_read_page',
           'browserless_search',
         ];
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
         } else {
-          expect(names).to.have.length(23);
+          expect(names).to.have.length(26);
           expect(names).not.to.include('browserless_read_page');
           expect(names).to.include.members([
             ...connectorNames.filter(
               (name) => name !== 'browserless_read_page',
             ),
+            'browserless_agent_runs',
+            'browserless_create_live_url',
             'browserless_stage_file',
             'browserless_show',
             'browserless_view_data',
@@ -306,25 +318,11 @@ describe('MCP Server Integration', () => {
   }
 
   for (const oauth of [false, true]) {
-    for (const opener of [
-      'header',
-      'query',
-      'empty-bearer',
-      'jwt-with-query',
-    ]) {
-      it(`binds built-server legacy SSE posts with OAuth=${oauth}, opener=${opener}`, async () => {
-        const queryAuth = opener !== 'header';
+    for (const compliant of [false, true]) {
+      it(`returns 404 for retired endpoints with OAuth=${oauth}, compliance=${compliant}`, async () => {
         const port = await freePort();
         const base = `http://127.0.0.1:${port}`;
-        const keys = ['a'.repeat(24) + '+&=%/#', 'b'.repeat(24)];
-        const authorization =
-          opener === 'header'
-            ? `Bearer ${keys[0]}`
-            : opener === 'empty-bearer'
-              ? 'Bearer '
-              : opener === 'jwt-with-query'
-                ? 'Bearer e30.e30.test'
-                : undefined;
+        const key = 'a'.repeat(24) + '+&=%/#';
         const child = spawn(process.execPath, ['build/src/index.js'], {
           env: {
             ...process.env,
@@ -334,6 +332,7 @@ describe('MCP Server Integration', () => {
             BROWSERLESS_API_URL: 'http://127.0.0.1:9',
             BROWSERLESS_MAX_RETRIES: '0',
             OAUTH_ENABLED: String(oauth),
+            MCP_COMPLIANCE_MODE: String(compliant),
             MCP_BASE_URL: base,
             SUPABASE_URL: 'http://127.0.0.1:9',
             SUPABASE_OAUTH_CLIENT_ID: 'test',
@@ -352,7 +351,6 @@ describe('MCP Server Integration', () => {
           output += chunk;
         });
         const exited = once(child, 'exit');
-        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         try {
           let ready = false;
           for (let i = 0; i < 100; i++) {
@@ -365,98 +363,48 @@ describe('MCP Server Integration', () => {
             await new Promise((resolve) => setTimeout(resolve, 50));
           }
           expect(ready).to.equal(true);
-          const stream = await fetch(
-            `${base}/sse?token=${encodeURIComponent(queryAuth ? keys[0] : keys[1])}`,
-            {
-              headers: authorization ? { Authorization: authorization } : {},
-              signal: AbortSignal.timeout(10000),
-            },
-          );
-          expect(stream.status).to.equal(200);
-          reader = stream.body!.getReader();
-          let frames = '';
-          const until = async (value: string) => {
-            while (!frames.includes(value)) {
-              const chunk = await reader!.read();
-              expect(chunk.done).to.equal(false);
-              frames += new TextDecoder().decode(chunk.value);
-            }
-          };
-          await until('\n\n');
-          const endpoint = new URL(frames.match(/data: (.+)/)![1], base);
-          expect(endpoint.searchParams.get('token')).to.equal(
-            queryAuth ? keys[0] : null,
-          );
-          const bareEndpoint = new URL(endpoint);
-          bareEndpoint.searchParams.delete('token');
-          const post = (
-            key?: string,
-            method = 'initialize',
-            target = bareEndpoint,
-          ) =>
-            fetch(target, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(key ? { Authorization: `Bearer ${key}` } : {}),
-              },
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                id: method === 'initialize' ? 1 : 2,
+          for (const auth of ['none', 'header', 'query']) {
+            for (const [method, path] of [
+              ['GET', '/sse'],
+              ['POST', '/messages'],
+              ['POST', '/messages?sessionId=retired'],
+            ]) {
+              const url = new URL(path, base);
+              if (auth === 'query') url.searchParams.set('token', key);
+              const response = await fetch(url, {
                 method,
-                params:
-                  method === 'initialize'
-                    ? {
-                        protocolVersion: '2025-11-25',
-                        capabilities: {},
-                        clientInfo: { name: 'sse', version: '1' },
-                      }
-                    : {},
-              }),
-            });
-          const missing = await post();
-          expect(missing.status).to.equal(401);
-          expect(await missing.json()).to.have.nested.property(
-            'error.code',
-            -32000,
-          );
-          if (oauth)
-            expect(missing.headers.get('www-authenticate')).to.include(
-              'resource_metadata=',
-            );
-          const other = await post(keys[1]);
-          expect(other.status).to.equal(404);
-          expect(await other.text()).to.equal(
-            '{"error":{"code":-32001,"message":"Session not found"},"id":null,"jsonrpc":"2.0"}',
-          );
-          expect(
-            (
-              await post(
-                queryAuth ? undefined : keys[0],
-                'initialize',
-                endpoint,
-              )
-            ).status,
-          ).to.equal(202);
-          await until('"id":1');
-          expect(
-            (
-              await post(
-                queryAuth ? undefined : keys[0],
-                'tools/list',
-                endpoint,
-              )
-            ).status,
-          ).to.equal(202);
-          await until('"tools"');
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(auth === 'header'
+                    ? { Authorization: `Bearer ${key}` }
+                    : {}),
+                },
+                ...(method === 'POST'
+                  ? {
+                      body: JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: 1,
+                        method: 'tools/list',
+                      }),
+                    }
+                  : {}),
+                signal: AbortSignal.timeout(3000),
+              });
+              await response.body?.cancel();
+              expect(
+                response.status,
+                `${method} ${path}, auth=${auth}`,
+              ).to.equal(404);
+              expect(response.headers.has('www-authenticate')).to.equal(false);
+            }
+          }
         } finally {
-          await reader?.cancel().catch(() => {});
           child.kill('SIGTERM');
           await exited;
         }
-        for (const key of keys) expect(output).not.to.include(key);
-        expect(output).not.to.include(encodeURIComponent(keys[0]));
-        expect(output).not.to.include('key:');
+        expect(output).not.to.include(key);
+        expect(output).not.to.include(encodeURIComponent(key));
+        expect(output).not.to.include('HTTP Stream session established');
       });
     }
   }
@@ -472,11 +420,15 @@ describe('MCP Server Integration', () => {
       }
       let body = '';
       for await (const chunk of req) body += chunk;
-      refreshInputs = Object.fromEntries(new URLSearchParams(body));
+      const inputs = Object.fromEntries(new URLSearchParams(body));
+      const refreshing = inputs.grant_type === 'refresh_token';
+      if (refreshing) refreshInputs = inputs;
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(
         JSON.stringify({
-          access_token: 'refreshed-access-token',
-          refresh_token: 'rotated-refresh-token',
+          access_token: refreshing ? 'refreshed-access-token' : 'access-token',
+          refresh_token: refreshing
+            ? 'rotated-refresh-token'
+            : 'refresh+token/with=reserved&characters',
           token_type: 'Bearer',
           expires_in: 3600,
           scope: 'email profile',
@@ -504,14 +456,16 @@ describe('MCP Server Integration', () => {
       stdio: 'ignore',
     });
     const exited = once(child, 'exit');
+    const redirectUri = 'http://localhost:33418/cb';
     const post = (ip: string) =>
       fetch(`${base}/oauth/register`, {
         method: 'POST',
         signal: AbortSignal.timeout(3000),
         headers: { 'content-type': 'application/json', 'x-real-ip': ip },
         body: JSON.stringify({
-          redirect_uris: ['http://localhost:33418/cb'],
+          redirect_uris: [redirectUri],
           client_name: 'integration',
+          token_endpoint_auth_method: 'client_secret_post',
         }),
       });
     try {
@@ -526,15 +480,61 @@ describe('MCP Server Integration', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       expect(ready, 'OAuth server starts').to.equal(true);
-      const refreshed = await fetch(`${base}/oauth/token`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(3000),
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          refresh_token: 'refresh+token/with=reserved&characters',
-          client_id: 'integration-client',
-          scope: 'email profile',
-        }),
+      const registration = await post('8.8.8.8');
+      expect(registration.status).to.equal(201);
+      const { client_id, client_secret } =
+        (await registration.json()) as Record<
+          'client_id' | 'client_secret',
+          string
+        >;
+      const token = (fields: Record<string, string>) =>
+        fetch(`${base}/oauth/token`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(3000),
+          body: new URLSearchParams({ client_id, client_secret, ...fields }),
+        });
+      // Refresh tokens issued before FastMCP stored client bindings cannot
+      // refresh, even when the caller presents valid client credentials.
+      const unbound = await token({
+        grant_type: 'refresh_token',
+        refresh_token: 'refresh+token/with=reserved&characters',
+      });
+      expect(unbound.status).to.equal(400);
+      expect(await unbound.json()).to.have.property('error', 'invalid_grant');
+      expect(refreshInputs).to.be.undefined;
+      const authorize = await fetch(
+        `${base}/oauth/authorize?${new URLSearchParams({
+          client_id,
+          redirect_uri: redirectUri,
+          response_type: 'code',
+        })}`,
+        { redirect: 'manual', signal: AbortSignal.timeout(3000) },
+      );
+      expect(authorize.status).to.equal(302);
+      const state = new URL(
+        authorize.headers.get('location')!,
+      ).searchParams.get('state')!;
+      const callback = await fetch(
+        `${base}/oauth/callback?${new URLSearchParams({ code: 'upstream-code', state })}`,
+        { redirect: 'manual', signal: AbortSignal.timeout(3000) },
+      );
+      expect(callback.status).to.equal(302);
+      const code = new URL(callback.headers.get('location')!).searchParams.get(
+        'code',
+      )!;
+      const granted = await token({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+      });
+      expect(granted.status).to.equal(200);
+      const { refresh_token } = (await granted.json()) as {
+        refresh_token: string;
+      };
+      const refreshed = await token({
+        grant_type: 'refresh_token',
+        refresh_token,
+        scope: 'email profile',
       });
       expect(refreshed.status).to.equal(200);
       expect(await refreshed.json()).to.deep.equal({
@@ -840,51 +840,66 @@ describe('MCP Server Integration', () => {
     });
   }
 
-  it('preserves legacy SSE initialization and tool POST bodies', async () => {
-    const port = await freePort();
-    server = new FastMCP({ name: 'legacy-sse-test', version: '1.0.0' });
-    server.addTool({
-      name: 'echo',
-      description: 'Returns the submitted value',
-      parameters: z.object({ value: z.string() }),
-      execute: async ({ value }) => value,
+  for (const stateless of [false, true]) {
+    it(`retires legacy endpoints before authentication with stateless=${stateless}`, async () => {
+      const port = await freePort();
+      const authenticate = sinon.stub().resolves({ token: 'test-token' });
+      server = new FastMCP({
+        name: 'transport-test',
+        version: '1.0.0',
+        authenticate,
+      });
+      server.addTool({
+        name: 'echo',
+        description: 'Returns the submitted value',
+        parameters: z.object({ value: z.string() }),
+        execute: async ({ value }) => value,
+      });
+      const client = new Client({ name: 'transport-client', version: '1.0.0' });
+      try {
+        await server.start({
+          transportType: 'httpStream',
+          httpStream: { port, host: '127.0.0.1', stateless },
+        });
+        const base = `http://127.0.0.1:${port}`;
+        for (const key of [undefined, 'test-token']) {
+          for (const [method, path] of [
+            ['GET', '/sse'],
+            ['GET', '/sse?token=test-token'],
+            ['POST', '/messages'],
+            ['POST', '/messages?sessionId=retired&token=test-token'],
+          ]) {
+            const response = await fetch(base + path, {
+              method,
+              headers: {
+                Accept: 'application/json, text/event-stream',
+                ...(key ? { Authorization: `Bearer ${key}` } : {}),
+              },
+              signal: AbortSignal.timeout(3000),
+            });
+            await response.body?.cancel();
+            expect(response.status, `${method} ${path}`).to.equal(404);
+          }
+        }
+        expect(authenticate.callCount).to.equal(0);
+        expect(server.sessions).to.have.length(0);
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(`${base}/mcp`)),
+        );
+        expect(
+          await client.callTool({
+            name: 'echo',
+            arguments: { value: 'POST body + & = ✓' },
+          }),
+        ).to.deep.equal({
+          content: [{ type: 'text', text: 'POST body + & = ✓' }],
+        });
+      } finally {
+        await client.close();
+        await server.stop();
+      }
     });
-    const client = new Client({ name: 'legacy-sse-client', version: '1.0.0' });
-    try {
-      await server.start({
-        transportType: 'httpStream',
-        httpStream: { port, host: '127.0.0.1' },
-      });
-      await client.connect(
-        new SSEClientTransport(new URL(`http://127.0.0.1:${port}/sse`), {
-          fetch: (url, init) =>
-            fetch(url, {
-              ...init,
-              signal:
-                init?.method === 'POST'
-                  ? AbortSignal.any([
-                      ...(init?.signal ? [init.signal] : []),
-                      AbortSignal.timeout(3000),
-                    ])
-                  : init?.signal,
-            }),
-        }),
-        { timeout: 3000 },
-      );
-      expect(client.getServerVersion()?.name).to.equal('legacy-sse-test');
-      expect(
-        await client.callTool({
-          name: 'echo',
-          arguments: { value: 'legacy POST body + & = ✓' },
-        }),
-      ).to.deep.equal({
-        content: [{ type: 'text', text: 'legacy POST body + & = ✓' }],
-      });
-    } finally {
-      await client.close();
-      await server.stop();
-    }
-  });
+  }
 
   afterEach(async () => {
     sinon.restore();
@@ -1054,6 +1069,7 @@ describe('MCP Server Integration', () => {
   });
 
   it('emits attribution for a real streamable-HTTP session', async () => {
+    stubApiKeyCheck();
     const port = await freePort();
     const authenticatedServer = new FastMCP<BrowserlessSession>({
       name: 'attribution-test',
@@ -1241,6 +1257,7 @@ describe('MCP Server Integration', () => {
   });
 
   it('retains an allowed httpStream override in the authenticated session', async () => {
+    const check = stubApiKeyCheck();
     const port = await freePort();
     server = new FastMCP<BrowserlessSession>({
       name: 'browserless-mcp',
@@ -1280,6 +1297,12 @@ describe('MCP Server Integration', () => {
           text: 'https://production-lon.browserless.io',
         },
       ]);
+      expect(
+        check
+          .getCalls()
+          .filter((call) => isApiKeyCheck(call.args[0]))
+          .map((call) => call.args[0]),
+      ).to.deep.equal(['https://production-lon.browserless.io/active']);
     } finally {
       await client.close().catch(() => {});
       await server.stop();

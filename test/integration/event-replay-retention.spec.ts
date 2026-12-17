@@ -175,7 +175,12 @@ describe('event store retention', () => {
     ['edge', WebStreamableHTTPServerTransport],
   ] as const) {
     it(`terminates refused and unknown cursors while preserving owner replay (${label})`, async () => {
-      const store = new BoundedEventStore();
+      let ownerCursor: string;
+      const store = Object.assign(new BoundedEventStore(), {
+        async getStreamIdForEventId(cursor: string) {
+          return cursor === ownerCursor ? 'owner-request' : undefined;
+        },
+      });
       const transport = new Transport({
         eventStore: store,
         sessionIdGenerator: () => 'owner',
@@ -218,7 +223,7 @@ describe('event store retention', () => {
           jsonrpc: '2.0',
           method: 'marker',
         });
-        const owner = await store.storeEvent(
+        ownerCursor = await store.storeEvent(
           'owner-request',
           { jsonrpc: '2.0', method: 'marker' },
           'owner',
@@ -250,7 +255,7 @@ describe('event store retention', () => {
             if (!response.bodyUsed) await response.body?.cancel();
           }
         }
-        const response = await resume(owner);
+        const response = await resume(ownerCursor);
         expect(response.status).to.equal(200);
         const frames = readFrames(response);
         await waitFor(() =>

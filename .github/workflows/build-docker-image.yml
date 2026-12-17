@@ -47,6 +47,7 @@ jobs:
           tags: |
             ghcr.io/browserless/browserless-mcp:${{ env.IMAGE_TAG }}
             ghcr.io/browserless/browserless-mcp:latest
+          annotations: manifest:io.browserless.deployment-health=1
           context: .
           push: true
           platforms: |

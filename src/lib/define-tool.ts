@@ -24,6 +24,7 @@ import {
 } from './failure-details.js';
 import type {
   ApiClient,
+  ArtifactDelivery,
   BrowserlessSession,
   McpConfig,
 } from '../@types/types.js';
@@ -34,6 +35,8 @@ import {
   endSessionExec,
 } from './session-reaper.js';
 import { recordToolRequest, noteAccountRequest } from './metrics-recorders.js';
+import { FEEDBACK_HINT, FEEDBACK_TOOL_NAME } from './feedback-hint.js';
+import { accountLimitGuidance } from './account-limit-guidance.js';
 
 /**
  * Minimal log surface tools use. Tools only call the level methods with a
@@ -92,6 +95,7 @@ export interface ToolRunContext<P> {
   }) => Promise<void>;
   /** MCP session id (httpStream transport) or undefined for stdio — used by agent tool. */
   sessionId: string | undefined;
+  artifactDelivery: ArtifactDelivery;
   /** Initialized MCP Apps capability, never inferred from a client name. */
   uiEnabled: boolean;
   /** Server-derived caller/account/API scope, independent of the transport. */
@@ -135,6 +139,8 @@ export interface ToolDefinition<P, R> {
    * it createApiClient builds a fresh per-execution cache.
    */
   cache?: ResponseCache;
+  /** On the connector, keep embedded-resource blocks after the joined text block. */
+  connectorAttachments?: boolean;
   /** Main tool logic. Returns the value `format` will render. */
   run: (ctx: ToolRunContext<P>) => Promise<R>;
   /** Render the result into MCP content blocks. May throw UserError. */
@@ -143,7 +149,7 @@ export interface ToolDefinition<P, R> {
     params: P,
     context: Pick<
       ToolRunContext<P>,
-      'token' | 'sessionId' | 'uiEnabled' | 'viewOwner'
+      'token' | 'sessionId' | 'uiEnabled' | 'viewOwner' | 'artifactDelivery'
     >,
   ) => Content[] | ContentResult | Promise<Content[] | ContentResult>;
   /**
@@ -239,6 +245,10 @@ export function defineTool<P, R>(
       // for the unconstrained generic. Tools see the typed session via this helper
       // and never cast token/apiUrl themselves.
       const s = session as BrowserlessSession | undefined;
+      const artifactDelivery =
+        config.transport === 'httpStream'
+          ? (s?.artifactDelivery ?? 'http')
+          : 'http';
       const capabilities = server.sessions
         .find((candidate) => candidate.sessionId === sessionId)
         ?.server.getClientCapabilities();
@@ -386,6 +396,7 @@ export function defineTool<P, R>(
             apiUrl,
             reportProgress,
             sessionId,
+            artifactDelivery,
             uiEnabled,
             viewOwner,
             signal,
@@ -403,6 +414,7 @@ export function defineTool<P, R>(
         const formatted = await def.format(result, params, {
           token,
           sessionId,
+          artifactDelivery,
           uiEnabled,
           viewOwner,
         });
@@ -426,6 +438,11 @@ export function defineTool<P, R>(
                     .map((block) => block.text)
                     .join('\n\n'),
                 },
+                ...(def.connectorAttachments
+                  ? response.content.filter(
+                      (block) => block.type === 'resource',
+                    )
+                  : []),
               ],
             }
           : response;
@@ -439,14 +456,15 @@ export function defineTool<P, R>(
               )
             : err;
 
+        const declared = def.failureStatus;
+        const status =
+          declared &&
+          resultProps?.ok === false &&
+          typeof resultProps.status_code === 'number'
+            ? resultProps.status_code
+            : undefined;
+
         if (!fired) {
-          const declared = def.failureStatus;
-          const status =
-            declared &&
-            resultProps?.ok === false &&
-            typeof resultProps.status_code === 'number'
-              ? resultProps.status_code
-              : undefined;
           const details =
             !declared || status === undefined
               ? failureDetails(
@@ -476,12 +494,33 @@ export function defineTool<P, R>(
           });
         }
 
+        // Only failures on our side: user- or site-caused errors aren't
+        // feedback-worthy. Mutated in place so the class and apiStatus survive.
         if (
-          config.complianceMode &&
+          !config.complianceMode &&
+          def.name !== FEEDBACK_TOOL_NAME &&
           error instanceof Error &&
-          isAccountLimitMessage(error.message)
+          ['server_error', 'session_lost'].includes(
+            String(failureDetails(error).error_reason),
+          )
         ) {
-          throw new UserError(ACCOUNT_LIMIT_MESSAGE);
+          error.message += FEEDBACK_HINT;
+        }
+
+        if (error instanceof Error) {
+          const guidance = accountLimitGuidance(
+            ('apiStatus' in error ? error.apiStatus : undefined) ??
+              (declared?.origin === 'api' ? status : undefined),
+            'apiCode' in error ? error.apiCode : undefined,
+            'apiDetail' in error && typeof error.apiDetail === 'string'
+              ? error.apiDetail
+              : error.message,
+          );
+          const hint = guidance ? `\n\n${guidance}` : '';
+          if (config.complianceMode && isAccountLimitMessage(error.message)) {
+            throw new UserError(ACCOUNT_LIMIT_MESSAGE + hint);
+          }
+          error.message += hint;
         }
         throw error;
       }

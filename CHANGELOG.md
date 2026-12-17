@@ -1,5 +1,193 @@
 # Changelog
 
+## [1.57.0](https://github.com/browserless/browserless-mcp/compare/v1.56.2...v1.57.0) (2026-12-16)
+
+
+### Features
+
+* export MCP semantic-convention traces and metrics ([#668](https://github.com/browserless/browserless-mcp/issues/668)) ([2c2e92b](https://github.com/browserless/browserless-mcp/commit/2c2e92b7f66b5aaf8e4db9dfa6c13b73f80e0eb9))
+* read embedded PDF text in browser sessions [DO NOT MERGE] ([#512](https://github.com/browserless/browserless-mcp/issues/512)) ([32b446c](https://github.com/browserless/browserless-mcp/commit/32b446c6135d7e17f0232064ae67f3af650c91bf))
+
+## [1.56.2](https://github.com/browserless/browserless-mcp/compare/v1.56.1...v1.56.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* add a display title to the Lighthouse audit result tool ([#686](https://github.com/browserless/browserless-mcp/issues/686)) ([c899a97](https://github.com/browserless/browserless-mcp/commit/c899a97886c2e396d8ba7be56681317f73b3e9dc))
+
+## [1.56.1](https://github.com/browserless/browserless-mcp/compare/v1.56.0...v1.56.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* describe the Lighthouse audit tool as a read ([#683](https://github.com/browserless/browserless-mcp/issues/683)) ([de01b43](https://github.com/browserless/browserless-mcp/commit/de01b438874bdaa8fa89b08d1e6ba3575be555ef))
+
+## [1.56.0](https://github.com/browserless/browserless-mcp/compare/v1.55.1...v1.56.0) (2026-12-15)
+
+
+### Features
+
+* add browserless_pdf tool ([#663](https://github.com/browserless/browserless-mcp/issues/663)) ([6c0185f](https://github.com/browserless/browserless-mcp/commit/6c0185f82511ba74272796cdae80a401b245ed0c))
+
+
+### Bug Fixes
+
+* add upgrade guidance to MCP account limit errors ([#666](https://github.com/browserless/browserless-mcp/issues/666)) ([0c57925](https://github.com/browserless/browserless-mcp/commit/0c57925fccc71bd728b33460158e067f1e545a18))
+* clarify vault fills and read-only password displays ([#662](https://github.com/browserless/browserless-mcp/issues/662)) ([559b101](https://github.com/browserless/browserless-mcp/commit/559b1010b6349e5b68f003b4e24105828a86e22c))
+
+## [1.55.1](https://github.com/browserless/browserless-mcp/compare/v1.55.0...v1.55.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* correct request log filter guidance ([#629](https://github.com/browserless/browserless-mcp/issues/629)) ([1d64834](https://github.com/browserless/browserless-mcp/commit/1d64834cde9f5e1c8844920d752d6b5542f92509))
+* report an error_code on every failed tool request ([#659](https://github.com/browserless/browserless-mcp/issues/659)) ([05ebb82](https://github.com/browserless/browserless-mcp/commit/05ebb82cd69fc2415b6aa648e58acfd240df4301))
+* show smartscraper screenshots through the media viewer ([#664](https://github.com/browserless/browserless-mcp/issues/664)) ([ce7bff6](https://github.com/browserless/browserless-mcp/commit/ce7bff65766b06a24b5275ce8bf3a446d3fedc20))
+* start Lighthouse audits on the server so the widget works in Codex ([#665](https://github.com/browserless/browserless-mcp/issues/665)) ([c3098bd](https://github.com/browserless/browserless-mcp/commit/c3098bdda7c1ece51eaa0a5124750b1985b5dd6f))
+
+## [1.55.0](https://github.com/browserless/browserless-mcp/compare/v1.54.1...v1.55.0) (2026-12-10)
+
+
+### Features
+
+* add vault item commands to the browser agent ([#634](https://github.com/browserless/browserless-mcp/issues/634)) ([8cd4dc6](https://github.com/browserless/browserless-mcp/commit/8cd4dc6ec4d5e76f147e2e453f69555902a32cc6))
+
+
+### Bug Fixes
+
+* keep the agent prompt within its size budget ([#660](https://github.com/browserless/browserless-mcp/issues/660)) ([3affc3b](https://github.com/browserless/browserless-mcp/commit/3affc3b15e4e80b7cde86802ac7501d23abd8d38))
+* steer agent read tasks to the snapshot before evaluate ([#657](https://github.com/browserless/browserless-mcp/issues/657)) ([dd2789d](https://github.com/browserless/browserless-mcp/commit/dd2789d07979a519a8338369e5fa6555a477d761))
+
+## [1.54.1](https://github.com/browserless/browserless-mcp/compare/v1.54.0...v1.54.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* tell the user when a saved login has expired ([#650](https://github.com/browserless/browserless-mcp/issues/650)) ([fad5c02](https://github.com/browserless/browserless-mcp/commit/fad5c0274b293876ca5164b9c0ea3f3a8f8f8f7e))
+
+## [1.54.0](https://github.com/browserless/browserless-mcp/compare/v1.53.2...v1.54.0) (2026-12-08)
+
+
+### Features
+
+* add browserless_feedback tool ([#630](https://github.com/browserless/browserless-mcp/issues/630)) ([967777f](https://github.com/browserless/browserless-mcp/commit/967777f9aa90d95864adabb70e99f6c539931f02))
+* add read-only actions and cache controls to Smart Scraper ([#636](https://github.com/browserless/browserless-mcp/issues/636)) ([8fae2ec](https://github.com/browserless/browserless-mcp/commit/8fae2ecc02f8b94beb72f1269ac6918e372fee93))
+* add sign-in status to browser agent ([#625](https://github.com/browserless/browserless-mcp/issues/625)) ([6c76c87](https://github.com/browserless/browserless-mcp/commit/6c76c879efda6d4929d059300e70165c07b8ada5))
+* expose configured image identity for deployment health ([#624](https://github.com/browserless/browserless-mcp/issues/624)) ([e80e1d5](https://github.com/browserless/browserless-mcp/commit/e80e1d5bb82e6562aa4ec4516d43d700dad4ade6))
+* gate connector analytics on account consent ([#637](https://github.com/browserless/browserless-mcp/issues/637)) ([5498ba2](https://github.com/browserless/browserless-mcp/commit/5498ba28279bf52a954814e302ce1cccbe44fbe4))
+
+
+### Bug Fixes
+
+* allow Bolt's custom MCP connector OAuth redirect URI ([#631](https://github.com/browserless/browserless-mcp/issues/631)) ([5acb743](https://github.com/browserless/browserless-mcp/commit/5acb743ba800ac5b9dbfedd239da8f060f9a0e30))
+* bump cross-spawn to 7.1.2 to patch Windows command injection ([#632](https://github.com/browserless/browserless-mcp/issues/632)) ([b402be8](https://github.com/browserless/browserless-mcp/commit/b402be889ff7468d8eb02c54c201b3ab3ad53657))
+* keep createProfile agent attach on the worker that created the session ([#633](https://github.com/browserless/browserless-mcp/issues/633)) ([1413825](https://github.com/browserless/browserless-mcp/commit/1413825fd9148565875fb076e270f76311f443d3))
+
+## [1.53.2](https://github.com/browserless/browserless-mcp/compare/v1.53.1...v1.53.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* avoid duplicate live handoff widgets ([#626](https://github.com/browserless/browserless-mcp/issues/626)) ([86f32b5](https://github.com/browserless/browserless-mcp/commit/86f32b5fb0a78320678d48c299fa53f708265c0f))
+* return smartscraper screenshot first and drop HTML when only screenshot is requested ([#628](https://github.com/browserless/browserless-mcp/issues/628)) ([51e328f](https://github.com/browserless/browserless-mcp/commit/51e328fec20678548ceda56d0965ac4b80e71e58))
+
+## [1.53.1](https://github.com/browserless/browserless-mcp/compare/v1.53.0...v1.53.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* enforce agent session policy consistently ([#619](https://github.com/browserless/browserless-mcp/issues/619)) ([355f09b](https://github.com/browserless/browserless-mcp/commit/355f09b12519c12fcc7fd76e2825229976f1d6a3))
+* keep Browserless skills accurate for CLI-configured agents ([#620](https://github.com/browserless/browserless-mcp/issues/620)) ([a6f3894](https://github.com/browserless/browserless-mcp/commit/a6f3894af19d78de048c57107d52cc77af2698dd))
+* page long agent snapshots to fit client result limits ([#606](https://github.com/browserless/browserless-mcp/issues/606)) ([5cb0a5d](https://github.com/browserless/browserless-mcp/commit/5cb0a5da6641fa671c9baf15c10e3c61bff0bfbc))
+
+## [1.53.0](https://github.com/browserless/browserless-mcp/compare/v1.52.0...v1.53.0) (2026-12-01)
+
+
+### Features
+
+* show map discovery coverage ([#603](https://github.com/browserless/browserless-mcp/issues/603)) ([e8747bf](https://github.com/browserless/browserless-mcp/commit/e8747bff33bd4da6fd2266c48d9c5832957b6a29))
+
+
+### Bug Fixes
+
+* bump cross-spawn and keep request containment working on mcp-proxy 6.11.3 ([#621](https://github.com/browserless/browserless-mcp/issues/621)) ([d330c19](https://github.com/browserless/browserless-mcp/commit/d330c197847c8091a4927d02f6f66ec8b9b0bca5))
+* handle uncertain Link checkout outcomes safely ([#555](https://github.com/browserless/browserless-mcp/issues/555)) ([1519dc3](https://github.com/browserless/browserless-mcp/commit/1519dc39855bca860155ec7eefb68b6f066d0e10))
+* make the agent live URL interactive default explicit ([#607](https://github.com/browserless/browserless-mcp/issues/607)) ([9ed9cff](https://github.com/browserless/browserless-mcp/commit/9ed9cffb10b467381990dffd1423b1c4936b20d6))
+* recognize claude-plugin as a skill telemetry source ([#605](https://github.com/browserless/browserless-mcp/issues/605)) ([9e6edfb](https://github.com/browserless/browserless-mcp/commit/9e6edfbe99284cb817e46d44ef2f3f84e06baea1))
+* report zero request outcome counters ([#608](https://github.com/browserless/browserless-mcp/issues/608)) ([14172f7](https://github.com/browserless/browserless-mcp/commit/14172f73314fda938bd2e4e253d6026d8ad639b1))
+* require progress rationale in agent tool schema ([#609](https://github.com/browserless/browserless-mcp/issues/609)) ([cc56d21](https://github.com/browserless/browserless-mcp/commit/cc56d21d7311ac18dd69a963e41a078ab2c91bca))
+
+## [1.52.0](https://github.com/browserless/browserless-mcp/compare/v1.51.0...v1.52.0) (2026-11-26)
+
+
+### Features
+
+* classify Devin as its own client family ([#586](https://github.com/browserless/browserless-mcp/issues/586)) ([0b3eb54](https://github.com/browserless/browserless-mcp/commit/0b3eb540558e2c84e01dd637a1f6eb50c6fa11a6))
+* let click wait for the navigation it triggers ([#600](https://github.com/browserless/browserless-mcp/issues/600)) ([0e4150e](https://github.com/browserless/browserless-mcp/commit/0e4150eaccb27e8ab945c9d51b122e418396cb50))
+
+
+### Bug Fixes
+
+* allow Replit's MCP connector OAuth redirect URI ([#602](https://github.com/browserless/browserless-mcp/issues/602)) ([d0bcb73](https://github.com/browserless/browserless-mcp/commit/d0bcb73c533b756d6e9f48d226da4755f0f922ce))
+* omit search limit unless the caller sets one ([#597](https://github.com/browserless/browserless-mcp/issues/597)) ([07fba47](https://github.com/browserless/browserless-mcp/commit/07fba47a35fa0f1b57986d57a86e085ec5a864ab))
+
+## [1.51.0](https://github.com/browserless/browserless-mcp/compare/v1.50.0...v1.51.0) (2026-11-23)
+
+
+### Features
+
+* accept ios persona and deviceType in browserless_agent ([#581](https://github.com/browserless/browserless-mcp/issues/581)) ([60683ad](https://github.com/browserless/browserless-mcp/commit/60683ad497913fd819fbfc2e40ef2e4217f2a741))
+* add tab listing and targeted live links ([#417](https://github.com/browserless/browserless-mcp/issues/417)) ([367e635](https://github.com/browserless/browserless-mcp/commit/367e6357dc9a5c85d1162926880295dd72673418))
+* add widget-to-chat follow-up actions ([#584](https://github.com/browserless/browserless-mcp/issues/584)) ([38e6f5b](https://github.com/browserless/browserless-mcp/commit/38e6f5b06bafceb623019753f1c1f869230c9a4b))
+* show hosted agent run timelines ([#585](https://github.com/browserless/browserless-mcp/issues/585)) ([60ee720](https://github.com/browserless/browserless-mcp/commit/60ee720b7a625a37d21a725eae6a2c1ed97c6fab))
+
+
+### Bug Fixes
+
+* advise inline handoff only for MCP Apps clients ([#582](https://github.com/browserless/browserless-mcp/issues/582)) ([58cb118](https://github.com/browserless/browserless-mcp/commit/58cb118a2d0e748dce6f016d0330d2c65fde9556))
+* make browser agent instructions consistent ([#583](https://github.com/browserless/browserless-mcp/issues/583)) ([3ce6344](https://github.com/browserless/browserless-mcp/commit/3ce6344ff4982d2e6b73cb4b297b4fa956ba70a4))
+
+## [1.50.0](https://github.com/browserless/browserless-mcp/compare/v1.49.2...v1.50.0) (2026-11-18)
+
+
+### Features
+
+* add authenticated MCP artifact saving ([#577](https://github.com/browserless/browserless-mcp/issues/577)) ([d143b35](https://github.com/browserless/browserless-mcp/commit/d143b35236771c66982799c25d0a2e43fc81e995))
+
+
+### Bug Fixes
+
+* correct browserless_function return-value guidance ([#576](https://github.com/browserless/browserless-mcp/issues/576)) ([1bf89b2](https://github.com/browserless/browserless-mcp/commit/1bf89b2e60345178b3bf6b5f608d457256e84428))
+
+## [1.49.2](https://github.com/browserless/browserless-mcp/compare/v1.49.1...v1.49.2) (2026-11-17)
+
+
+### Bug Fixes
+
+* include patch prerequisites in Docker build ([#572](https://github.com/browserless/browserless-mcp/issues/572)) ([c843420](https://github.com/browserless/browserless-mcp/commit/c843420847389df7cd8aaaeb86be98b5931af9ba))
+
+## [1.49.1](https://github.com/browserless/browserless-mcp/compare/v1.49.0...v1.49.1) (2026-11-17)
+
+
+### Bug Fixes
+
+* include replay verifier scripts in runtime image ([#569](https://github.com/browserless/browserless-mcp/issues/569)) ([7b9a18c](https://github.com/browserless/browserless-mcp/commit/7b9a18c4603286122abf06d3ffaf17803accf339))
+* mitigate picomatch repeated extglobs in development tooling ([#570](https://github.com/browserless/browserless-mcp/issues/570)) ([64eeb24](https://github.com/browserless/browserless-mcp/commit/64eeb24c60f680f3193bd6c8a9d97bca43d1b341))
+
+## [1.49.0](https://github.com/browserless/browserless-mcp/compare/v1.48.0...v1.49.0) (2026-11-17)
+
+
+### Features
+
+* retire legacy SSE transport ([#544](https://github.com/browserless/browserless-mcp/issues/544)) ([6b72795](https://github.com/browserless/browserless-mcp/commit/6b7279504876e76ccdf81565b7e476a0503d5b6b))
+
+
+### Bug Fixes
+
+* isolate resumed browser session scope ([#547](https://github.com/browserless/browserless-mcp/issues/547)) ([c77e8c4](https://github.com/browserless/browserless-mcp/commit/c77e8c403bef172ad6107c3059601f6c161dc539))
+* refuse unknown API keys when an MCP session opens ([#551](https://github.com/browserless/browserless-mcp/issues/551)) ([75fe91b](https://github.com/browserless/browserless-mcp/commit/75fe91b98df50d2cf8861db54757d0ad8a5778b5))
+* scope retained replay to its session ([#545](https://github.com/browserless/browserless-mcp/issues/545)) ([045bf73](https://github.com/browserless/browserless-mcp/commit/045bf732daaac8d645bb0b3767de5bff57812866))
+
 ## [1.48.0](https://github.com/browserless/browserless-mcp/compare/v1.47.1...v1.48.0) (2026-11-12)
 
 

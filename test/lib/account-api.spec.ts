@@ -31,6 +31,29 @@ describe('accountQuery', () => {
     sinon.restore();
   });
 
+  it('retries when the account API sends headers but stalls its body', async () => {
+    fetchStub.onFirstCall().callsFake(
+      async (_url, { signal }: RequestInit) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              signal?.addEventListener('abort', () =>
+                controller.error(signal.reason),
+              );
+            },
+          }),
+        ),
+    );
+    fetchStub.onSecondCall().resolves(jsonResponse({ data: { ok: true } }));
+    const result = await accountQuery(
+      { ...config, requestTimeout: 100, maxRetries: 1 },
+      'a-token',
+      'query { ok }',
+    );
+    expect(fetchStub.firstCall.args[1].signal.aborted).to.equal(true);
+    expect(result).to.deep.equal({ ok: true });
+  });
+
   it('POSTs to the account API graphql endpoint', async () => {
     fetchStub.resolves(jsonResponse({ data: { ok: true } }));
 
@@ -112,6 +135,16 @@ describe('accountQuery', () => {
       .catch(() => undefined);
 
     expect(fetchStub.callCount).to.equal(1);
+  });
+
+  it('rejects partial data when GraphQL reports an error without a message', async () => {
+    fetchStub.resolves(jsonResponse({ data: { ok: true }, errors: [{}] }));
+
+    const error = await accountQuery(config, 'a-token', 'query { ok }').catch(
+      (reason: unknown) => reason,
+    );
+
+    expect(error).to.be.instanceOf(UserError);
   });
 
   it('retries a network failure', async () => {

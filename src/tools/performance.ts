@@ -14,7 +14,7 @@ import { profileField } from './schemas.js';
 import {
   isCompliant,
   COMPLIANT_PERFORMANCE_DESCRIPTION,
-  PERFORMANCE_RUN_DESCRIPTION,
+  PERFORMANCE_WIDGET_NOTE,
   PERFORMANCE_RESULT_DESCRIPTION,
 } from './compliance.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
@@ -105,7 +105,7 @@ export function registerPerformanceTool(
         'Use these metrics to answer page-speed questions without writing timing scripts. ' +
         'INP is not measured by this navigation audit; TBT is a responsiveness proxy. ' +
         'Saves the full JSON report outside the conversation. ' +
-        'Use the local path (stdio) or download URL (HTTP) to inspect only the audits you need. ' +
+        'Follow its delivery instructions to save locally and inspect only the audits you need. ' +
         'Note: audits can take 30s–120s depending on the site.',
     parameters: compliant
       ? (CompliantPerformanceParamsSchema as z.ZodType<PerformanceParams>)
@@ -158,7 +158,11 @@ export function registerPerformanceTool(
       );
       return response;
     },
-    format: async (response, params, { token, sessionId, uiEnabled }) => {
+    format: async (
+      response,
+      params,
+      { token, sessionId, uiEnabled, artifactDelivery },
+    ) => {
       const blocks: Content[] = [];
       const data = response.data ?? {};
       const categories = (data.categories ?? {}) as Record<
@@ -238,9 +242,10 @@ export function registerPerformanceTool(
               transport: config.transport,
               mcpBaseUrl: config.mcpBaseUrl,
               token,
+              artifactDelivery,
             }) +
             '\nFiles expire after 15 minutes or when the MCP session ends; save a copy if needed. ' +
-            'For HTTP, download to disk first using the save command above. ' +
+            'Follow the delivery instructions above to download to disk first. ' +
             'Inspect only the fields needed for your task with jq, for example:\n' +
             'jq \'.audits["first-contentful-paint"] | {score, displayValue, numericValue}\' <saved-report-path>\n' +
             'Do not read or paste the entire JSON report into the conversation.',
@@ -282,10 +287,7 @@ export function registerPerformanceTool(
       ...definition,
       description: compliant
         ? definition.description
-        : definition.description +
-          ' In clients with inline widgets, returns a pending audit reference immediately; ' +
-          'the widget runs the audit and displays results. Do not repeat or poll the audit. ' +
-          'Use browserless_performance_result for follow-up analysis of a completed audit.',
+        : `${definition.description} ${PERFORMANCE_WIDGET_NOTE}`,
       run: async (ctx) => {
         if (!ctx.uiEnabled) return definition.run(ctx);
         const url = new URL(ctx.params.url);
@@ -295,7 +297,15 @@ export function registerPerformanceTool(
         url.hash = '';
         return {
           kind: 'performance-pending',
-          auditRef: audits.prepare(ctx.params, ctx.viewOwner),
+          auditRef: audits.start(
+            ctx.params,
+            ctx.viewOwner,
+            async (params, signal) => {
+              const response = await definition.run({ ...ctx, params, signal });
+              const result = await definition.format(response, params, ctx);
+              return Array.isArray(result) ? { content: result } : result;
+            },
+          ),
           requestTimeoutMs: Math.min(
             PERFORMANCE_AUDIT_TTL_MS,
             ((ctx.params.timeout ?? config.requestTimeout) + 5000) *
@@ -332,35 +342,13 @@ export function registerPerformanceTool(
   );
   const reference = z.object({ auditRef: z.uuid() });
   defineTool(server, config, analytics, {
-    name: 'browserless_performance_run',
-    description: PERFORMANCE_RUN_DESCRIPTION,
-    collectPrompt: false,
-    parameters: reference,
-    annotations: definition.annotations,
-    _meta: { ui: { visibility: ['app'] } },
-    profileNotFoundMessage: definition.profileNotFoundMessage,
-    run: (ctx) =>
-      audits.run(
-        ctx.params.auditRef,
-        ctx.viewOwner,
-        ctx.signal,
-        async (params, signal) => {
-          const response = await definition.run({ ...ctx, params, signal });
-          const result = await definition.format(response, params, {
-            ...ctx,
-            uiEnabled: true,
-          });
-          return Array.isArray(result) ? { content: result } : result;
-        },
-      ),
-    format: (result) => result,
-  });
-  defineTool(server, config, analytics, {
     name: 'browserless_performance_result',
     description: PERFORMANCE_RESULT_DESCRIPTION,
     collectPrompt: false,
+    profileNotFoundMessage: definition.profileNotFoundMessage,
     parameters: reference,
     annotations: {
+      title: 'Browserless Lighthouse Audit Result',
       readOnlyHint: true,
       destructiveHint: false,
       openWorldHint: false,
