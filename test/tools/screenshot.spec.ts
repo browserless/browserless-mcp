@@ -7,8 +7,10 @@ import sinon from 'sinon';
 import type { z } from 'zod';
 import type { McpConfig } from '../../src/@types/types.js';
 import { getConfig } from '../../src/config.js';
+import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { fileLinks } from '../../src/lib/view-store.js';
 import { registerSurface } from '../../src/tools/register.js';
+import { registerScreenshotTool } from '../../src/tools/screenshot.js';
 
 const url = 'https://example.com';
 const token = 'screenshot-test-token';
@@ -283,5 +285,75 @@ describe('browserless_screenshot tool', () => {
   it('refuses a file over the transfer limit', async () => {
     respond(png(100, 50, 50 * 1024 * 1024 + 1));
     await assert.rejects(register().call(), /over the 50 MB limit/);
+  });
+
+  it('attaches a small image without a link when the server has no public address', async () => {
+    const put = sinon.spy(fileLinks, 'put');
+    respond(png());
+    const { content } = await register({
+      mcpBaseUrl: 'http://example.com',
+    }).call();
+    assert.deepEqual(
+      content.map((block) => block.type),
+      ['text', 'resource'],
+    );
+    assert.doesNotMatch(content[0].text!, /\/files\//);
+    assert.equal(put.callCount, 0);
+  });
+
+  it('reports an upstream 400 as a tool error', async () => {
+    respond(
+      'One of "url" or "html" properties are required.',
+      'text/plain',
+      400,
+    );
+    await assert.rejects(register().call(), {
+      name: 'UserError',
+      message: /Screenshot failed \(status 400\)/,
+    });
+  });
+
+  it('stores nothing when the upstream fails with a server error', async () => {
+    const put = sinon.spy(fileLinks, 'put');
+    respond('Internal error', 'text/plain', 500);
+    await assert.rejects(register().call());
+    assert.equal(put.callCount, 0);
+  });
+
+  it('keeps the token out of the tool analytics properties', async () => {
+    respond(png());
+    const server = new FastMCP({ name: 'test', version: '1.0.0' });
+    const addTool = sinon.spy(server, 'addTool');
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    registerScreenshotTool(
+      server,
+      {
+        ...getConfig(),
+        transport: 'httpStream',
+        browserlessToken: token,
+        browserlessApiUrl: 'https://api.example.com',
+        mcpBaseUrl: 'https://mcp.example',
+        maxRetries: 0,
+      },
+      analytics,
+    );
+    const tool = addTool.firstCall.args[0];
+    await tool.execute((tool.parameters as z.ZodType).parse({ url }), {
+      reportProgress: async () => {},
+    } as never);
+    const props = fire.firstCall.args[2] as Record<string, unknown>;
+    assert.equal(props.url, url);
+    assert.ok(!JSON.stringify(props).includes(token));
+  });
+
+  it('builds a safe file name from any host name', async () => {
+    respond(png());
+    const { content } = await register().call({ url: 'http://[::1]:8080/a' });
+    const name = content[1].resource!.uri.slice(
+      'browserless://screenshot/'.length,
+    );
+    assert.match(name, /^[A-Za-z0-9._-]+\.png$/);
+    assert.equal(fileLinks.get(cap.exec(content[0].text!)![1])?.filename, name);
   });
 });

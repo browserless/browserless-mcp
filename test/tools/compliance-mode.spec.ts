@@ -376,6 +376,55 @@ describe('compliance mode — compliant tool surface', () => {
     await fileLinks.clear();
   });
 
+  it('browserless_screenshot replies on the connector with the text first and the image second', async () => {
+    const png = Buffer.alloc(64);
+    Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(png);
+    png.writeUInt32BE(100, 16);
+    png.writeUInt32BE(50, 20);
+    sinon
+      .stub(globalThis, 'fetch')
+      .resolves(
+        new Response(png, { headers: { 'Content-Type': 'image/png' } }),
+      );
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerSurface(server, {
+      ...baseConfig,
+      complianceMode: true,
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example',
+    });
+    const tool = spy
+      .getCalls()
+      .map((c) => c.args[0] as unknown as CapturedTool)
+      .find((t) => t.name === 'browserless_screenshot')!;
+    const result = (await tool.execute(
+      tool.parameters.parse({ url: 'https://example.com' }),
+      {
+        reportProgress: sinon.stub().resolves(),
+        log: {
+          debug: sinon.stub(),
+          info: sinon.stub(),
+          warn: sinon.stub(),
+          error: sinon.stub(),
+        },
+        sessionId: 'screenshot-connector-reply',
+      },
+    )) as { content: Content[] };
+    expect(result.content.map((block) => block.type)).to.deep.equal([
+      'text',
+      'resource',
+    ]);
+    const [text, image] = result.content;
+    expect(text.type === 'text' && text.text).to.match(
+      /https:\/\/mcp\.example\/mcp\/connector\/files\/[A-Za-z0-9_-]{43}/,
+    );
+    expect(image.type === 'resource' && image.resource.mimeType).to.equal(
+      'image/png',
+    );
+    await fileLinks.clear();
+  });
+
   it('browserless_read_page is connector-only', () => {
     for (const transport of ['stdio', 'httpStream'] as const) {
       expect(captureTools(true, transport).byName.has('browserless_read_page'))
