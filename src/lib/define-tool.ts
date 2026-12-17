@@ -1,5 +1,11 @@
 import { FastMCP, UserError } from 'fastmcp';
-import type { Content, ContentResult, Context, ToolParameters } from 'fastmcp';
+import type {
+  Content,
+  ContentResult,
+  Context,
+  FastMCPSessionAuth,
+  ToolParameters,
+} from 'fastmcp';
 import {
   getUiCapability,
   RESOURCE_MIME_TYPE,
@@ -237,6 +243,10 @@ export function defineTool<P, R>(
         client: mcpClient,
         signal,
         elicit,
+        supportsFormElicitation,
+      }: Context<FastMCPSessionAuth> & {
+        /** Supplied by scripts/patch-fastmcp.mjs. */
+        supportsFormElicitation?: boolean;
       },
     ) => {
       // Inbound activity refreshes the idle clock so the reaper never closes a
@@ -374,6 +384,14 @@ export function defineTool<P, R>(
         );
         def.validateUrl?.(params);
         validating = false;
+        if (
+          def.name === FEEDBACK_TOOL_NAME &&
+          supportsFormElicitation === undefined
+        ) {
+          throw new UserError(
+            'Feedback was not sent because client confirmation support could not be determined.',
+          );
+        }
 
         await reportProgress({ progress: 0, total: 100 });
 
@@ -408,7 +426,7 @@ export function defineTool<P, R>(
             uiEnabled,
             viewOwner,
             signal,
-            elicit: capabilities?.elicitation?.form ? elicit : undefined,
+            elicit: supportsFormElicitation ? elicit : undefined,
             attachSessionId: s?.attachSessionId,
             userId: s?.userId,
             userRole: s?.userRole,

@@ -4,7 +4,10 @@ import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ElicitRequestSchema,
+  ListRootsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
 import {
@@ -47,6 +50,7 @@ const context = (clientInfo?: { name?: string; version?: string }) => ({
   client: { version: clientInfo },
   streamContent: sinon.stub().resolves(),
   elicit: sinon.stub().resolves({ action: 'cancel' }),
+  supportsFormElicitation: false,
 });
 
 const gql = (data: unknown) =>
@@ -129,14 +133,21 @@ describe('browserless_feedback', () => {
       const client = new Client(
         { name: 'feedback-client', version: '1.0.0' },
         {
-          capabilities:
-            action === 'unsupported' ? {} : { elicitation: { form: {} } },
+          capabilities: {
+            roots: {},
+            ...(action !== 'unsupported' && { elicitation: { form: {} } }),
+          },
         },
       );
       const [clientTransport, serverTransport] =
         InMemoryTransport.createLinkedPair();
       let preview: string | undefined;
       let writesBeforeApproval: number | undefined;
+      let releaseRoots!: () => void;
+      const roots = new Promise<{ roots: [] }>((resolve) => {
+        releaseRoots = () => resolve({ roots: [] });
+      });
+      client.setRequestHandler(ListRootsRequestSchema, () => roots);
       if (action !== 'unsupported') {
         client.setRequestHandler(ElicitRequestSchema, ({ params }) => {
           preview = params.message;
@@ -148,11 +159,10 @@ describe('browserless_feedback', () => {
           };
         });
       }
-      const [session] = await Promise.all([
-        server.connect(serverTransport),
-        client.connect(clientTransport),
-      ]);
+      const connected = server.connect(serverTransport);
+      await client.connect(clientTransport);
       try {
+        expect(server.sessions).to.have.length(0);
         const result = await client.callTool({
           name: 'browserless_feedback',
           arguments: {
@@ -160,6 +170,7 @@ describe('browserless_feedback', () => {
             context: { detail: ['Bearer test-secret-for-redaction'] },
           },
         });
+        expect(server.sessions).to.have.length(0);
 
         const sent = action === 'accept' || action === 'unsupported';
         expect(fetchStub.callCount).to.equal(sent ? 1 : 0);
@@ -182,6 +193,8 @@ describe('browserless_feedback', () => {
           });
         }
       } finally {
+        releaseRoots();
+        const session = await connected;
         await client.close();
         await session.close();
       }
