@@ -253,9 +253,11 @@ export function defineTool<P, R>(
         .find((candidate) => candidate.sessionId === sessionId)
         ?.server.getClientCapabilities();
       const uiEnabled =
-        getUiCapability(capabilities)?.mimeTypes?.includes(
-          RESOURCE_MIME_TYPE,
-        ) === true;
+        // ext-apps types capabilities with the v2 SDK; the v1 shape is the
+        // same protocol object.
+        getUiCapability(
+          capabilities as Parameters<typeof getUiCapability>[0],
+        )?.mimeTypes?.includes(RESOURCE_MIME_TYPE) === true;
       const mcpSource = resolveMcpSource(
         s,
         mcpClient?.version,
