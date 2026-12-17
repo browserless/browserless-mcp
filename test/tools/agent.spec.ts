@@ -4907,6 +4907,24 @@ describe('browserless_agent integration binding guard', () => {
     expect(fetchStub.called).to.equal(false);
   });
 
+  it('does not reject browserless_skill dropped after close', async () => {
+    sinon.stub(globalThis, 'fetch').rejects(new Error('down'));
+    const execute = getAgentExecute('http://127.0.0.1:1');
+
+    let message = '';
+    try {
+      await execute(
+        {
+          commands: [{ method: 'close' }, { method: 'browserless_skill' }],
+        },
+        { ...mockContext, sessionId: 'skill-after-close' },
+      );
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).not.to.include('is a separate tool');
+  });
+
   it('rejects an unsafe secret-capture batch before opening a WebSocket', async () => {
     const srv = await makeRespondingServer(() => ({}));
     try {

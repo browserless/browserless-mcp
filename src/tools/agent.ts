@@ -1557,7 +1557,14 @@ export const runAgentCommands = async (
     );
   }
 
-  if (commands.some((c) => c.method === 'browserless_skill')) {
+  const closeAt = commands.findIndex((c) => c.method === 'close');
+  // Commands after `close` are dropped by the batch loop, so only those
+  // before it can misfire.
+  if (
+    commands
+      .slice(0, closeAt === -1 ? undefined : closeAt)
+      .some((c) => c.method === 'browserless_skill')
+  ) {
     lastCategory = 'INVALID_PARAMS';
     lastFailure = validationFailure;
     sendAnalytics(false);
