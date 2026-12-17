@@ -326,9 +326,16 @@ describe('browserless_smartscraper tool', () => {
     expect(SmartScraperParamsSchema.shape.formats.description).to.include(
       '6,400 input tokens plus 1 unit per 800 output tokens',
     );
-    expect(
-      SmartScraperParamsSchema.shape.onlyMainContent.description,
-    ).to.include('own default is true');
+    for (const text of [
+      'own default is true',
+      'Readability',
+      'pagination',
+      'login links',
+    ]) {
+      expect(
+        SmartScraperParamsSchema.shape.onlyMainContent.description,
+      ).to.include(text);
+    }
   });
 
   it('leads with JSON without HTML and forwards options without analytics exposure', async () => {

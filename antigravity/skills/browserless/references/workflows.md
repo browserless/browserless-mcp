@@ -10,8 +10,7 @@ Use `browserless_smartscraper` with:
 ```json
 {
   "url": "https://example.com",
-  "formats": ["markdown"],
-  "onlyMainContent": true
+  "formats": ["markdown"]
 }
 ```
 
