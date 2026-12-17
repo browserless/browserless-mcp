@@ -12,6 +12,7 @@ describe('operator log transport', () => {
     delete process.env.OTEL_ENABLED;
     delete process.env.OTEL_SDK_DISABLED;
     delete process.env.TRANSPORT;
+    delete process.env.MCP_COMPLIANCE_MODE;
   });
   afterEach(() => {
     process.env = previous;
@@ -52,6 +53,24 @@ describe('operator log transport', () => {
         { key: 'text', value: { stringValue: 'test' } },
         { key: 'event.name', value: { stringValue: 'request-test' } },
       ]);
+    }
+  });
+
+  it('labels both surfaces on direct logs', async () => {
+    const fetcher = sinon
+      .stub(globalThis, 'fetch')
+      .resolves(new Response(null));
+    process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT =
+      'http://127.0.0.1:9/explicit';
+    for (const surface of ['full', 'connector']) {
+      if (surface === 'connector') process.env.MCP_COMPLIANCE_MODE = 'true';
+      await record();
+      const { resource } = JSON.parse(fetcher.lastCall.args[1]!.body as string)
+        .resourceLogs[0];
+      expect(resource.attributes).to.deep.include({
+        key: 'browserless.mcp.surface',
+        value: { stringValue: surface },
+      });
     }
   });
 

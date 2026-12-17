@@ -1,3 +1,5 @@
+import { parseComplianceMode } from '../config.js';
+
 export type LogSeverity = 'INFO' | 'WARN' | 'ERROR';
 export type LogAttributes = Record<string, string | number | boolean>;
 
@@ -55,6 +57,16 @@ export const exportLogRecord = async ({
                 {
                   key: 'service.name',
                   value: { stringValue: 'browserless-mcp' },
+                },
+                {
+                  key: 'browserless.mcp.surface',
+                  value: {
+                    stringValue: parseComplianceMode(
+                      process.env.MCP_COMPLIANCE_MODE,
+                    )
+                      ? 'connector'
+                      : 'full',
+                  },
                 },
               ],
             },

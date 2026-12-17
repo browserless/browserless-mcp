@@ -151,6 +151,8 @@ describe('smartscraper screenshot media view over MCP', () => {
       });
       assert.equal(content[1].type, 'text');
       assert.match(content[1].text, /browserless_show/);
+      assert.doesNotMatch(content[1].text, /Untrusted source content/);
+      assert.match(content[2].text, /^Untrusted source content/);
       const viewRef = viewRefIn(content[1]);
       assert.ok(viewRef);
 
