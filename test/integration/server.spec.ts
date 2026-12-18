@@ -249,6 +249,9 @@ describe('MCP Server Integration', () => {
       expect(await skillDescription(clients[0])).not.to.include(
         '**shadow-dom**',
       );
+      expect(await skillDescription(clients[2])).not.to.include(
+        '**shadow-dom**',
+      );
       expect(await skillDescription(clients[3])).to.include('**shadow-dom**');
       expect(
         await clients[0].callTool({

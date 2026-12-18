@@ -1061,9 +1061,13 @@ export function registerAgentTools(
       describeForSession: async (session) => {
         const token = session?.token ?? config.browserlessToken;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
-        return token && (await discover(apiUrl, token)).basic
-          ? SKILL_TOOL_DESCRIPTION.replace(/^- \*\*shadow-dom\*\*[^\n]*\n/m, '')
-          : SKILL_TOOL_DESCRIPTION;
+        const target = token ? await discover(apiUrl, token) : undefined;
+        return target?.manifest && !target.basic
+          ? SKILL_TOOL_DESCRIPTION
+          : SKILL_TOOL_DESCRIPTION.replace(
+              /^- \*\*shadow-dom\*\*[^\n]*\n/m,
+              '',
+            );
       },
     }),
     parameters: compliant
@@ -2186,7 +2190,13 @@ export const runAgentCommands = async (
           prefix,
           message: err.message,
           suggestion,
-          recovery: captureBlockedSuggestion ?? classified.recovery,
+          recovery:
+            captureBlockedSuggestion ??
+            (basicTarget &&
+            classified.category === 'SELECTOR_MISS' &&
+            cmd.method !== 'waitForSelector'
+              ? 'Take a fresh snapshot and choose a selector from the current page.'
+              : classified.recovery),
           snapshotText: errorPage?.text,
         });
 
