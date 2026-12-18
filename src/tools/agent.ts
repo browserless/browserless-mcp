@@ -1047,6 +1047,8 @@ export const AGENT_RUN_OPTIONS: AgentRunOptions = {
 };
 
 const basicSkills = new Set<string>(['modals', 'dynamic-content', 'tabs']);
+const unsupportedAgentOptions = (options: string[]) =>
+  `The connected agent endpoint does not support: ${options.join(', ')}. Remove these options and retry.`;
 
 export function registerAgentTools(
   server: FastMCP,
@@ -1134,6 +1136,10 @@ export function registerAgentTools(
         (params.site !== undefined || !basicSkills.has(id)) &&
         (await discover(apiUrl, token)).basic
       ) {
+        if (params.site !== undefined)
+          throw new UserError(
+            'Site recipes are not available on this endpoint.',
+          );
         throw new UserError(`Skill "${id}" is not available on this endpoint.`);
       }
       // Compliant: no `site` recipes; only allowlisted in-house skills. The enum
@@ -1265,6 +1271,40 @@ export function registerAgentTools(
     // below, and the compliant surface adds its method/key guards.
     // Cast: Zod's generic is invariant, so the ternary needs it. AgentToolParams
     // supertypes both schemas; run()'s re-validation + compliance spec are the real guards.
+    ...(!compliant &&
+      discoverOnCall && {
+        checkRawArguments: async (args, session) => {
+          const options = [
+            'proxy',
+            'profile',
+            'createProfile',
+            'integrationId',
+            'allowedDomains',
+            'record',
+            'os',
+            ...PERSONA_FIELDS,
+            'humanlike',
+          ].filter(
+            (name) =>
+              Object.hasOwn(args, name) &&
+              !(
+                (name === 'humanlike' || name === 'record') &&
+                args[name] === false
+              ),
+          );
+          if (!options.length) return undefined;
+          if (
+            !(
+              await discover(
+                session?.apiUrl ?? config.browserlessApiUrl,
+                session?.token ?? config.browserlessToken,
+              )
+            ).basic
+          )
+            return undefined;
+          return unsupportedAgentOptions(options);
+        },
+      }),
     parameters: (compliant
       ? CompliantAgentToolParamsSchema
       : AgentToolParamsSchema) as z.ZodType<AgentToolParams>,
@@ -1530,9 +1570,7 @@ export const runAgentCommands = async (
       ...(params.humanlike === true ? ['humanlike'] : []),
     ];
     if (unsupported.length) {
-      throw new UserError(
-        `The connected agent endpoint does not support: ${unsupported.join(', ')}. Remove these options and retry.`,
-      );
+      throw new UserError(unsupportedAgentOptions(unsupported));
     }
   }
   // Spoofed desktop OS for the agent's stealth fingerprint. Defaults to

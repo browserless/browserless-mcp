@@ -1,6 +1,6 @@
 export const SERVER_INSTRUCTIONS = `Browserless MCP: browsers for scraping, automation and agent tasks.
 Interactive work: browserless_agent (look at the page before you select anything); recipes and skills: browserless_skill.
-Before the first \`goto\` on any site, call the separate browserless_skill tool with \`{ site: host }\` (it is a tool, not a browserless_agent command).
+If the browserless_skill schema accepts \`site\`, call that separate tool with \`{ site: host }\` before the first \`goto\` on a site.
 Use only features described for the connected target. If the task needs sign-in and the agent guidance supports saved profiles, call browserless_profiles first and pass a matching profile's name as \`profile\`.
 When an inline widget is shown, let it present the data. Do not recreate its charts, gauges, or tables in chat. Keep your reply to a brief acknowledgement unless the user asks for analysis, comparison, or specific values. Without a widget, answer normally from the tool output.
 If the task needs sign-in, the agent supports saved profiles, and no profile matches the site, load the \`profile-import\` skill before offering an import on the user's own machine.

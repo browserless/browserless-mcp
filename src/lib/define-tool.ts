@@ -124,6 +124,10 @@ export interface ToolDefinition<P, R> {
   surfaceForSession?: (
     session?: BrowserlessSession,
   ) => Promise<false | { inputSchema: object } | undefined>;
+  checkRawArguments?: (
+    args: Record<string, unknown>,
+    session?: BrowserlessSession,
+  ) => Promise<string | undefined>;
   parameters: ZodType<P>;
   outputSchema?: ToolParameters;
   annotations?: ToolAnnotations;
@@ -232,6 +236,9 @@ export function defineTool<P, R>(
       : {}),
     ...(def.surfaceForSession
       ? { surfaceForSession: def.surfaceForSession }
+      : {}),
+    ...(def.checkRawArguments
+      ? { checkRawArguments: def.checkRawArguments }
       : {}),
     parameters,
     ...(def.outputSchema ? { outputSchema: def.outputSchema } : {}),

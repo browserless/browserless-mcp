@@ -324,6 +324,34 @@ describe('MCP Server Integration', () => {
         '**shadow-dom**',
       );
       expect(await skillDescription(clients[3])).to.include('**shadow-dom**');
+      expect(clients[0].getInstructions()).to.include(
+        'If the browserless_skill schema accepts `site`',
+      );
+      for (const args of [
+        { site: 'amazon.com' },
+        { id: 'tabs', site: 'amazon.com' },
+      ]) {
+        const result = await clients[0].callTool({
+          name: 'browserless_skill',
+          arguments: args,
+        });
+        expect(result.isError).to.equal(true);
+        expect(JSON.stringify(result.content)).to.include(
+          'Site recipes are not available on this endpoint.',
+        );
+      }
+      const wrongTypes = { proxy: 'residential', record: 'true' };
+      const basicRejection = await callOss(wrongTypes);
+      expect(JSON.stringify(basicRejection.content)).to.include(
+        'does not support: proxy, record.',
+      );
+      const fullRejection = await clients[3].callTool({
+        name: 'browserless_agent',
+        arguments: { commands: [{ method: 'snapshot' }], ...wrongTypes },
+      });
+      expect(JSON.stringify(fullRejection.content)).to.include(
+        'parameter validation failed',
+      );
       expect(
         await clients[0].callTool({
           name: 'browserless_skill',

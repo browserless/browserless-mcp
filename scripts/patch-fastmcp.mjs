@@ -126,6 +126,15 @@ patch({
   to: 'tools: await describe(cachedToolsList)',
 });
 
+patch({
+  name: 'authenticated raw tool argument check',
+  dist: dirname(fastmcpEntry),
+  files: toolListFiles,
+  required: false,
+  from: '        let args = void 0;',
+  to: '        const argumentError = await tool.checkRawArguments?.(request.params.arguments ?? {}, this.#auth);\n        if (argumentError) return { content: [{ type: "text", text: argumentError }], isError: true };\n        let args = void 0;',
+});
+
 // FastMCP does not expose mcp-proxy's option to disable the legacy transport.
 // Set it explicitly for both stateful and stateless HTTP servers.
 patch({
