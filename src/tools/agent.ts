@@ -99,6 +99,7 @@ import {
 import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
+  CONTENT_TRUST_RULE,
   SELF_CHECK_DIRECTIVE,
   SKILL_TOOL_DESCRIPTION,
   fileTransferModeNote,
@@ -1184,6 +1185,7 @@ export function registerAgentTools(
       : '');
   const baseDescription =
     'Execute browser commands on the connected Browserless target. Ground selectors in observed page content and read the result after navigation or a page-changing action. Use keepSessionAlive and the returned sessionId to continue a multi-step task. Close the browser when finished.' +
+    `\n\n${CONTENT_TRUST_RULE}` +
     SELF_CHECK_DIRECTIVE;
 
   defineTool<AgentToolParams, Content[]>(server, config, analytics, {

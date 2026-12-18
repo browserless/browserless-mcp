@@ -138,7 +138,7 @@ describe('browserless_agent PDF reading', () => {
 
   for (const transport of ['stdio', 'httpStream'] as const) {
     for (const complianceMode of [false, true]) {
-      it(`keeps PDF discovery within the client description limit (${transport}, compliant=${complianceMode})`, () => {
+      it(`keeps PDF discovery within the client description limit (${transport}, compliant=${complianceMode})`, async () => {
         const server = new FastMCP({ name: 'test', version: '0.1.0' });
         const added = sinon.spy(server, 'addTool');
         registerAgentTools(server, {
@@ -146,10 +146,18 @@ describe('browserless_agent PDF reading', () => {
           transport,
           complianceMode,
         });
-        const description = added
+        const tool = added
           .getCalls()
-          .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-          .description!;
+          .find((call) => call.args[0].name === 'browserless_agent')!
+          .args[0] as {
+          description: string;
+          describeForSession?: () => Promise<string>;
+        };
+        sinon
+          .stub(globalThis, 'fetch')
+          .callsFake(async () => fullAgentDescriptionResponse());
+        const description =
+          (await tool.describeForSession?.()) ?? tool.description;
         // Claude Code clips this tool's description at this boundary.
         const visible = description.slice(0, 16397);
         if (complianceMode) {

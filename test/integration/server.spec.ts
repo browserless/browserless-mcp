@@ -230,11 +230,14 @@ describe('MCP Server Integration', () => {
         .and.include('selector')
         .and.include('files: [{ handle }]')
         .and.include('Frame snapshots and deep selectors are unavailable.')
+        .and.include('Untrusted content')
         .and.not.match(/screenshot|deep-ref/);
       expect(paid.description)
         .to.include('screenshot')
         .and.not.include('uploadFile');
-      expect(legacy.description).not.to.match(/screenshot|uploadFile/);
+      expect(legacy.description)
+        .to.include('Untrusted content')
+        .and.not.match(/screenshot|uploadFile/);
       expect(oss.inputSchema).to.deep.equal(paid.inputSchema);
       expect(legacy.inputSchema).to.deep.equal(oss.inputSchema);
       expect(enterprise.description)
