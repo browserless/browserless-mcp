@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { defineTool, type ToolRunContext } from '../lib/define-tool.js';
 import { LIVE_URL_URI, liveURLView } from '../lib/live-url-view.js';
 import { getActiveSessionByHandle } from '../lib/agent-client.js';
+import { agentCapabilities } from '../lib/agent-capabilities.js';
 import { prepareHandoff, findHandoff, readHandoff } from '../lib/handoff.js';
 import { VIEW_UNAVAILABLE } from '../lib/view-store.js';
 import { isCompliant } from './compliance.js';
@@ -15,6 +16,7 @@ import {
 import type { AnalyticsHelper } from '../lib/analytics.js';
 import type {
   BrowserPages,
+  BrowserlessSession,
   LiveURLCreated,
   LiveURLState,
   McpConfig,
@@ -156,6 +158,24 @@ export function registerLiveURLTool(
   analytics?: AnalyticsHelper,
 ): void {
   const inline = !isCompliant(config) && config.transport === 'httpStream';
+  const unavailable = async (apiUrl: string, token?: string) =>
+    (await agentCapabilities(config, apiUrl, token))?.capabilities[
+      'rest-live-viewer'
+    ]?.available === false;
+  const surfaceForSession = async (session?: BrowserlessSession) =>
+    (await unavailable(
+      session?.apiUrl ?? config.browserlessApiUrl,
+      session?.token ?? config.browserlessToken,
+    ))
+      ? (false as const)
+      : undefined;
+  const checkAvailability = async ({
+    apiUrl,
+    token,
+  }: Pick<ToolRunContext<unknown>, 'apiUrl' | 'token'>) => {
+    if (await unavailable(apiUrl, token))
+      throw new UserError('Live viewer is not available on this endpoint.');
+  };
   defineTool<
     z.infer<typeof LiveURLParamsSchema>,
     | LiveURLCreated
@@ -166,6 +186,7 @@ export function registerLiveURLTool(
     | ContentResult
   >(server, config, analytics, {
     name: 'browserless_live_url',
+    surfaceForSession,
     description:
       'Create, inspect, or close a live viewer link for an existing browser through REST, without an agent connection. ' +
       'Returns JSON without opening a widget. Direct create does not pause automation. ' +
@@ -195,6 +216,7 @@ export function registerLiveURLTool(
       openWorldHint: true,
     },
     run: async (ctx) => {
+      await checkAvailability(ctx);
       const { client, params, token, apiUrl, userId, viewOwner, uiEnabled } =
         ctx;
       if (params.action === 'handoff') {
@@ -281,6 +303,7 @@ export function registerLiveURLTool(
   if (inline)
     defineTool(server, config, analytics, {
       name: 'browserless_create_live_url',
+      surfaceForSession,
       description:
         'Create a live viewer for an existing browser and display it inline in MCP Apps clients. Other clients receive the viewer URL as JSON. ' +
         'Use a running browserId, not an agent sessionId. Defaults: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
@@ -299,7 +322,10 @@ export function registerLiveURLTool(
         idempotentHint: false,
         openWorldHint: true,
       },
-      run: (ctx) => createLiveURL(ctx, config, true),
+      run: async (ctx) => {
+        await checkAvailability(ctx);
+        return createLiveURL(ctx, config, true);
+      },
       format: (result) =>
         'content' in result
           ? result

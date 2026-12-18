@@ -138,7 +138,7 @@ describe('browserless_agent PDF reading', () => {
 
   for (const transport of ['stdio', 'httpStream'] as const) {
     for (const complianceMode of [false, true]) {
-      it(`keeps PDF discovery within the client description limit (${transport}, compliant=${complianceMode})`, () => {
+      it(`keeps PDF discovery within the client description limit (${transport}, compliant=${complianceMode})`, async () => {
         const server = new FastMCP({ name: 'test', version: '0.1.0' });
         const added = sinon.spy(server, 'addTool');
         registerAgentTools(server, {
@@ -146,10 +146,18 @@ describe('browserless_agent PDF reading', () => {
           transport,
           complianceMode,
         });
-        const description = added
+        const tool = added
           .getCalls()
-          .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-          .description!;
+          .find((call) => call.args[0].name === 'browserless_agent')!
+          .args[0] as {
+          description: string;
+          describeForSession?: () => Promise<string>;
+        };
+        sinon
+          .stub(globalThis, 'fetch')
+          .callsFake(async () => fullAgentDescriptionResponse());
+        const description =
+          (await tool.describeForSession?.()) ?? tool.description;
         // Claude Code clips this tool's description at this boundary.
         const visible = description.slice(0, 16397);
         if (complianceMode) {
@@ -203,6 +211,9 @@ describe('browserless_agent PDF reading', () => {
     'readPdf',
     'text',
     'html',
+    'markdown',
+    'title',
+    'url',
     'evaluate',
     'snapshot',
     'getTabs',
@@ -8025,6 +8036,15 @@ describe('browserless_agent skill outcome forwarding', () => {
   });
 });
 
+const fullAgentDescriptionResponse = () =>
+  new Response(
+    JSON.stringify({
+      version: 1,
+      route: '/chromium/agent',
+      capabilities: { 'full-agent-guidance': { available: true } },
+    }),
+  );
+
 describe('browserless_agent media description', () => {
   afterEach(() => sinon.restore());
 
@@ -8051,17 +8071,24 @@ describe('browserless_agent media description', () => {
       false,
     ],
   ] as const) {
-    it(`advertises media viewing only when available: ${name}`, () => {
+    it(`advertises media viewing only when available: ${name}`, async () => {
       const server = new FastMCP({
         name: 'description-test',
         version: '1.0.0',
       });
       const added = sinon.spy(server, 'addTool');
       registerAgentTools(server, { ...mockConfig, ...config });
-      const description = added
+      const tool = added
         .getCalls()
-        .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-        .description;
+        .find((call) => call.args[0].name === 'browserless_agent')!.args[0] as {
+        description?: string;
+        describeForSession?: () => Promise<string>;
+      };
+      sinon
+        .stub(globalThis, 'fetch')
+        .callsFake(async () => fullAgentDescriptionResponse());
+      const description =
+        (await tool.describeForSession?.()) ?? tool.description;
       expect(description?.includes('Media-producing calls')).to.equal(expected);
       expect(description).not.to.include('one command batch for one gallery');
     });
@@ -8076,17 +8103,24 @@ describe('browserless_agent handoff description', () => {
     ['stdio', false, false],
     ['httpStream', true, false],
   ] as const) {
-    it(`scopes the external handoff advice: ${transport}, compliance ${complianceMode}`, () => {
+    it(`scopes the external handoff advice: ${transport}, compliance ${complianceMode}`, async () => {
       const server = new FastMCP({
         name: 'description-test',
         version: '1.0.0',
       });
       const added = sinon.spy(server, 'addTool');
       registerAgentTools(server, { ...mockConfig, transport, complianceMode });
-      const description = added
+      const tool = added
         .getCalls()
-        .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-        .description;
+        .find((call) => call.args[0].name === 'browserless_agent')!.args[0] as {
+        description?: string;
+        describeForSession?: () => Promise<string>;
+      };
+      sinon
+        .stub(globalThis, 'fetch')
+        .callsFake(async () => fullAgentDescriptionResponse());
+      const description =
+        (await tool.describeForSession?.()) ?? tool.description;
       expect(
         description?.includes(
           'or you cannot tell, do not call handoff (it returns an error there)',

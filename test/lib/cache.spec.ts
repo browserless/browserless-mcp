@@ -82,6 +82,20 @@ describe('ResponseCache', () => {
     expect(cache.size).to.equal(1);
   });
 
+  it('retains new entries at capacity without evicting on updates', () => {
+    const cache = new ResponseCache(60_000, 2);
+    cache.set('first', false);
+    cache.set('second', false);
+    cache.set('second', true);
+    expect(cache.get('first')).to.equal(false);
+
+    cache.set('incoming', true);
+    expect(cache.size).to.equal(2);
+    expect(cache.get('first')).to.be.undefined;
+    expect(cache.get('second')).to.equal(true);
+    expect(cache.get('incoming')).to.equal(true);
+  });
+
   it('sweep removes expired entries automatically', () => {
     const cache = new ResponseCache(1000);
     cache.set('a', 1);

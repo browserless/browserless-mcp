@@ -39,6 +39,7 @@ import {
   preflightAgentCapabilities,
   type ActiveSession,
 } from '../lib/agent-client.js';
+import { agentCapabilities } from '../lib/agent-capabilities.js';
 import type {
   AgentParams,
   ArtifactDelivery,
@@ -79,6 +80,7 @@ import {
 } from '../skills/sites.js';
 import {
   AgentToolParamsSchema,
+  basicAgentInputSchema,
   GenericCommandSchema,
   TypedAgentCommandSchema,
   isTypedAgentMethod,
@@ -96,6 +98,7 @@ import {
 import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
+  CONTENT_TRUST_RULE,
   SELF_CHECK_DIRECTIVE,
   SKILL_TOOL_DESCRIPTION,
   fileTransferModeNote,
@@ -794,10 +797,13 @@ export type AgentToolParams = Omit<AgentParams, 'method' | 'params'> & {
   params?: Record<string, unknown>;
 };
 
-export const closeReminder = (compliant: boolean): string =>
+export const closeReminder = (
+  compliant: boolean,
+  basicTarget = false,
+): string =>
   `This kept-alive browser holds a concurrency slot until closed or reaped when idle. ` +
   `When the task is done or you are giving up, and you have seen the final results, end your last batch with ` +
-  (compliant
+  (compliant || basicTarget
     ? ''
     : '`reportSkillOutcome` (only if you loaded a site recipe; its footer has the exact call), then ') +
   `\`{ "method": "reportOutcome", "params": { "success": <bool> } }\`, then ` +
@@ -960,11 +966,15 @@ const isReportOnly = (commands: Array<{ method: string }>): boolean =>
 
 // Both transports: the minted handle is the only way back, so stdio needs it too —
 // its old process-wide key was what collided concurrent tasks.
-const sessionLine = (session: { handle: string }, compliant: boolean): string =>
+const sessionLine = (
+  session: { handle: string },
+  compliant: boolean,
+  basicTarget = false,
+): string =>
   `sessionId: ${session.handle} — pass this back as \`sessionId\` on your next ` +
   `browserless_agent call to continue this kept-alive browser without repeating ` +
   `\`keepSessionAlive: true\`. New calls without a handle are one-shot by default. ` +
-  closeReminder(compliant);
+  closeReminder(compliant, basicTarget);
 
 export type AgentRunReplies = {
   sessionLine: typeof sessionLine;
@@ -1036,12 +1046,23 @@ export const AGENT_RUN_OPTIONS: AgentRunOptions = {
   closeAfter: 'success',
 };
 
+const basicSkills = new Set<string>(['modals', 'dynamic-content', 'tabs']);
+const unsupportedAgentOptions = (options: string[]) =>
+  `The connected agent endpoint does not support: ${options.join(', ')}. Remove these options and retry.`;
+
 export function registerAgentTools(
   server: FastMCP,
   config: McpConfig,
   analytics?: AnalyticsHelper,
+  discoverOnCall = false,
 ): void {
   const compliant = isCompliant(config);
+  const discover = async (apiUrl: string, token?: string) => {
+    const manifest = await agentCapabilities(config, apiUrl, token);
+    const basic =
+      manifest?.capabilities['enterprise-session-options']?.available === false;
+    return { manifest, basic };
+  };
 
   // Compliant: drop circumvention/autologin recipes from the enum + omit the
   // `site` lookup (arbitrary recipes can prescribe proxy/evaluate/login) — vetted skills only.
@@ -1069,6 +1090,36 @@ export function registerAgentTools(
     description: compliant
       ? COMPLIANT_SKILL_TOOL_DESCRIPTION
       : SKILL_TOOL_DESCRIPTION,
+    ...(!compliant && {
+      surfaceForSession: async (session) =>
+        (
+          await discover(
+            session?.apiUrl ?? config.browserlessApiUrl,
+            session?.token ?? config.browserlessToken,
+          )
+        ).basic
+          ? {
+              inputSchema: z.toJSONSchema(
+                z.strictObject({ id: z.enum([...basicSkills]) }),
+                { target: 'draft-7', io: 'input' },
+              ),
+            }
+          : undefined,
+      describeForSession: async (session) => {
+        const token = session?.token ?? config.browserlessToken;
+        const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
+        const target = token ? await discover(apiUrl, token) : undefined;
+        if (target?.basic) {
+          return `Load a Browserless agent skill by id: ${[...basicSkills].join(', ')}.`;
+        }
+        return target?.manifest && !target.basic
+          ? SKILL_TOOL_DESCRIPTION
+          : SKILL_TOOL_DESCRIPTION.replace(
+              /^- \*\*shadow-dom\*\*[^\n]*\n/m,
+              '',
+            );
+      },
+    }),
     parameters: compliant
       ? (compliantSkillParamsSchema as z.ZodType<SkillToolParams>)
       : SkillToolParamsSchema,
@@ -1080,6 +1131,17 @@ export function registerAgentTools(
     },
     run: async ({ params, analytics, mcpSource, token, apiUrl, sessionId }) => {
       const id = params.id ?? '';
+      if (
+        !compliant &&
+        (params.site !== undefined || !basicSkills.has(id)) &&
+        (await discover(apiUrl, token)).basic
+      ) {
+        if (params.site !== undefined)
+          throw new UserError(
+            'Site recipes are not available on this endpoint.',
+          );
+        throw new UserError(`Skill "${id}" is not available on this endpoint.`);
+      }
       // Compliant: no `site` recipes; only allowlisted in-house skills. The enum
       // already blocks other ids — this guard is defense-in-depth for a bypass.
       if (compliant && !COMPLIANT_SKILLS.has(id as SkillId)) {
@@ -1129,22 +1191,79 @@ export function registerAgentTools(
     },
   });
 
+  const fullDescription =
+    AGENT_SYSTEM_PROMPT +
+    fileTransferModeNote(config.transport, config.mcpBaseUrl) +
+    SELF_CHECK_DIRECTIVE +
+    sessionContinuityNote(config.transport) +
+    (config.transport === 'httpStream'
+      ? ' When blocked by a step requiring human input, stop browser actions and keep the existing session open. If your client renders MCP Apps widgets (inline viewers in the conversation), call browserless_live_url with action handoff, that sessionId, and specific plain-text instructions; display its viewRef with browserless_show; ask the person to complete the step, click Done in the viewer, then reply here; on their return, check handoff_status with the viewRef and resume with a fresh snapshot in the same session only after reason userDone. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff (it returns an error there): run the liveURL command with interactable: true and specific instructions as the last command of its call with keepSessionAlive: true, give the person the returned link, ask them to complete the step, click Done, then reply here, and resume with a fresh snapshot in the same session after they confirm. Either way, do not continue automation or create another browser while waiting. For userFailed, expiry, disconnection, or unavailable status, explain the outcome and ask how to proceed; do not assume success.'
+      : '') +
+    (mediaOrigin(config)
+      ? ' Media-producing calls may return an exact viewRef in text. When the user wants to see captured screenshots or a completed video, call browserless_show with that reference. It displays the existing capture and never repeats browser actions.'
+      : '');
+  const baseDescription =
+    'Execute browser commands on the connected Browserless target. Ground selectors in observed page content and read the result after navigation or a page-changing action. Use keepSessionAlive and the returned sessionId to continue a multi-step task. Close the browser when finished.' +
+    `\n\n${CONTENT_TRUST_RULE}` +
+    SELF_CHECK_DIRECTIVE;
+
   defineTool<AgentToolParams, Content[]>(server, config, analytics, {
     name: 'browserless_agent',
     analyticsDefaults: { session_reused: false, session_age_ms: 0 },
-    description:
-      (compliant
-        ? COMPLIANT_AGENT_SYSTEM_PROMPT
-        : AGENT_SYSTEM_PROMPT +
-          fileTransferModeNote(config.transport, config.mcpBaseUrl)) +
-      SELF_CHECK_DIRECTIVE +
-      sessionContinuityNote(config.transport) +
-      (!compliant && config.transport === 'httpStream'
-        ? ' When blocked by a step requiring human input, stop browser actions and keep the existing session open. If your client renders MCP Apps widgets (inline viewers in the conversation), call browserless_live_url with action handoff, that sessionId, and specific plain-text instructions; display its viewRef with browserless_show; ask the person to complete the step, click Done in the viewer, then reply here; on their return, check handoff_status with the viewRef and resume with a fresh snapshot in the same session only after reason userDone. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff (it returns an error there): run the liveURL command with interactable: true and specific instructions as the last command of its call with keepSessionAlive: true, give the person the returned link, ask them to complete the step, click Done, then reply here, and resume with a fresh snapshot in the same session after they confirm. Either way, do not continue automation or create another browser while waiting. For userFailed, expiry, disconnection, or unavailable status, explain the outcome and ask how to proceed; do not assume success.'
-        : '') +
-      (!compliant && mediaOrigin(config)
-        ? ' Media-producing calls may return an exact viewRef in text. When the user wants to see captured screenshots or a completed video, call browserless_show with that reference. It displays the existing capture and never repeats browser actions.'
-        : ''),
+    description: compliant
+      ? COMPLIANT_AGENT_SYSTEM_PROMPT +
+        SELF_CHECK_DIRECTIVE +
+        sessionContinuityNote(config.transport)
+      : baseDescription,
+    ...(!compliant && {
+      surfaceForSession: async (session) =>
+        (
+          await discover(
+            session?.apiUrl ?? config.browserlessApiUrl,
+            session?.token ?? config.browserlessToken,
+          )
+        ).basic
+          ? { inputSchema: basicAgentInputSchema }
+          : undefined,
+      describeForSession: async (session) => {
+        const token = session?.token ?? config.browserlessToken;
+        if (!token) return baseDescription;
+        const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
+        const { manifest, basic } = await discover(apiUrl, token);
+        const available = (name: string) =>
+          manifest?.capabilities[name]?.available === true;
+        // Preserve guidance for targets serving the original v1 manifest.
+        const fullGuidance = manifest?.capabilities['full-agent-guidance'];
+        if (
+          fullGuidance?.available ??
+          ['vision', 'os-spoofing', 'datacenter-proxy', 'secret-capture'].every(
+            available,
+          )
+        ) {
+          return fullDescription;
+        }
+
+        const notes = [
+          basic &&
+            'Use main-document CSS selectors. Frame snapshots and deep selectors are unavailable.',
+          available('snapshot') &&
+            'Use snapshot to observe the page before interacting.',
+          available('tabs') &&
+            'Use getTabs, createTab, switchTab and closeTab to manage tabs.',
+          available('uploads') &&
+            (config.transport === 'stdio'
+              ? 'Use uploadFile with params { selector, files: [{ path }] }. Select the file input and use a local path inside an allowed upload directory.'
+              : 'Use uploadFile with params { selector, files: [{ handle }] }. Select the file input and use a handle from supported file staging. HTTP cannot read local paths.'),
+          available('downloads') &&
+            'Use getDownloads to retrieve completed downloads.',
+          available('vision')
+            ? 'Use screenshot and viewport for visual inspection.'
+            : basic &&
+              'Use screenshot to capture the current page for visual inspection.',
+        ].filter(Boolean);
+        return [baseDescription, ...notes].join('\n');
+      },
+    }),
     // The tool advertises the slim, OpenAI-importable schemas — the rich
     // per-command union renders to a JSON Schema too deep/large for OpenAI's
     // hosted-MCP tool import, which rejects the whole tools/list with 424. run()
@@ -1152,6 +1271,40 @@ export function registerAgentTools(
     // below, and the compliant surface adds its method/key guards.
     // Cast: Zod's generic is invariant, so the ternary needs it. AgentToolParams
     // supertypes both schemas; run()'s re-validation + compliance spec are the real guards.
+    ...(!compliant &&
+      discoverOnCall && {
+        checkRawArguments: async (args, session) => {
+          const options = [
+            'proxy',
+            'profile',
+            'createProfile',
+            'integrationId',
+            'allowedDomains',
+            'record',
+            'os',
+            ...PERSONA_FIELDS,
+            'humanlike',
+          ].filter(
+            (name) =>
+              Object.hasOwn(args, name) &&
+              !(
+                (name === 'humanlike' || name === 'record') &&
+                args[name] === false
+              ),
+          );
+          if (!options.length) return undefined;
+          if (
+            !(
+              await discover(
+                session?.apiUrl ?? config.browserlessApiUrl,
+                session?.token ?? config.browserlessToken,
+              )
+            ).basic
+          )
+            return undefined;
+          return unsupportedAgentOptions(options);
+        },
+      }),
     parameters: (compliant
       ? CompliantAgentToolParamsSchema
       : AgentToolParamsSchema) as z.ZodType<AgentToolParams>,
@@ -1162,7 +1315,16 @@ export function registerAgentTools(
       openWorldHint: true,
     },
     run: async (ctx) => {
-      const run = await runAgentCommands(ctx, config, AGENT_RUN_OPTIONS);
+      const basicTarget =
+        !compliant &&
+        discoverOnCall &&
+        (await discover(ctx.apiUrl, ctx.token)).basic;
+      const run = await runAgentCommands(
+        ctx,
+        config,
+        AGENT_RUN_OPTIONS,
+        basicTarget,
+      );
       let mediaHint: Content | undefined;
       if (ctx.uiEnabled && !compliant && mediaOrigin(config)) {
         try {
@@ -1241,9 +1403,12 @@ export const runAgentCommands = async (
   }: ToolRunContext<AgentToolParams>,
   config: McpConfig,
   options: AgentRunOptions,
+  basicTarget = false,
 ): Promise<AgentRunResult> => {
   const compliant = isCompliant(config);
-  const { sessionLine, oneShotClosedNotice } = options.replies;
+  const { oneShotClosedNotice } = options.replies;
+  const sessionLine: AgentRunReplies['sessionLine'] = (session, compliant) =>
+    options.replies.sessionLine(session, compliant, basicTarget);
   let rawResults: AgentRunResult['results'] = [];
   let commands: Array<{
     method: string;
@@ -1386,6 +1551,28 @@ export const runAgentCommands = async (
   const integrationId = params.integrationId;
   const allowedDomains = params.allowedDomains;
   const record = params.record;
+  if (basicTarget) {
+    const unsupported = [
+      ...Object.entries({
+        proxy,
+        profile,
+        createProfile,
+        integrationId,
+        allowedDomains,
+        record,
+      })
+        .filter(([, value]) => value)
+        .map(([name]) => name),
+      ...(attachSessionId ? ['attachSessionId'] : []),
+      ...(['os', ...PERSONA_FIELDS] as const).filter(
+        (name) => params[name] !== undefined,
+      ),
+      ...(params.humanlike === true ? ['humanlike'] : []),
+    ];
+    if (unsupported.length) {
+      throw new UserError(unsupportedAgentOptions(unsupported));
+    }
+  }
   // Spoofed desktop OS for the agent's stealth fingerprint. Defaults to
   // windows so the agent presents a coherent, low-risk desktop identity
   // rather than its native Linux (Chrome-masked UA over "Linux x86_64" is a
@@ -1394,21 +1581,23 @@ export const runAgentCommands = async (
     typeof (params as { os?: unknown }).os === 'string'
       ? (params as { os: PersonaOptions['emulationOs'] }).os
       : undefined;
-  const emulationOs = compliant
-    ? undefined
-    : (params.emulationOs ??
-      os ??
-      (params.sessionId || attachSessionId ? undefined : 'windows'));
+  const emulationOs =
+    compliant || basicTarget
+      ? undefined
+      : (params.emulationOs ??
+        os ??
+        (params.sessionId || attachSessionId ? undefined : 'windows'));
   // Human-like cursor movement + pacing. Improves the passive score of
   // invisible anti-bot challenges (e.g. Revolut's post-passcode hCaptcha),
   // which weight real mouse/interaction signals; a machine-timed agent with
   // no cursor motion scores as a bot. Defaults ON for the demo stack.
   // Forwarded as ?humanlike; enterprise's agent route reads it. Override with os/humanlike args.
-  const humanlike = compliant
-    ? undefined
-    : typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
-      ? (params as { humanlike: boolean }).humanlike
-      : true;
+  const humanlike =
+    compliant || basicTarget
+      ? undefined
+      : typeof (params as { humanlike?: unknown }).humanlike === 'boolean'
+        ? (params as { humanlike: boolean }).humanlike
+        : true;
   const persona = {
     emulationOs: params.emulationOs ?? os,
     emulatedDevice: params.emulatedDevice,
@@ -2193,6 +2382,7 @@ export const runAgentCommands = async (
         }
         let suggestion: string | undefined;
         if (
+          !basicTarget &&
           !secretCaptureBlocked &&
           err.code === 'SELECTOR_NOT_FOUND' &&
           cmd.method !== 'waitForSelector' &&
@@ -2220,7 +2410,12 @@ export const runAgentCommands = async (
           suggestion: usableDownloadRecovery ? undefined : suggestion,
           recovery: usableDownloadRecovery
             ? 'Use the captured download below instead of retrying navigation.'
-            : (captureBlockedSuggestion ?? classified.recovery),
+            : (captureBlockedSuggestion ??
+              (basicTarget &&
+              classified.category === 'SELECTOR_MISS' &&
+              cmd.method !== 'waitForSelector'
+                ? 'Take a fresh snapshot and choose a selector from the current page.'
+                : classified.recovery)),
           snapshotText: errorPage?.text,
         });
 
@@ -2239,7 +2434,7 @@ export const runAgentCommands = async (
                 },
                 agentSession.skillState,
                 compliant,
-              );
+              ).filter((id) => !basicTarget || basicSkills.has(id));
         if (options.extras) markFired(agentSession.skillState, triggered);
 
         const errorText = [
@@ -2498,7 +2693,7 @@ export const runAgentCommands = async (
           },
           agentSession.skillState,
           compliant,
-        )
+        ).filter((id) => !basicTarget || basicSkills.has(id))
       : [];
     if (options.extras) markFired(agentSession.skillState, triggered);
 
@@ -2576,7 +2771,7 @@ export const runAgentCommands = async (
       lastSnapshot?.url ??
       (lastResult as { url?: string } | undefined)?.url ??
       crossOriginBaseline;
-    if (options.extras && !compliant) {
+    if (options.extras && !compliant && !basicTarget) {
       await hydrateRemoteSkills(
         currentUrl,
         apiUrl,
@@ -2587,14 +2782,17 @@ export const runAgentCommands = async (
           analytics?.fireSkillRetrieval(token, event, mcpSource.source),
       );
     }
-    const { skills: renderedSkills, siteNotice } = options.extras
-      ? buildSurfaceExtras(
-          compliant,
-          triggered,
-          currentUrl,
-          agentSession.skillState.sitesSurfaced,
-        )
-      : { skills: '', siteNotice: '' };
+    const { skills: renderedSkills, siteNotice } =
+      options.extras && basicTarget
+        ? { skills: renderSkills(triggered, compliant), siteNotice: '' }
+        : options.extras
+          ? buildSurfaceExtras(
+              compliant,
+              triggered,
+              currentUrl,
+              agentSession.skillState.sitesSurfaced,
+            )
+          : { skills: '', siteNotice: '' };
     if (siteNotice && currentUrl) {
       try {
         const host = new URL(currentUrl).hostname.toLowerCase();
@@ -2655,9 +2853,17 @@ export const runAgentCommands = async (
       .join('\n\n');
     const sourceResult =
       !!lastSnapshot ||
-      ['readPdf', 'text', 'html', 'evaluate', 'screenshot', 'getTabs'].includes(
-        last.method,
-      );
+      [
+        'readPdf',
+        'text',
+        'html',
+        'markdown',
+        'title',
+        'url',
+        'evaluate',
+        'screenshot',
+        'getTabs',
+      ].includes(last.method);
     const appendExtra = (base: string): string =>
       extraText && !sourceResult ? `${base}\n\n${extraText}` : base;
 

@@ -1376,6 +1376,60 @@ export const AgentToolParamsSchema = withAgentInvariants(
   }),
 );
 
+// Flat, like the full projection, to stay within hosted MCP import limits.
+const basicAgentMethod = z.enum([
+  'goto',
+  'back',
+  'forward',
+  'reload',
+  'snapshot',
+  'screenshot',
+  'click',
+  'checkbox',
+  'hover',
+  'select',
+  'type',
+  'scroll',
+  'waitForSelector',
+  'waitForNavigation',
+  'waitForNetworkIdle',
+  'waitForResponse',
+  'waitForTimeout',
+  'evaluate',
+  'text',
+  'html',
+  'url',
+  'title',
+  'markdown',
+  'getTabs',
+  'createTab',
+  'switchTab',
+  'closeTab',
+  'uploadFile',
+  'getDownloads',
+  'reportOutcome',
+  'close',
+]);
+
+export const basicAgentInputSchema = z.toJSONSchema(
+  agentParamsObject
+    .pick({
+      params: true,
+      rationale: true,
+      sessionId: true,
+      keepSessionAlive: true,
+    })
+    .extend({
+      method: basicAgentMethod.optional(),
+      commands: z
+        .array(AgentToolCommandSchema.extend({ method: basicAgentMethod }))
+        .optional()
+        .describe(COMMANDS_DESCRIPTION),
+    })
+    .strict(),
+  { target: 'draft-7', io: 'input', unrepresentable: 'any' },
+);
+
 // ── Compliant surface variant (see ./compliance.ts) ──────────────────────────
 // De-fanged agent surface: drops prohibited commands/config (CAPTCHA, JS, proxy,
 // stealth, autologin) + raw-BQL passthrough. `.strict()` rejects removed keys server-side.

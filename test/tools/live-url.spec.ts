@@ -52,6 +52,7 @@ const jsonResponse = (body: unknown) =>
 
 describe('browserless_live_url', () => {
   let fetchStub: sinon.SinonStub;
+  let discover: sinon.SinonStub;
   const state = {
     status: 'open',
     reason: null,
@@ -60,7 +61,17 @@ describe('browserless_live_url', () => {
     expiresAt: 12345,
   };
   beforeEach(() => {
-    fetchStub = sinon.stub(globalThis, 'fetch');
+    fetchStub = sinon.stub();
+    discover = sinon
+      .stub()
+      .callsFake(async () => new Response(null, { status: 404 }));
+    sinon
+      .stub(globalThis, 'fetch')
+      .callsFake((input, init) =>
+        String(input).includes('/chromium/agent/capabilities?')
+          ? discover(input, init)
+          : fetchStub(input, init),
+      );
   });
   afterEach(() => sinon.restore());
 
@@ -80,6 +91,27 @@ describe('browserless_live_url', () => {
   }
   const params = { browserId: 'browser/123', liveURLId: 'live?123' };
   const path = 'https://api.example.com/browser/browser%2F123/live';
+
+  it('checks capabilities before direct calls and refreshes an expired result', async () => {
+    const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+    discover.callsFake(async () =>
+      jsonResponse({
+        version: 1,
+        route: '/chromium/agent',
+        capabilities: { 'rest-live-viewer': { available: false } },
+      }),
+    );
+    const execute = tool().execute;
+    for (const advance of [0, 0, 16_000]) {
+      clock.tick(advance);
+      await assert.rejects(
+        execute({ action: 'status', ...params }, mockContext),
+        /not available on this endpoint/,
+      );
+    }
+    sinon.assert.calledTwice(discover);
+    sinon.assert.notCalled(fetchStub);
+  });
 
   for (const [transport, complianceMode, fullHttp] of [
     ['httpStream', false, true],
