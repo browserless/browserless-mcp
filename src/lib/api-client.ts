@@ -26,6 +26,7 @@ import type {
   PerformanceRequest,
   PerformanceResponse,
   ProfileSummary,
+  ScreenshotRequest,
   SearchRequest,
   SearchResponse,
   SmartScrapeRequest,
@@ -95,6 +96,8 @@ interface ApiFetchOptions<T> {
   body?: Record<string, unknown>;
   /** Defaults to 'application/json' (only relevant when `body` is set). */
   contentType?: string;
+  /** Sent as the Accept header when set. */
+  accept?: string;
   timeout: number;
   /** If set, a 404 response throws ProfileNotFoundError. */
   profile?: string;
@@ -214,6 +217,7 @@ function apiFetch<T>(
     ...(opts.body !== undefined
       ? { 'Content-Type': opts.contentType ?? 'application/json' }
       : {}),
+    ...(opts.accept ? { Accept: opts.accept } : {}),
     ...(config.mcpTool ? { 'x-browserless-mcp-tool': config.mcpTool } : {}),
   };
   const init: RequestInit = {
@@ -607,6 +611,36 @@ export function createApiClient(
           url: params.url,
           options: { format: params.format, landscape: params.landscape },
           blockConsentModals: true,
+        },
+        timeout,
+        handleResponse: readGeneric,
+      });
+    },
+
+    async screenshot(params: ScreenshotRequest): Promise<GenericApiResult> {
+      const timeout = params.timeout ?? config.requestTimeout;
+      const { width, height, deviceScaleFactor, mobile } =
+        LIGHTHOUSE_DEVICE_SETTINGS[params.device].screenEmulation as {
+          width: number;
+          height: number;
+          deviceScaleFactor: number;
+          mobile: boolean;
+        };
+      const type = params.fullPage ? 'jpeg' : 'png';
+      // A closed list: never spread caller input into this body.
+      return apiFetch<GenericApiResult>(config, {
+        path: '/screenshot',
+        query: { timeout },
+        // Open-source Browserless labels the reply from Accept, not options.type.
+        accept: `image/${type}`,
+        body: {
+          url: params.url,
+          options: params.fullPage
+            ? { type, quality: 80, fullPage: true }
+            : { type },
+          viewport: { width, height, deviceScaleFactor, isMobile: mobile },
+          blockConsentModals: true,
+          ...(params.fullPage ? { scrollPage: true } : {}),
         },
         timeout,
         handleResponse: readGeneric,
