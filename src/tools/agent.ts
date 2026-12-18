@@ -1012,6 +1012,24 @@ export function registerAgentTools(
   discoverOnCall = false,
 ): void {
   const compliant = isCompliant(config);
+  const basicTargets = new ResponseCache(5 * 60_000, 2048);
+  const targetKey = (apiUrl: string, token: string) =>
+    fullHash(JSON.stringify([apiUrl, token]));
+  const discover = async (apiUrl: string, token: string) => {
+    const manifest = await fetchAgentCapabilities(
+      buildAgentWsUrl(apiUrl, token),
+      'browserless_agent',
+      2_000,
+    ).catch(() => undefined);
+    const key = targetKey(apiUrl, token);
+    const cached = basicTargets.get<boolean>(key);
+    if (!manifest && cached !== undefined) return { manifest, basic: cached };
+
+    const basic =
+      manifest?.capabilities['enterprise-session-options']?.available === false;
+    basicTargets.set(key, basic, manifest ? undefined : 15_000);
+    return { manifest, basic };
+  };
 
   // Compliant: drop circumvention/autologin recipes from the enum + omit the
   // `site` lookup (arbitrary recipes can prescribe proxy/evaluate/login) — vetted skills only.
@@ -1039,6 +1057,15 @@ export function registerAgentTools(
     description: compliant
       ? COMPLIANT_SKILL_TOOL_DESCRIPTION
       : SKILL_TOOL_DESCRIPTION,
+    ...(!compliant && {
+      describeForSession: async (session) => {
+        const token = session?.token ?? config.browserlessToken;
+        const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
+        return token && (await discover(apiUrl, token)).basic
+          ? SKILL_TOOL_DESCRIPTION.replace(/^- \*\*shadow-dom\*\*[^\n]*\n/m, '')
+          : SKILL_TOOL_DESCRIPTION;
+      },
+    }),
     parameters: compliant
       ? (compliantSkillParamsSchema as z.ZodType<SkillToolParams>)
       : SkillToolParamsSchema,
@@ -1050,6 +1077,13 @@ export function registerAgentTools(
     },
     run: async ({ params, analytics, mcpSource, token, apiUrl, sessionId }) => {
       const id = params.id ?? '';
+      if (
+        !compliant &&
+        id === 'shadow-dom' &&
+        (await discover(apiUrl, token)).basic
+      ) {
+        throw new UserError(`Skill "${id}" is not available on this endpoint.`);
+      }
       // Compliant: no `site` recipes; only allowlisted in-house skills. The enum
       // already blocks other ids — this guard is defense-in-depth for a bypass.
       if (compliant && !COMPLIANT_SKILLS.has(id as SkillId)) {
@@ -1113,24 +1147,6 @@ export function registerAgentTools(
   const baseDescription =
     'Execute browser commands on the connected Browserless target. Ground selectors in observed page content and read the result after navigation or a page-changing action. Use keepSessionAlive and the returned sessionId to continue a multi-step task. Close the browser when finished.' +
     SELF_CHECK_DIRECTIVE;
-  const basicTargets = new ResponseCache(5 * 60_000, 2048);
-  const targetKey = (apiUrl: string, token: string) =>
-    fullHash(JSON.stringify([apiUrl, token]));
-  const discover = async (apiUrl: string, token: string) => {
-    const manifest = await fetchAgentCapabilities(
-      buildAgentWsUrl(apiUrl, token),
-      'browserless_agent',
-      2_000,
-    ).catch(() => undefined);
-    const key = targetKey(apiUrl, token);
-    const cached = basicTargets.get<boolean>(key);
-    if (!manifest && cached !== undefined) return { manifest, basic: cached };
-
-    const basic =
-      manifest?.capabilities['enterprise-session-options']?.available === false;
-    basicTargets.set(key, basic, manifest ? undefined : 15_000);
-    return { manifest, basic };
-  };
 
   defineTool<AgentToolParams, Content[]>(server, config, analytics, {
     name: 'browserless_agent',
@@ -1145,7 +1161,7 @@ export function registerAgentTools(
         const token = session?.token ?? config.browserlessToken;
         if (!token) return baseDescription;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
-        const { manifest } = await discover(apiUrl, token);
+        const { manifest, basic } = await discover(apiUrl, token);
         const available = (name: string) =>
           manifest?.capabilities[name]?.available === true;
         // Preserve guidance for targets serving the original v1 manifest.
@@ -1160,6 +1176,8 @@ export function registerAgentTools(
         }
 
         const notes = [
+          basic &&
+            'Use main-document CSS selectors. Frame snapshots and deep selectors are unavailable.',
           available('snapshot') &&
             'Use snapshot to observe the page before interacting.',
           available('tabs') &&
@@ -1430,21 +1448,29 @@ export const runAgentCommands = async (
   const integrationId = params.integrationId;
   const allowedDomains = params.allowedDomains;
   const record = params.record;
-  if (
-    basicTarget &&
-    (proxy ||
-      profile ||
-      createProfile ||
-      integrationId ||
-      allowedDomains ||
-      attachSessionId ||
-      record ||
-      personaRequested ||
-      params.humanlike === true)
-  ) {
-    throw new UserError(
-      'The connected agent endpoint does not support enterprise session options. Remove them and retry.',
-    );
+  if (basicTarget) {
+    const unsupported = [
+      ...Object.entries({
+        proxy,
+        profile,
+        createProfile,
+        integrationId,
+        allowedDomains,
+        record,
+      })
+        .filter(([, value]) => value)
+        .map(([name]) => name),
+      ...(attachSessionId ? ['attachSessionId'] : []),
+      ...(['os', ...PERSONA_FIELDS] as const).filter(
+        (name) => params[name] !== undefined,
+      ),
+      ...(params.humanlike === true ? ['humanlike'] : []),
+    ];
+    if (unsupported.length) {
+      throw new UserError(
+        `The connected agent endpoint does not support: ${unsupported.join(', ')}. Remove these options and retry.`,
+      );
+    }
   }
   // Spoofed desktop OS for the agent's stealth fingerprint. Defaults to
   // windows so the agent presents a coherent, low-risk desktop identity
@@ -2178,7 +2204,7 @@ export const runAgentCommands = async (
                 },
                 agentSession.skillState,
                 compliant,
-              );
+              ).filter((id) => !basicTarget || id !== 'shadow-dom');
         if (options.extras) markFired(agentSession.skillState, triggered);
 
         const errorText = [
@@ -2370,7 +2396,7 @@ export const runAgentCommands = async (
           },
           agentSession.skillState,
           compliant,
-        )
+        ).filter((id) => !basicTarget || id !== 'shadow-dom')
       : [];
     if (options.extras) markFired(agentSession.skillState, triggered);
 

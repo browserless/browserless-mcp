@@ -229,7 +229,8 @@ describe('MCP Server Integration', () => {
         .to.include('uploadFile')
         .and.include('selector')
         .and.include('files: [{ handle }]')
-        .and.not.include('screenshot');
+        .and.include('Frame snapshots and deep selectors are unavailable.')
+        .and.not.match(/screenshot|deep-ref/);
       expect(paid.description)
         .to.include('screenshot')
         .and.not.include('uploadFile');
@@ -241,12 +242,29 @@ describe('MCP Server Integration', () => {
         .and.include('handoff_status');
       expect(enterprise.inputSchema).to.deep.equal(oss.inputSchema);
       expect(enterpriseV1.description).to.equal(enterprise.description);
+      const skillDescription = async (client: Client) =>
+        (await client.listTools()).tools.find(
+          ({ name }) => name === 'browserless_skill',
+        )?.description;
+      expect(await skillDescription(clients[0])).not.to.include(
+        '**shadow-dom**',
+      );
+      expect(await skillDescription(clients[3])).to.include('**shadow-dom**');
+      expect(
+        await clients[0].callTool({
+          name: 'browserless_skill',
+          arguments: { id: 'shadow-dom' },
+        }),
+      ).to.have.property('isError', true);
 
       failOssDiscovery = true;
       await clients[0].listTools();
-      const unsupported = await callOss({ profile: 'unsupported' });
+      const unsupported = await callOss({
+        proxy: { proxy: 'datacenter' },
+        profile: 'unsupported',
+      });
       expect(JSON.stringify(unsupported.content)).to.include(
-        'does not support enterprise session options',
+        'does not support: proxy, profile.',
       );
       expect(upgrades).to.have.length(0);
       await callOss();
