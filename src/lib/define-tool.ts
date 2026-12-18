@@ -121,6 +121,9 @@ export interface ToolDefinition<P, R> {
   name: string;
   description: string;
   describeForSession?: (session?: BrowserlessSession) => Promise<string>;
+  surfaceForSession?: (
+    session?: BrowserlessSession,
+  ) => Promise<false | { inputSchema: object } | undefined>;
   parameters: ZodType<P>;
   outputSchema?: ToolParameters;
   annotations?: ToolAnnotations;
@@ -226,6 +229,9 @@ export function defineTool<P, R>(
     description: def.description,
     ...(def.describeForSession
       ? { describeForSession: def.describeForSession }
+      : {}),
+    ...(def.surfaceForSession
+      ? { surfaceForSession: def.surfaceForSession }
       : {}),
     parameters,
     ...(def.outputSchema ? { outputSchema: def.outputSchema } : {}),

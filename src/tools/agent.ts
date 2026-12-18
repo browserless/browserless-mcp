@@ -36,12 +36,10 @@ import {
   PERSONA_FIELDS,
   UpgradeError,
   HumanHandoffActiveError,
-  fetchAgentCapabilities,
   preflightAgentCapabilities,
   type ActiveSession,
 } from '../lib/agent-client.js';
-import { ResponseCache } from '../lib/cache.js';
-import { fullHash } from '../lib/account-resolver.js';
+import { agentCapabilities } from '../lib/agent-capabilities.js';
 import type {
   AgentParams,
   ArtifactDelivery,
@@ -82,6 +80,7 @@ import {
 } from '../skills/sites.js';
 import {
   AgentToolParamsSchema,
+  basicAgentInputSchema,
   GenericCommandSchema,
   TypedAgentCommandSchema,
   isTypedAgentMethod,
@@ -798,10 +797,13 @@ export type AgentToolParams = Omit<AgentParams, 'method' | 'params'> & {
   params?: Record<string, unknown>;
 };
 
-export const closeReminder = (compliant: boolean): string =>
+export const closeReminder = (
+  compliant: boolean,
+  basicTarget = false,
+): string =>
   `This kept-alive browser holds a concurrency slot until closed or reaped when idle. ` +
   `When the task is done or you are giving up, and you have seen the final results, end your last batch with ` +
-  (compliant
+  (compliant || basicTarget
     ? ''
     : '`reportSkillOutcome` (only if you loaded a site recipe; its footer has the exact call), then ') +
   `\`{ "method": "reportOutcome", "params": { "success": <bool> } }\`, then ` +
@@ -964,11 +966,15 @@ const isReportOnly = (commands: Array<{ method: string }>): boolean =>
 
 // Both transports: the minted handle is the only way back, so stdio needs it too —
 // its old process-wide key was what collided concurrent tasks.
-const sessionLine = (session: { handle: string }, compliant: boolean): string =>
+const sessionLine = (
+  session: { handle: string },
+  compliant: boolean,
+  basicTarget = false,
+): string =>
   `sessionId: ${session.handle} — pass this back as \`sessionId\` on your next ` +
   `browserless_agent call to continue this kept-alive browser without repeating ` +
   `\`keepSessionAlive: true\`. New calls without a handle are one-shot by default. ` +
-  closeReminder(compliant);
+  closeReminder(compliant, basicTarget);
 
 export type AgentRunReplies = {
   sessionLine: typeof sessionLine;
@@ -1040,6 +1046,8 @@ export const AGENT_RUN_OPTIONS: AgentRunOptions = {
   closeAfter: 'success',
 };
 
+const basicSkills = new Set<string>(['modals', 'dynamic-content', 'tabs']);
+
 export function registerAgentTools(
   server: FastMCP,
   config: McpConfig,
@@ -1047,22 +1055,10 @@ export function registerAgentTools(
   discoverOnCall = false,
 ): void {
   const compliant = isCompliant(config);
-  const basicTargets = new ResponseCache(5 * 60_000, 2048);
-  const targetKey = (apiUrl: string, token: string) =>
-    fullHash(JSON.stringify([apiUrl, token]));
-  const discover = async (apiUrl: string, token: string) => {
-    const manifest = await fetchAgentCapabilities(
-      buildAgentWsUrl(apiUrl, token),
-      'browserless_agent',
-      2_000,
-    ).catch(() => undefined);
-    const key = targetKey(apiUrl, token);
-    const cached = basicTargets.get<boolean>(key);
-    if (!manifest && cached !== undefined) return { manifest, basic: cached };
-
+  const discover = async (apiUrl: string, token?: string) => {
+    const manifest = await agentCapabilities(config, apiUrl, token);
     const basic =
       manifest?.capabilities['enterprise-session-options']?.available === false;
-    basicTargets.set(key, basic, manifest ? undefined : 15_000);
     return { manifest, basic };
   };
 
@@ -1093,10 +1089,27 @@ export function registerAgentTools(
       ? COMPLIANT_SKILL_TOOL_DESCRIPTION
       : SKILL_TOOL_DESCRIPTION,
     ...(!compliant && {
+      surfaceForSession: async (session) =>
+        (
+          await discover(
+            session?.apiUrl ?? config.browserlessApiUrl,
+            session?.token ?? config.browserlessToken,
+          )
+        ).basic
+          ? {
+              inputSchema: z.toJSONSchema(
+                z.strictObject({ id: z.enum([...basicSkills]) }),
+                { target: 'draft-7', io: 'input' },
+              ),
+            }
+          : undefined,
       describeForSession: async (session) => {
         const token = session?.token ?? config.browserlessToken;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
         const target = token ? await discover(apiUrl, token) : undefined;
+        if (target?.basic) {
+          return `Load a Browserless agent skill by id: ${[...basicSkills].join(', ')}.`;
+        }
         return target?.manifest && !target.basic
           ? SKILL_TOOL_DESCRIPTION
           : SKILL_TOOL_DESCRIPTION.replace(
@@ -1118,7 +1131,7 @@ export function registerAgentTools(
       const id = params.id ?? '';
       if (
         !compliant &&
-        id === 'shadow-dom' &&
+        (params.site !== undefined || !basicSkills.has(id)) &&
         (await discover(apiUrl, token)).basic
       ) {
         throw new UserError(`Skill "${id}" is not available on this endpoint.`);
@@ -1197,6 +1210,15 @@ export function registerAgentTools(
         sessionContinuityNote(config.transport)
       : baseDescription,
     ...(!compliant && {
+      surfaceForSession: async (session) =>
+        (
+          await discover(
+            session?.apiUrl ?? config.browserlessApiUrl,
+            session?.token ?? config.browserlessToken,
+          )
+        ).basic
+          ? { inputSchema: basicAgentInputSchema }
+          : undefined,
       describeForSession: async (session) => {
         const token = session?.token ?? config.browserlessToken;
         if (!token) return baseDescription;
@@ -1251,14 +1273,10 @@ export function registerAgentTools(
       openWorldHint: true,
     },
     run: async (ctx) => {
-      const cached = basicTargets.get<boolean>(
-        targetKey(ctx.apiUrl, ctx.token),
-      );
       const basicTarget =
-        cached ??
-        (!compliant && discoverOnCall
-          ? (await discover(ctx.apiUrl, ctx.token)).basic
-          : false);
+        !compliant &&
+        discoverOnCall &&
+        (await discover(ctx.apiUrl, ctx.token)).basic;
       const run = await runAgentCommands(
         ctx,
         config,
@@ -1346,7 +1364,9 @@ export const runAgentCommands = async (
   basicTarget = false,
 ): Promise<AgentRunResult> => {
   const compliant = isCompliant(config);
-  const { sessionLine, oneShotClosedNotice } = options.replies;
+  const { oneShotClosedNotice } = options.replies;
+  const sessionLine: AgentRunReplies['sessionLine'] = (session, compliant) =>
+    options.replies.sessionLine(session, compliant, basicTarget);
   let rawResults: AgentRunResult['results'] = [];
   let commands: Array<{
     method: string;
@@ -2374,7 +2394,7 @@ export const runAgentCommands = async (
                 },
                 agentSession.skillState,
                 compliant,
-              ).filter((id) => !basicTarget || id !== 'shadow-dom');
+              ).filter((id) => !basicTarget || basicSkills.has(id));
         if (options.extras) markFired(agentSession.skillState, triggered);
 
         const errorText = [
@@ -2633,7 +2653,7 @@ export const runAgentCommands = async (
           },
           agentSession.skillState,
           compliant,
-        ).filter((id) => !basicTarget || id !== 'shadow-dom')
+        ).filter((id) => !basicTarget || basicSkills.has(id))
       : [];
     if (options.extras) markFired(agentSession.skillState, triggered);
 
@@ -2711,7 +2731,7 @@ export const runAgentCommands = async (
       lastSnapshot?.url ??
       (lastResult as { url?: string } | undefined)?.url ??
       crossOriginBaseline;
-    if (options.extras && !compliant) {
+    if (options.extras && !compliant && !basicTarget) {
       await hydrateRemoteSkills(
         currentUrl,
         apiUrl,
@@ -2722,14 +2742,17 @@ export const runAgentCommands = async (
           analytics?.fireSkillRetrieval(token, event, mcpSource.source),
       );
     }
-    const { skills: renderedSkills, siteNotice } = options.extras
-      ? buildSurfaceExtras(
-          compliant,
-          triggered,
-          currentUrl,
-          agentSession.skillState.sitesSurfaced,
-        )
-      : { skills: '', siteNotice: '' };
+    const { skills: renderedSkills, siteNotice } =
+      options.extras && basicTarget
+        ? { skills: renderSkills(triggered, compliant), siteNotice: '' }
+        : options.extras
+          ? buildSurfaceExtras(
+              compliant,
+              triggered,
+              currentUrl,
+              agentSession.skillState.sitesSurfaced,
+            )
+          : { skills: '', siteNotice: '' };
     if (siteNotice && currentUrl) {
       try {
         const host = new URL(currentUrl).hostname.toLowerCase();

@@ -37,7 +37,7 @@ try {
   throw err;
 }
 
-const patch = ({ name, dist, files, from, to, required = true }) => {
+const patch = ({ name, dist, files, from, to, previous, required = true }) => {
   if (checkReplay) return;
   let changed = 0;
   let alreadyApplied = false;
@@ -54,7 +54,9 @@ const patch = ({ name, dist, files, from, to, required = true }) => {
   for (const file of entries.filter((f) => files.test(f))) {
     const path = join(dist, file);
     const src = readFileSync(path, 'utf8');
-    const unpatched = typeof from === 'string' ? src.replaceAll(to, from) : src;
+    const normalized = previous ? src.replaceAll(previous, from) : src;
+    const unpatched =
+      typeof from === 'string' ? normalized.replaceAll(to, from) : normalized;
     const updated = unpatched.replaceAll(from, to);
     if (updated !== src) {
       writeFileSync(path, updated);
@@ -102,8 +104,8 @@ patch({
   to: '  get auth() {\n    return this.#auth;\n  }\n  updateAuth(auth) {',
 });
 
-// Keep FastMCP's schema cache, but resolve descriptions against request auth.
-// HTTP re-authenticates requests, so a description must not enter that cache.
+// Keep the static cache; apply target-specific visibility, schemas and
+// descriptions to each response without modifying the cached tools.
 const toolListFiles = /^(?!index\.).*\.(cjs|js)$/;
 patch({
   name: 'authenticated tool description hook',
@@ -111,7 +113,9 @@ patch({
   files: toolListFiles,
   required: false,
   from: '      if (cachedToolsList) {',
-  to: '      const auth = this.#auth;\n      const describe = (listed) => Promise.all(listed.map(async (tool) => {\n        const describeForSession = toolsMap.get(tool.name)?.describeForSession;\n        return describeForSession ? { ...tool, description: await describeForSession(auth) } : tool;\n      }));\n      if (cachedToolsList) {',
+  previous:
+    '      const auth = this.#auth;\n      const describe = (listed) => Promise.all(listed.map(async (tool) => {\n        const describeForSession = toolsMap.get(tool.name)?.describeForSession;\n        return describeForSession ? { ...tool, description: await describeForSession(auth) } : tool;\n      }));\n      if (cachedToolsList) {',
+  to: '      const auth = this.#auth;\n      const describe = async (listed) => (await Promise.all(listed.map(async (tool) => {\n        const definition = toolsMap.get(tool.name);\n        const surface = await definition?.surfaceForSession?.(auth);\n        if (surface === false) return undefined;\n        const description = await definition?.describeForSession?.(auth);\n        return { ...tool, ...(description === undefined ? {} : { description }), ...surface };\n      }))).filter((tool) => tool !== undefined);\n      if (cachedToolsList) {',
 });
 patch({
   name: 'authenticated tool description responses',

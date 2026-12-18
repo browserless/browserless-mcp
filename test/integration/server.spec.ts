@@ -25,6 +25,7 @@ import { defineTool } from '../../src/lib/define-tool.js';
 import { resolveBrowserlessRequestAuth } from '../../src/lib/http-auth.js';
 import { isApiKeyCheck, stubApiKeyCheck } from '../helpers/api-key-check.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { registerSmartScraperTool } from '../../src/tools/smartscraper.js';
 import { registerApiDocsResource } from '../../src/resources/api-docs.js';
@@ -154,6 +155,7 @@ describe('MCP Server Integration', () => {
                     snapshot: { available: true },
                     uploads: { available: true },
                     'enterprise-session-options': { available: false },
+                    'rest-live-viewer': { available: false },
                   },
         }),
       );
@@ -185,6 +187,7 @@ describe('MCP Server Integration', () => {
     const clients = targets.map(
       (name) => new Client({ name, version: '0.0.0' }),
     );
+    const stdio = new Client({ name: 'oss-stdio', version: '0.0.0' });
     try {
       let ready = false;
       for (let i = 0; i < 100 && child.exitCode === null; i++) {
@@ -238,19 +241,68 @@ describe('MCP Server Integration', () => {
       expect(legacy.description)
         .to.include('Untrusted content')
         .and.not.match(/screenshot|uploadFile/);
-      expect(oss.inputSchema).to.deep.equal(paid.inputSchema);
-      expect(legacy.inputSchema).to.deep.equal(oss.inputSchema);
+      expect(oss.inputSchema.properties).not.to.have.any.keys(
+        'proxy',
+        'record',
+        'createProfile',
+        'integrationId',
+        'requiredCapabilities',
+      );
+      expect(JSON.stringify(oss.inputSchema))
+        .to.include('snapshot')
+        .and.not.match(/liveURL|screenshot|solve/);
+      expect(legacy.inputSchema).to.deep.equal(paid.inputSchema);
       expect(enterprise.description)
         .to.include('## Site recipes')
         .and.include('handoff_status');
-      expect(enterprise.inputSchema).to.deep.equal(oss.inputSchema);
+      expect(enterprise.inputSchema).to.deep.equal(paid.inputSchema);
+      const toolNames = async (client: Client) =>
+        (await client.listTools()).tools.map(({ name }) => name);
+      expect(await toolNames(clients[0])).not.to.include.members([
+        'browserless_live_url',
+        'browserless_create_live_url',
+      ]);
+      expect(await toolNames(clients[3])).to.include.members([
+        'browserless_live_url',
+        'browserless_create_live_url',
+      ]);
+      await stdio.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: ['build/src/index.js'],
+          env: {
+            TRANSPORT: 'stdio',
+            BROWSERLESS_API_URL: `${api}/oss`,
+            BROWSERLESS_TOKEN: 'a'.repeat(24),
+            ANALYTICS_ENABLED: 'false',
+          },
+          stderr: 'pipe',
+        }),
+      );
+      const stdioTools = (await stdio.listTools()).tools;
+      const stdioAgent = stdioTools.find(
+        ({ name }) => name === 'browserless_agent',
+      );
+      expect(stdioAgent?.inputSchema).to.deep.equal(oss.inputSchema);
+      expect(stdioAgent?.description).to.include('files: [{ path }]');
+      expect(stdioTools.map(({ name }) => name)).not.to.include(
+        'browserless_live_url',
+      );
+      const staleViewer = await clients[0].callTool({
+        name: 'browserless_create_live_url',
+        arguments: { browserId: 'fixture' },
+      });
+      expect(staleViewer.isError).to.equal(true);
+      expect(JSON.stringify(staleViewer.content)).to.include(
+        'not available on this endpoint',
+      );
       expect(enterpriseV1.description).to.equal(enterprise.description);
       const skillDescription = async (client: Client) =>
         (await client.listTools()).tools.find(
           ({ name }) => name === 'browserless_skill',
         )?.description;
-      expect(await skillDescription(clients[0])).not.to.include(
-        '**shadow-dom**',
+      expect(await skillDescription(clients[0])).not.to.match(
+        /shadow-dom|captchas|vision-fallback/,
       );
       expect(await skillDescription(clients[2])).not.to.include(
         '**shadow-dom**',
@@ -279,7 +331,7 @@ describe('MCP Server Integration', () => {
       expect(upgrades[0].searchParams.has('humanlike')).to.equal(false);
     } finally {
       await Promise.all(
-        clients.map((client) => client.close().catch(() => {})),
+        [...clients, stdio].map((client) => client.close().catch(() => {})),
       );
       child.kill('SIGTERM');
       await exited;

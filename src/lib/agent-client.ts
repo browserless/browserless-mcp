@@ -917,7 +917,7 @@ interface AgentCapability {
   availableAt?: string[];
 }
 
-interface AgentCapabilityManifest {
+export interface AgentCapabilityManifest {
   version: number;
   route: string;
   capabilities: Record<string, AgentCapability>;
