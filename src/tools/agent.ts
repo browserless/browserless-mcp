@@ -1250,8 +1250,10 @@ export function registerAgentTools(
               : 'Use uploadFile with params { selector, files: [{ handle }] }. Select the file input and use a handle from supported file staging. HTTP cannot read local paths.'),
           available('downloads') &&
             'Use getDownloads to retrieve completed downloads.',
-          available('vision') &&
-            'Use screenshot and viewport for visual inspection.',
+          available('vision')
+            ? 'Use screenshot and viewport for visual inspection.'
+            : basic &&
+              'Use screenshot to capture the current page for visual inspection.',
         ].filter(Boolean);
         return [baseDescription, ...notes].join('\n');
       },

@@ -234,7 +234,8 @@ describe('MCP Server Integration', () => {
         .and.include('files: [{ handle }]')
         .and.include('Frame snapshots and deep selectors are unavailable.')
         .and.include('Untrusted content')
-        .and.not.match(/screenshot|deep-ref/);
+        .and.include('Use screenshot to capture the current page')
+        .and.not.match(/viewport|deep-ref/);
       expect(paid.description)
         .to.include('screenshot')
         .and.not.include('uploadFile');
@@ -248,9 +249,24 @@ describe('MCP Server Integration', () => {
         'integrationId',
         'requiredCapabilities',
       );
-      expect(JSON.stringify(oss.inputSchema))
-        .to.include('snapshot')
-        .and.not.match(/liveURL|screenshot|solve/);
+      const ossFields = oss.inputSchema.properties as {
+        method: { enum: string[] };
+        commands: { items: { properties: { method: { enum: string[] } } } };
+      };
+      for (const methods of [
+        ossFields.method.enum,
+        ossFields.commands.items.properties.method.enum,
+      ]) {
+        expect(methods).to.include.members([
+          'snapshot',
+          'screenshot',
+          'checkbox',
+          'url',
+          'title',
+          'markdown',
+        ]);
+        expect(methods).not.to.include('liveURL').and.not.to.include('solve');
+      }
       expect(legacy.inputSchema).to.deep.equal(paid.inputSchema);
       expect(enterprise.description)
         .to.include('## Site recipes')
