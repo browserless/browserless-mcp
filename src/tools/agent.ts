@@ -2815,9 +2815,17 @@ export const runAgentCommands = async (
       .join('\n\n');
     const sourceResult =
       !!lastSnapshot ||
-      ['readPdf', 'text', 'html', 'evaluate', 'screenshot', 'getTabs'].includes(
-        last.method,
-      );
+      [
+        'readPdf',
+        'text',
+        'html',
+        'markdown',
+        'title',
+        'url',
+        'evaluate',
+        'screenshot',
+        'getTabs',
+      ].includes(last.method);
     const appendExtra = (base: string): string =>
       extraText && !sourceResult ? `${base}\n\n${extraText}` : base;
 
