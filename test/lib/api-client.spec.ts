@@ -1587,5 +1587,180 @@ describe('createApiClient', () => {
         clock.restore();
       }
     });
+
+    /** Response whose body never finishes until the request signal aborts. */
+    const stalledBody = (
+      signal: AbortSignal | null | undefined,
+      status = 200,
+      headers: Record<string, string> = {},
+    ) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const abort = () =>
+              controller.error(
+                new DOMException('This operation was aborted', 'AbortError'),
+              );
+            if (signal?.aborted) abort();
+            else signal?.addEventListener('abort', abort, { once: true });
+          },
+        }),
+        { status, headers: { 'Content-Type': 'application/json', ...headers } },
+      );
+
+    const fakeClock = () =>
+      sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    it('classifies a deadline abort while reading a JSON body as TIMEOUT without retrying', async () => {
+      fetchStub.callsFake(async (_url: string, init?: RequestInit) =>
+        stalledBody(init?.signal),
+      );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const settled = client.map({ url: 'https://slow.example' }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(7000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err.code).to.equal('TIMEOUT');
+        expect(err.message).to.include('Request timed out after 1000ms');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('classifies a deadline abort while reading a generic body as TIMEOUT without retrying', async () => {
+      fetchStub.callsFake(async (_url: string, init?: RequestInit) =>
+        stalledBody(init?.signal, 200, { 'Content-Type': 'text/html' }),
+      );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const settled = client.exportPage({ url: 'https://slow.example' }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(7000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err.code).to.equal('TIMEOUT');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('does not reclassify body read errors that are not aborts', async () => {
+      fetchStub.callsFake(
+        async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new TypeError('terminated'));
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      );
+      const client = createApiClient({ ...mockConfig, maxRetries: 0 });
+      const err = (await client.map({ url: 'https://example.com' }).then(
+        () => undefined,
+        (e: unknown) => e,
+      )) as Error & { code?: string };
+      expect(err).to.be.instanceOf(TypeError);
+      expect(err.code).to.equal(undefined);
+      expect(err.message).to.equal('terminated');
+    });
+
+    it('preserves caller cancellation while reading a body', async () => {
+      const caller = new AbortController();
+      fetchStub.callsFake(async (_url: string, init?: RequestInit) =>
+        stalledBody(init?.signal),
+      );
+      const client = createApiClient({ ...mockConfig, maxRetries: 0 });
+      const settled = client
+        .performance({ url: 'https://example.com' }, caller.signal)
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      caller.abort();
+      const err = (await settled) as Error & { code?: string };
+      expect(err.name).to.equal('AbortError');
+      expect(err.code).not.to.equal('TIMEOUT');
+      expect(fetchStub.callCount).to.equal(1);
+    });
+
+    it('does not retry a deadline timeout through a custom shouldRetry predicate', async () => {
+      fetchStub.callsFake(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(
+                new DOMException('This operation was aborted', 'AbortError'),
+              );
+            });
+          }),
+      );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const settled = client.getCrawl('crawl-1').then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(30000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err.code).to.equal('TIMEOUT');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('honors Retry-After from a custom response handler', async () => {
+      fetchStub
+        .onFirstCall()
+        .resolves(
+          new Response('busy', {
+            status: 503,
+            headers: { 'Retry-After': '4' },
+          }),
+        )
+        .onSecondCall()
+        .resolves(
+          new Response(JSON.stringify({ status: 'completed', pages: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({ ...mockConfig, maxRetries: 2 });
+        const promise = client.getCrawl('crawl-1');
+        await clock.tickAsync(3000);
+        expect(fetchStub.callCount).to.equal(1);
+        await clock.tickAsync(1500);
+        await promise;
+        expect(fetchStub.callCount).to.equal(2);
+      } finally {
+        clock.restore();
+      }
+    });
   });
 });

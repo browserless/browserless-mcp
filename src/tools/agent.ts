@@ -748,7 +748,8 @@ export const buildSkillEventProps = (
   const normalizedSite = listingSite
     ? normalizeSiteHost(params.site!) || params.site
     : undefined;
-  const siteSkillLoad = !listingSite && !!params.id?.includes('/');
+  const trimmedId = params.id?.trim() ?? '';
+  const siteSkillLoad = !listingSite && trimmedId.includes('/');
   return {
     skill: params.id ?? `site:${normalizedSite}`,
     skill_action: listingSite ? 'list_site' : 'load',
@@ -757,8 +758,8 @@ export const buildSkillEventProps = (
       ? normalizedSite
       : siteSkillLoad
         ? normalizeSiteHost(
-            params.id!.replace(/^https?:\/\//i, '').split('/')[0],
-          ) || params.id!.split('/')[0]
+            trimmedId.replace(/^https?:\/\//i, '').split('/')[0],
+          ) || trimmedId.split('/')[0]
         : undefined,
     success: !!body,
     ...(loaded?.receipt
@@ -1097,8 +1098,11 @@ export function registerAgentTools(
       const rawSiteHost =
         params.site !== undefined
           ? params.site
-          : id.includes('/')
-            ? id.replace(/^https?:\/\//i, '').split('/')[0]
+          : id.trim().includes('/')
+            ? id
+                .trim()
+                .replace(/^https?:\/\//i, '')
+                .split('/')[0]
             : '';
       const siteHost = normalizeSiteHost(rawSiteHost);
       if (!compliant && siteHost) {

@@ -724,6 +724,45 @@ describe('browserless_skill tool', () => {
     expect(loadText).to.include('SITE SKILL: ebay.com/find-a-product');
   });
 
+  it('trims padded URL skill ids before extracting the host on a cold cache', async () => {
+    const domains: string[] = [];
+    sinon.stub(globalThis, 'fetch').callsFake(async (input) => {
+      const domain = new URL(String(input)).searchParams.get('domain') ?? '';
+      domains.push(domain);
+      return new Response(
+        JSON.stringify(
+          domain === 'ebay.com'
+            ? [{ task: 'find-a-product', title: 'Find', skill_md: '# Find' }]
+            : [],
+        ),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    const skillCall = addToolSpy
+      .getCalls()
+      .find((c) => c.args[0].name === 'browserless_skill');
+    const result = await skillCall!.args[0].execute(
+      { id: ' https://www.ebay.com/find-a-product ' },
+      mockContext,
+    );
+    expect(domains).to.include('ebay.com');
+    expect(domains).not.to.include('https:');
+    const text = (result.content[0] as Extract<Content, { type: 'text' }>).text;
+    expect(text).to.include('SITE SKILL: ebay.com/find-a-product');
+  });
+
+  it('reports the normalized host for padded URL skill ids in analytics', () => {
+    expect(
+      buildSkillEventProps(
+        { id: ' https://www.ebay.com/find-a-product ' },
+        'body',
+      ),
+    ).to.include({
+      skill_action: 'load',
+      site_skill: true,
+      host: 'ebay.com',
+    });
+  });
   it('reports no recipe for an unknown host', async () => {
     const skillCall = addToolSpy
       .getCalls()

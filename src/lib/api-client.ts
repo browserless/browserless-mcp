@@ -190,6 +190,21 @@ export function parseRetryAfterMs(
   return delta > 0 ? delta : undefined;
 }
 
+/** Deadline aborts surface as AbortError (or TimeoutError on some runtimes). */
+const isAbortError = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  ((error as { name?: unknown }).name === 'AbortError' ||
+    (error as { name?: unknown }).name === 'TimeoutError');
+
+const deadlineTimeoutError = (timeout: number): Error =>
+  Object.assign(
+    new Error(
+      `Request timed out after ${timeout}ms. Try increasing the timeout parameter or simplifying the request.`,
+    ),
+    { code: 'TIMEOUT', apiTimedOut: true },
+  );
+
 class TransientSearchError extends Error {
   constructor(public readonly response: SearchResponse) {
     super(`Transient search failure: ${response.errorCode ?? 'unknown'}`);
@@ -287,13 +302,8 @@ function apiFetch<T>(
               : controller.signal,
           });
         } catch (error) {
-          if (timedOut && !opts.signal?.aborted) {
-            throw Object.assign(
-              new Error(
-                `Request timed out after ${opts.timeout}ms. Try increasing the timeout parameter or simplifying the request.`,
-              ),
-              { code: 'TIMEOUT', apiTimedOut: true },
-            );
+          if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
+            throw deadlineTimeoutError(opts.timeout);
           }
           throw error;
         }
@@ -301,8 +311,20 @@ function apiFetch<T>(
           await throwIfProfileMissing(res, opts.profile);
           return await handle(res);
         } catch (error) {
+          // The deadline also aborts body reads inside response handlers.
+          if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
+            throw deadlineTimeoutError(opts.timeout);
+          }
           if (error instanceof Error && !res.ok) {
-            Object.assign(error, { apiStatus: res.status });
+            const attached = (error as { retryAfterMs?: unknown }).retryAfterMs;
+            const retryAfterMs =
+              typeof attached === 'number'
+                ? undefined
+                : parseRetryAfterMs(res.headers.get('retry-after'));
+            Object.assign(error, {
+              apiStatus: res.status,
+              ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+            });
           }
           throw error;
         }
@@ -323,6 +345,8 @@ function apiFetch<T>(
       },
       shouldRetry: (error) =>
         !opts.signal?.aborted &&
+        // Deadline timeouts are never retried, even by custom predicates.
+        !(error as { apiTimedOut?: boolean }).apiTimedOut &&
         (opts.shouldRetry ?? defaultShouldRetry)(error),
     },
   );
