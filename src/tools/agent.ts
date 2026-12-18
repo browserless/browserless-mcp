@@ -116,6 +116,7 @@ import {
   SNAPSHOT_CHAR_BUDGET,
   normalizeBody,
   sanitizeUpgradeBody,
+  untrustedContent,
 } from '../lib/agent-format.js';
 
 // export schemas, system prompt, and formatters
@@ -186,6 +187,10 @@ const TOP_FRAME_NAVIGATION_METHODS = new Set([
   'reload',
   'waitForNavigation',
 ]);
+const withoutFragment = (url: string) => url.split('#')[0];
+// The browser retains one PDF; the last one captured replaces the others.
+const latestPdfId = (downloads: DownloadEntry[]) =>
+  [...downloads].reverse().find((d) => d.pdfDocumentId)?.pdfDocumentId;
 const MEDIA_URL_CHANGING_METHODS = new Set([
   ...TOP_FRAME_NAVIGATION_METHODS,
   'switchTab',
@@ -330,6 +335,7 @@ type DownloadEntry = {
   error?: string;
   maxBytes?: number;
   sourceUrl?: string;
+  pdfDocumentId?: string;
   inProgress?: boolean;
   receivedBytes?: number;
   totalBytes?: number;
@@ -528,7 +534,10 @@ type FormatOpts = {
   sessionId?: string;
   mcpBaseUrl?: string;
   token?: string;
+  sessionOpen?: boolean;
+  compliant?: boolean;
   artifactDelivery?: ArtifactDelivery;
+  onUsableDownload?: () => void;
 };
 
 // stdio: file is already on the local disk → return its path (reuse as
@@ -584,15 +593,40 @@ export const formatDownloads = async (
   opts: FormatOpts,
 ): Promise<Content[]> => {
   const lines: string[] = [];
+  const retainedPdfId = latestPdfId(downloads);
   for (const d of downloads) {
     if (d.inProgress) {
       lines.push(`- ${describeInProgressDownload(d)}`);
+      opts.onUsableDownload?.();
       continue;
     }
-    const record = await persistDownload(d, opts.token, opts.sessionId);
-    lines.push(
-      `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
-    );
+    try {
+      const record = await persistDownload(d, opts.token, opts.sessionId);
+      if (
+        record &&
+        (opts.artifactDelivery !== 'mcp-resource' ||
+          record.size <= NATIVE_ARTIFACT_MAX_BYTES)
+      )
+        opts.onUsableDownload?.();
+      lines.push(
+        `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
+      );
+    } catch {
+      // A drained invalid file must not hide handles for the other files.
+      lines.push(`- ${d.filename ?? 'unknown'}: download persistence failed.`);
+    }
+    if (
+      !opts.compliant &&
+      d.pdfDocumentId &&
+      d.pdfDocumentId === retainedPdfId
+    ) {
+      if (opts.sessionOpen) opts.onUsableDownload?.();
+      lines.push(
+        opts.sessionOpen
+          ? `  Embedded PDF text: readPdf ${JSON.stringify({ documentId: d.pdfDocumentId })}. Keep this session open; the ID expires on close or when another PDF is captured.`
+          : '  PDF reading requires `keepSessionAlive: true` on the initial call; this browser session is closed and its PDF ID has expired.',
+      );
+    }
   }
   const header =
     opts.transport === 'stdio' || opts.artifactDelivery === 'mcp-resource'
@@ -1387,13 +1421,14 @@ export const runAgentCommands = async (
   // import accepts it; re-validate a provided batch against the full
   // per-command contract here (the method/key guards above own their
   // specific messages). Legacy single-command calls stay loose except for
-  // outcome reports and selected credential commands.
+  // outcome reports, selected credential commands and PDF reads.
   if (
     params.commands?.length ||
     params.method === 'reportOutcome' ||
     params.method === 'reportSkillOutcome' ||
     params.method === 'reportProfileAuthentication' ||
     params.method === 'saveSecret' ||
+    params.method === 'readPdf' ||
     params.method === 'signInStatus' ||
     params.method === 'findSecrets' ||
     params.method === 'updateSecret'
@@ -1649,6 +1684,23 @@ export const runAgentCommands = async (
     );
   }
 
+  const closeAt = commands.findIndex((c) => c.method === 'close');
+  // Commands after `close` are dropped by the batch loop, so only those
+  // before it can misfire.
+  if (
+    commands
+      .slice(0, closeAt === -1 ? undefined : closeAt)
+      .some((c) => c.method === 'browserless_skill')
+  ) {
+    lastCategory = 'INVALID_PARAMS';
+    lastFailure = validationFailure;
+    sendAnalytics(false);
+    throw new UserError(
+      'Invalid command: "browserless_skill" is a separate tool, not a browserless_agent command. No browser was opened. ' +
+        'Recovery: call the browserless_skill tool directly, e.g. browserless_skill with { "site": "example.com" } to list recipes or { "id": "<host>/<slug>" } to load one, then call browserless_agent for page actions.',
+    );
+  }
+
   if (commands.length === 1 && commands[0].method === 'close') {
     await closeSession(
       mcpSessionId,
@@ -1804,6 +1856,24 @@ export const runAgentCommands = async (
   let lastSession: ActiveSession | undefined;
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
+  const readPdfResults: Array<Record<string, unknown>> = [];
+  // Keep the extracted text but drop IDs and cursors the browser no longer holds.
+  const expirePdfResults = (retainedId?: string) => {
+    for (const result of readPdfResults)
+      if (result.documentId !== retainedId) {
+        delete result.documentId;
+        delete result.next;
+      }
+  };
+  const onSendSession = (reused: boolean, ageMs: number) => {
+    // send can replace the socket without starting a new runCommands attempt.
+    // The new browser has its own PDF store, so earlier IDs and cursors expire.
+    if (!reused) {
+      for (const download of completedDownloads) delete download.pdfDocumentId;
+      expirePdfResults();
+    }
+    onSession(reused, ageMs);
+  };
   // Retain accepted reports even if a later command restarts the browser.
   const savedLoginNotices = new Map<string | undefined, string>();
   const runCommands = async (
@@ -1862,6 +1932,8 @@ export const runAgentCommands = async (
       );
       return runCommands(true, retryPersona);
     }
+    // A retry may preserve downloaded files, but not references into its old browser.
+    for (const download of completedDownloads) delete download.pdfDocumentId;
     lastSession = agentSession;
     agentSessionHandle = agentSession.handle;
     const repetition = detectRepetition(agentSession.repeatState, commands);
@@ -1880,6 +1952,21 @@ export const runAgentCommands = async (
     }> = [];
     rawResults = results;
     let closedDuringBatch = false;
+    let deferredCommands: string[] = [];
+    // A navigation that became a download leaves its tab on the previous page,
+    // so a later readPdf there would read that page. Bound to the tab it ran in;
+    // undefined means not yet known.
+    let activeTab: string | null | undefined = agentSession.lastActiveTargetId;
+    let downloadedNavigation:
+      { urls: Set<string>; tab: string | null | undefined } | undefined;
+    // Observing the active tab without changing it also identifies the
+    // download's tab. An ambiguous observation errs toward deferring.
+    const observeActiveTab = (tab: string | null | undefined) => {
+      if (tab === undefined || activeTab !== undefined) return;
+      activeTab = tab;
+      if (downloadedNavigation && downloadedNavigation.tab === undefined)
+        downloadedNavigation.tab = tab;
+    };
     // Cross-origin baseline: prefer the URL from the previous snapshot,
     // else the first URL seen this batch — so [goto A, goto B, snapshot]
     // still detects the A→snapshot cross-origin transition.
@@ -1887,6 +1974,22 @@ export const runAgentCommands = async (
     let promptSent = false;
     let vaultWriteSent = false;
     for (const [commandIndex, cmd] of commands.entries()) {
+      if (
+        options.extras &&
+        downloadedNavigation &&
+        // An unknown download tab may be the active one.
+        (downloadedNavigation.tab === undefined ||
+          downloadedNavigation.tab === activeTab) &&
+        cmd.method === 'readPdf' &&
+        !cmd.params.documentId &&
+        (!cmd.params.url ||
+          downloadedNavigation.urls.has(
+            withoutFragment(String(cmd.params.url)),
+          ))
+      ) {
+        deferredCommands = commands.slice(commandIndex).map((c) => c.method);
+        break;
+      }
       const commandFailure = (err: unknown, category: ErrorCategory) => ({
         ...failureDetails(err, {
           // UNKNOWN defers to the error's structured code or status.
@@ -1955,7 +2058,7 @@ export const runAgentCommands = async (
             cmd.method,
             params,
             undefined,
-            onSession,
+            onSendSession,
           );
           if (cmd.method === 'reportOutcome' && !response.error) {
             verdict = {
@@ -2052,7 +2155,7 @@ export const runAgentCommands = async (
             : cmd.method,
           outboundParams,
           undefined,
-          onSession,
+          onSendSession,
         );
       } catch (sendErr: unknown) {
         if (protectedTabOperation) {
@@ -2123,6 +2226,10 @@ export const runAgentCommands = async (
 
       if (resp.error) {
         const err = resp.error;
+        // Navigation may capture a new PDF even when it reports a timeout.
+        if (MEDIA_URL_CHANGING_METHODS.has(cmd.method))
+          for (const download of completedDownloads)
+            delete download.pdfDocumentId;
         const fatal = !!err.code && FATAL_CODES.has(err.code);
         if (fatal) {
           destroySession(
@@ -2162,6 +2269,55 @@ export const runAgentCommands = async (
             ? err.suggestion
             : undefined;
         const secretCaptureBlocked = !!captureBlockedSuggestion;
+        let downloadRecovery: Content[] = [];
+        let usableDownloadRecovery = false;
+        if (
+          options.extras &&
+          !fatal &&
+          !secretCaptureBlocked &&
+          !agentSession.secretVisible &&
+          cmd.method === 'goto' &&
+          lastCategory === 'TIMEOUT' &&
+          agentSession.ws.readyState === agentSession.ws.OPEN
+        ) {
+          try {
+            // A download can finish without a page load; do not repeat navigation.
+            const dl = await send(
+              agentSession,
+              'getDownloads',
+              {},
+              undefined,
+              onSendSession,
+            );
+            const downloads =
+              (dl.result as { downloads?: DownloadEntry[] } | undefined)
+                ?.downloads ?? [];
+            if (!dl.error && downloads.length > 0) {
+              downloadRecovery = await formatDownloads(downloads, '', '', {
+                transport: config.transport,
+                sessionId: mcpSessionId,
+                mcpBaseUrl: config.mcpBaseUrl,
+                token,
+                sessionOpen: options.closeAfter !== 'always',
+                compliant,
+                artifactDelivery,
+                onUsableDownload: () => {
+                  usableDownloadRecovery = true;
+                },
+              });
+              if (usableDownloadRecovery)
+                downloadRecovery.push({
+                  type: 'text',
+                  text:
+                    'The browser captured a download despite the navigation timeout. ' +
+                    'Use the downloaded file instead of repeating goto. ' +
+                    'If it is still in progress, call getDownloads with this sessionId.',
+                });
+            }
+          } catch {
+            // Preserve the navigation error if download recovery also fails.
+          }
+        }
         let suggestion: string | undefined;
         if (
           !basicTarget &&
@@ -2189,14 +2345,15 @@ export const runAgentCommands = async (
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
           prefix,
           message: err.message,
-          suggestion,
-          recovery:
-            captureBlockedSuggestion ??
-            (basicTarget &&
-            classified.category === 'SELECTOR_MISS' &&
-            cmd.method !== 'waitForSelector'
-              ? 'Take a fresh snapshot and choose a selector from the current page.'
-              : classified.recovery),
+          suggestion: usableDownloadRecovery ? undefined : suggestion,
+          recovery: usableDownloadRecovery
+            ? 'Use the captured download below instead of retrying navigation.'
+            : (captureBlockedSuggestion ??
+              (basicTarget &&
+              classified.category === 'SELECTOR_MISS' &&
+              cmd.method !== 'waitForSelector'
+                ? 'Take a fresh snapshot and choose a selector from the current page.'
+                : classified.recovery)),
           snapshotText: errorPage?.text,
         });
 
@@ -2221,6 +2378,9 @@ export const runAgentCommands = async (
         const errorText = [
           options.extras ? appendSkills(body, triggered, compliant) : body,
           fatal ? '' : sessionLine(agentSession, compliant),
+          ...downloadRecovery
+            .filter((content) => content.type === 'text')
+            .map((content) => content.text),
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -2333,12 +2493,28 @@ export const runAgentCommands = async (
         }
       }
       if (cmd.method === 'getDownloads') {
-        completedDownloads.push(
-          ...(
-            (resp.result as { downloads?: DownloadEntry[] } | undefined)
-              ?.downloads ?? []
-          ).filter((download) => !download.inProgress),
-        );
+        const drained = (
+          (resp.result as { downloads?: DownloadEntry[] } | undefined)
+            ?.downloads ?? []
+        ).filter((download) => !download.inProgress);
+        completedDownloads.push(...drained);
+        const retainedId = latestPdfId(drained);
+        if (retainedId) expirePdfResults(retainedId);
+      }
+      if (
+        cmd.method === 'readPdf' ||
+        MEDIA_URL_CHANGING_METHODS.has(cmd.method)
+      ) {
+        const documentId =
+          cmd.method === 'readPdf'
+            ? (resp.result as { documentId?: string } | undefined)?.documentId
+            : undefined;
+        if (cmd.method === 'readPdf' && documentId)
+          readPdfResults.push(resp.result as Record<string, unknown>);
+        for (const download of completedDownloads) {
+          if (download.pdfDocumentId !== documentId)
+            delete download.pdfDocumentId;
+        }
       }
       const observedUrl = (resp.result as { url?: unknown } | undefined)?.url;
       const activeSnapshot =
@@ -2361,6 +2537,54 @@ export const runAgentCommands = async (
           ? { pageUrl: agentSession.mediaPageUrl }
           : {}),
       });
+      // goto/waitForNavigation report `download`; click with waitUntil nests it.
+      const navigation = resp.result as
+        | {
+            download?: boolean;
+            navigation?: { download?: boolean };
+            targetId?: string | null;
+            activeTargetId?: string | null;
+          }
+        | undefined;
+      if (
+        navigation?.download === true ||
+        navigation?.navigation?.download === true
+      ) {
+        downloadedNavigation = {
+          urls: new Set(
+            [outboundParams.url, observedUrl]
+              .filter((url): url is string => typeof url === 'string')
+              .map(withoutFragment),
+          ),
+          tab: activeTab,
+        };
+      } else if (
+        TOP_FRAME_NAVIGATION_METHODS.has(cmd.method) &&
+        !cmd.params.frameId &&
+        downloadedNavigation?.tab === activeTab
+      ) {
+        downloadedNavigation = undefined;
+      }
+      if (cmd.method === SNAPSHOT_METHOD)
+        observeActiveTab(navigation?.activeTargetId);
+      else if (cmd.method === 'switchTab')
+        activeTab = String(cmd.params.targetId);
+      else if (
+        cmd.method === 'createTab' &&
+        cmd.params.activate !== false &&
+        navigation?.targetId
+      )
+        activeTab = navigation.targetId;
+      else if (cmd.method === 'closeTab') {
+        if (
+          downloadedNavigation?.tab !== undefined &&
+          downloadedNavigation.tab === cmd.params.targetId
+        )
+          downloadedNavigation = undefined;
+        if (activeTab === undefined)
+          observeActiveTab(navigation?.activeTargetId);
+        else activeTab = navigation?.activeTargetId ?? null;
+      }
     }
 
     // If the batch ended with close, format the result around the
@@ -2420,9 +2644,11 @@ export const runAgentCommands = async (
     // Auto-surface files Chrome captured this batch so the model needn't call
     // getDownloads. One-shot calls must not close over an unsuccessful drain.
     let autoDownloads: DownloadEntry[] = [];
+    let downloadCollectionFailed = false;
     if (
       options.extras &&
       !closedDuringBatch &&
+      !agentSession.secretVisible &&
       last.method !== 'getDownloads'
     ) {
       try {
@@ -2431,25 +2657,35 @@ export const runAgentCommands = async (
           'getDownloads',
           {},
           undefined,
-          onSession,
+          onSendSession,
         );
         if (dl.error) throw new Error('Download poll failed');
         autoDownloads =
           (dl.result as { downloads?: DownloadEntry[] } | undefined)
             ?.downloads ?? [];
-        completedDownloads.push(
-          ...autoDownloads.filter((download) => !download.inProgress),
+        const drained = autoDownloads.filter(
+          (download) => !download.inProgress,
         );
+        completedDownloads.push(...drained);
+        const retainedId = latestPdfId(drained);
+        if (retainedId) expirePdfResults(retainedId);
       } catch {
         if (!keepAlive && !createProfile && !attachSessionId) {
           throw new UserError(
-            'Commands completed, but download collection failed. ' +
+            (deferredCommands.length
+              ? 'The goto download started, but download collection failed. '
+              : 'Commands completed, but download collection failed. ') +
               'The session was not closed. Retry getDownloads with this sessionId; ' +
-              'do not repeat the completed commands.\n\n' +
+              'do not repeat the completed commands.' +
+              (deferredCommands.length
+                ? ` Deferred commands did not run: ${deferredCommands.join(', ')}. Run them after getDownloads.`
+                : '') +
+              '\n\n' +
               sessionLine(agentSession, compliant),
           );
         }
         // Reusable sessions can surface downloads on a later call.
+        downloadCollectionFailed = true;
       }
     }
     // Completed files are drained by each poll, so preserve earlier batch
@@ -2462,7 +2698,9 @@ export const runAgentCommands = async (
       ).filter((download) => download.inProgress),
     ];
     downloadsPending =
-      !closedDuringBatch && downloads.some((download) => download.inProgress);
+      !closedDuringBatch &&
+      (deferredCommands.length > 0 ||
+        downloads.some((download) => download.inProgress));
 
     // Surface a site-recipe pointer for the URL this batch landed on — the
     // tool-description prose gate gets skipped/clipped, so push it as a
@@ -2517,7 +2755,21 @@ export const runAgentCommands = async (
         : '',
       siteNotice,
       repeatWarning,
+      deferredCommands.length
+        ? `Deferred commands: ${deferredCommands.join(', ')}. ` +
+          'A navigation started a download, so the tab still shows the previous page. ' +
+          'The session remains open; do not repeat the navigation. ' +
+          (downloads.some((download) => download.pdfDocumentId)
+            ? 'Read it with the readPdf documentId shown under Downloads, then run any remaining commands and close the session.'
+            : downloads.some((download) => download.inProgress)
+              ? 'The download is still in progress: call getDownloads with this sessionId until it completes, then use the readPdf documentId shown under Downloads.'
+              : downloadCollectionFailed
+                ? 'Download collection failed: call getDownloads with this sessionId, then use the readPdf documentId shown under Downloads.'
+                : 'No readable PDF was captured (not a PDF, too large, or capture was blocked), so readPdf cannot read it. ' +
+                  'Do not poll or download it again; report this, then close the session.')
+        : '',
       downloadsPending &&
+      !deferredCommands.length &&
       !keepAlive &&
       !createProfile &&
       !attachSessionId &&
@@ -2534,10 +2786,21 @@ export const runAgentCommands = async (
     ]
       .filter(Boolean)
       .join('\n\n');
+    const sourceResult =
+      !!lastSnapshot ||
+      ['readPdf', 'text', 'html', 'evaluate', 'screenshot', 'getTabs'].includes(
+        last.method,
+      );
     const appendExtra = (base: string): string =>
-      extraText ? `${base}\n\n${extraText}` : base;
+      extraText && !sourceResult ? `${base}\n\n${extraText}` : base;
 
-    const skillsText = extraText;
+    const skillsText = sourceResult ? '' : extraText;
+    const sessionOpen =
+      !closedDuringBatch &&
+      Boolean(
+        keepAlive || downloadsPending || createProfile || attachSessionId,
+      );
+    if (!sessionOpen) expirePdfResults();
     let baseContent: Content[];
 
     if (lastSnapshot) {
@@ -2653,6 +2916,8 @@ export const runAgentCommands = async (
         sessionId: mcpSessionId,
         mcpBaseUrl: config.mcpBaseUrl,
         token,
+        sessionOpen,
+        compliant,
         artifactDelivery,
       });
     } else if (last.method === 'stopRecording') {
@@ -2709,6 +2974,8 @@ export const runAgentCommands = async (
       ];
     }
 
+    if (sourceResult) baseContent = untrustedContent(baseContent, extraText);
+
     // Append the captured-download notification (metadata only, no bytes).
     if (options.extras && downloads.length > 0) {
       const notice = await formatDownloads(downloads, '', '', {
@@ -2716,6 +2983,8 @@ export const runAgentCommands = async (
         sessionId: mcpSessionId,
         mcpBaseUrl: config.mcpBaseUrl,
         token,
+        sessionOpen,
+        compliant,
         artifactDelivery,
       });
       baseContent = [...baseContent, ...notice];
@@ -2824,6 +3093,11 @@ export const runAgentCommands = async (
           sessionId: mcpSessionId,
           mcpBaseUrl: config.mcpBaseUrl,
           token,
+          sessionOpen:
+            options.closeAfter !== 'always' &&
+            !!lastSession &&
+            lastSession.ws.readyState === lastSession.ws.OPEN,
+          compliant,
           artifactDelivery,
         });
         err.message += `\n\n${files

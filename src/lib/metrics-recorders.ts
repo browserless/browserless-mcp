@@ -10,10 +10,24 @@
 // against the started provider) and are undefined until then, so each recorder
 // no-ops before init and never throws into the calling path.
 
-import { metrics, type Counter, type Histogram } from '@opentelemetry/api';
+import {
+  metrics,
+  type Attributes,
+  type Counter,
+  type Histogram,
+} from '@opentelemetry/api';
 import { hashToken } from './utils.js';
 
 export const METER_NAME = 'browserless-mcp';
+
+const MCP_DURATION_OPTIONS = {
+  unit: 's',
+  advice: {
+    explicitBucketBoundaries: [
+      0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300,
+    ],
+  },
+};
 
 // Seconds: retain sub-second resolution for Redis/auth and cover long tools/sessions.
 const DURATION_ADVICE = {
@@ -48,6 +62,8 @@ let redisErrors: Counter | undefined;
 let sessionLifetime: Histogram | undefined;
 let mcpRequests: Counter | undefined;
 let mcpDuration: Histogram | undefined;
+let mcpOperationDuration: Histogram | undefined;
+let mcpSessionDuration: Histogram | undefined;
 let eventStoreContextMissing: Counter | undefined;
 
 export type CursorKind =
@@ -118,6 +134,17 @@ export const createSyncInstruments = (): void => {
     unit: 's',
     advice: DURATION_ADVICE,
   });
+  mcpOperationDuration = meter.createHistogram(
+    'mcp.server.operation.duration',
+    {
+      ...MCP_DURATION_OPTIONS,
+      description: 'MCP request duration (OpenTelemetry semantic conventions)',
+    },
+  );
+  mcpSessionDuration = meter.createHistogram('mcp.server.session.duration', {
+    ...MCP_DURATION_OPTIONS,
+    description: 'MCP session duration (OpenTelemetry semantic conventions)',
+  });
   eventStoreContextMissing = meter.createCounter(
     'browserless.mcp.event_store.context_missing',
     {
@@ -138,6 +165,8 @@ export const resetSyncInstruments = (): void => {
   sessionLifetime = undefined;
   mcpRequests = undefined;
   mcpDuration = undefined;
+  mcpOperationDuration = undefined;
+  mcpSessionDuration = undefined;
   eventStoreContextMissing = undefined;
   accountsEnabled = false;
   accountWindow.clear();
@@ -230,6 +259,28 @@ export const recordMcpRequest = (
       mcpDuration?.record(durationMs / 1000, { outcome, method });
   } catch {
     /* never break request handling */
+  }
+};
+
+export const recordMcpOperation = (
+  seconds: number,
+  attributes: Attributes,
+): void => {
+  try {
+    mcpOperationDuration?.record(seconds, attributes);
+  } catch {
+    // Observation does not affect request handling.
+  }
+};
+
+export const recordMcpSession = (
+  seconds: number,
+  attributes: Attributes,
+): void => {
+  try {
+    mcpSessionDuration?.record(seconds, attributes);
+  } catch {
+    // Observation does not affect session cleanup.
   }
 };
 

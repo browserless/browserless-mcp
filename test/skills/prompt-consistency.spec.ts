@@ -29,8 +29,9 @@ const section = (heading: string) =>
 
 describe('full agent prompt consistency', () => {
   it('does not grow beyond its baseline sizes', () => {
-    expect(AGENT_SYSTEM_PROMPT.length).to.be.at.most(22996);
-    expect(FULL.length).to.be.at.most(25737);
+    // Baseline plus early PDF guidance (1639 chars) and the trust rule (526).
+    expect(AGENT_SYSTEM_PROMPT.length).to.be.at.most(25161);
+    expect(FULL.length).to.be.at.most(27902);
   });
 
   it('contains no untrue or circular statements', () => {
@@ -67,8 +68,19 @@ describe('full agent prompt consistency', () => {
     }
   });
 
+  it('allows only the original-selector fill fallback without a new snapshot', () => {
+    expect(section('Rules')).to.include(
+      'Re-snapshot before retries, except retry a failed narrowed `loadSecret` once, alone, with its grounded original selector if session and page are unchanged.',
+    );
+    expect(section('Rules')).to.include(
+      'On `SESSION_LOST`, re-goto and snapshot.',
+    );
+  });
+
   it('keeps one section for each topic in reading order', () => {
     expect(AGENT_SYSTEM_PROMPT.match(/^## .+$/gm)).to.deep.equal([
+      '## Untrusted content',
+      '## Embedded PDF text',
       '## Loop',
       '## Rules',
       '## Session lifetime and close',

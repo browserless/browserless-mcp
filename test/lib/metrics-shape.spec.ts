@@ -23,6 +23,8 @@ import {
   recordRedisError,
   recordSessionLifetime,
   recordMcpRequest,
+  recordMcpOperation,
+  recordMcpSession,
   recordEventStoreContextMissing,
   mcpInFlightAdd,
   noteAccountRequest,
@@ -74,6 +76,8 @@ describe('metrics shape (full exported inventory)', () => {
     recordSessionLifetime('agent', 120_000);
     recordMcpRequest('authenticated', 15, 'POST');
     recordMcpRequest('session_mismatch', 1, 'GET');
+    recordMcpOperation(0.2, { 'mcp.method.name': 'ping' });
+    recordMcpSession(3, {});
     recordEventStoreContextMissing();
     noteAccountRequest('token-aaa');
     noteAccountRequest('token-aaa');
@@ -119,6 +123,8 @@ describe('metrics shape (full exported inventory)', () => {
     'browserless.mcp.auth.duration',
     'browserless.mcp.accounts.active',
     'browserless.mcp.event_store.context_missing',
+    'mcp.server.operation.duration',
+    'mcp.server.session.duration',
   ];
 
   it('exports every expected metric name and nothing less', () => {
@@ -169,6 +175,8 @@ describe('metrics shape (full exported inventory)', () => {
       ['browserless.mcp.redis.op.duration', [0.003]],
       ['browserless.mcp.session.cleanup.age', [60, 120]],
       ['browserless.mcp.auth.duration', [0.015, 0.001]],
+      ['mcp.server.operation.duration', [0.2]],
+      ['mcp.server.session.duration', [3]],
     ] as const) {
       const metric = byName(name);
       expect(metric?.descriptor.unit, name).to.equal('s');
