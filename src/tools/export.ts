@@ -42,7 +42,9 @@ export const ExportParamsSchema = z.object({
   bestAttempt: z
     .boolean()
     .optional()
-    .describe('When true, proceed even if awaited events fail or timeout.'),
+    .describe(
+      'When true, proceed even if awaited events fail or timeout. Useful for slow or SPA pages that time out waiting for load/networkidle.',
+    ),
   includeResources: z
     .boolean()
     .optional()

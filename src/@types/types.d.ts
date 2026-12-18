@@ -142,6 +142,10 @@ export interface RetryOptions {
   maxRetries: number;
   baseDelayMs: number;
   shouldRetry?: (error: Error) => boolean;
+  /** Optional override for the delay before the next retry (e.g. from Retry-After). */
+  getDelayMs?: (error: Error, attempt: number) => number | undefined;
+  /** Optional AbortSignal to cancel pending retry sleep immediately. */
+  signal?: AbortSignal;
 }
 
 /* ------------------------------------------------------------------ */

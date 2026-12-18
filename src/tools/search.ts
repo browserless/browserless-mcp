@@ -49,7 +49,11 @@ export const SearchScrapeOptionsSchema = z.object({
 });
 
 export const SearchParamsSchema = z.object({
-  query: z.string().min(1).describe('The search query string'),
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('The search query string (non-empty)'),
   limit: z
     .number()
     .int()
@@ -63,11 +67,15 @@ export const SearchParamsSchema = z.object({
     .string()
     .optional()
     .default('en')
-    .describe('Language code for search results (default: "en")'),
+    .describe(
+      'ISO 639-1 language code for search results (e.g. "en", "es", "fr"; default: "en")',
+    ),
   country: z
     .string()
     .optional()
-    .describe('Country code for geo-targeted results'),
+    .describe(
+      'Two-letter ISO 3166-1 alpha-2 country code for geo-targeted results (e.g. "US", "GB")',
+    ),
   location: z
     .string()
     .optional()
@@ -201,8 +209,16 @@ export function registerSearchTool(
     },
     format: (response, params) => {
       if (!response.success) {
+        const recovery =
+          response.errorCode === 'upstream_timeout'
+            ? ' Recovery: simplify the query, reduce limit, omit scrapeOptions, or retry shortly.'
+            : response.errorCode === 'upstream_unavailable'
+              ? ' Recovery: search engines are temporarily unavailable; retry shortly or use browserless_smartscraper if you already have a target URL.'
+              : response.errorCode === 'no_results'
+                ? ' Recovery: broaden or simplify the query, or remove restrictive filters (tbs, categories, country).'
+                : '';
         throw new UserError(
-          `Search failed: ${response.error ?? 'Unknown error'}`,
+          `Search failed: ${response.error ?? 'Unknown error'}${recovery}`,
         );
       }
       const blocks: Content[] = [];
