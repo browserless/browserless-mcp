@@ -6,6 +6,7 @@ import {
   verifySkillReceipt,
   listSiteSkillsForHost,
   loadSiteSkill,
+  normalizeSiteHost,
   renderSiteSkillList,
   siteRecipeNotice,
   hydrateRemoteSkills,
@@ -671,6 +672,21 @@ describe('site skills', function () {
       expect(requestedUrl).to.equal(
         'https://production-lon.browserless.io/skills?domain=shop.example&token=secret%20token',
       );
+    });
+  });
+
+  describe('normalizeSiteHost', () => {
+    it('strips scheme, www., port, path, and whitespace', () => {
+      expect(normalizeSiteHost('https://www.ebay.com/sch/i.html?q=1')).to.equal(
+        'ebay.com',
+      );
+      expect(normalizeSiteHost('http://Airbnb.com:443/rooms/123')).to.equal(
+        'airbnb.com',
+      );
+      expect(normalizeSiteHost('  www.example.org/docs  ')).to.equal(
+        'example.org',
+      );
+      expect(normalizeSiteHost('example.com:8080')).to.equal('example.com');
     });
   });
 });

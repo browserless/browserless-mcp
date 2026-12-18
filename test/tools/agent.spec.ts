@@ -695,6 +695,35 @@ describe('browserless_skill tool', () => {
     expect(text).to.not.include('## Purpose');
   });
 
+  it('normalizes full URLs passed to browserless_skill site and id', async () => {
+    await seedSiteSkill(
+      'ebay.com',
+      'find-a-product',
+      '---\nname: find-a-product\ntitle: Find\nwebsite: ebay.com\n---\n# Find\n## Steps\n1. Search',
+    );
+    const skillCall = addToolSpy
+      .getCalls()
+      .find((c) => c.args[0].name === 'browserless_skill');
+    const listResult = await skillCall!.args[0].execute(
+      { site: 'https://www.ebay.com/sch/i.html?_nkw=laptop' },
+      mockContext,
+    );
+    const listText = (
+      listResult.content[0] as Extract<Content, { type: 'text' }>
+    ).text;
+    expect(listText).to.include('SITE RECIPES for ebay.com');
+    expect(listText).to.include('ebay.com/find-a-product');
+
+    const loadResult = await skillCall!.args[0].execute(
+      { id: 'https://www.ebay.com/find-a-product' },
+      mockContext,
+    );
+    const loadText = (
+      loadResult.content[0] as Extract<Content, { type: 'text' }>
+    ).text;
+    expect(loadText).to.include('SITE SKILL: ebay.com/find-a-product');
+  });
+
   it('reports no recipe for an unknown host', async () => {
     const skillCall = addToolSpy
       .getCalls()

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   createApiClient,
+  parseRetryAfterMs,
   ProfileNotFoundError,
 } from '../../src/lib/api-client.js';
 import { ResponseCache } from '../../src/lib/cache.js';
@@ -1433,6 +1434,157 @@ describe('createApiClient', () => {
         expect.fail('should have thrown');
       } catch (err) {
         expect((err as Error).message).to.include('Server error 500');
+      }
+    });
+  });
+
+  describe('resilience and recovery', () => {
+    it('parses delta-seconds and HTTP-date Retry-After headers', () => {
+      expect(parseRetryAfterMs('5')).to.equal(5000);
+      expect(parseRetryAfterMs('0')).to.equal(undefined);
+      expect(parseRetryAfterMs('')).to.equal(undefined);
+      expect(parseRetryAfterMs(null)).to.equal(undefined);
+      expect(parseRetryAfterMs('invalid')).to.equal(undefined);
+      const now = Date.parse('2026-12-18T12:00:00Z');
+      expect(parseRetryAfterMs('Fri, 18 Dec 2026 12:00:07 GMT', now)).to.equal(
+        7000,
+      );
+      expect(parseRetryAfterMs('Fri, 18 Dec 2026 11:59:55 GMT', now)).to.equal(
+        undefined,
+      );
+    });
+
+    it('surfaces Retry-After hint on 429 without retrying', async () => {
+      fetchStub.resolves(
+        new Response('Too Many Requests', {
+          status: 429,
+          statusText: 'Too Many Requests',
+          headers: { 'Retry-After': '7' },
+        }),
+      );
+
+      const client = createApiClient({ ...mockConfig, maxRetries: 2 });
+      try {
+        await client.search({ query: 'test' });
+        expect.fail('should have thrown');
+      } catch (err) {
+        expect((err as Error).message).to.equal(
+          'Server error 429: Too Many Requests (retry after 7s)',
+        );
+        expect(fetchStub.callCount).to.equal(1);
+      }
+    });
+
+    it('retries transient SearXNG upstream_timeout and recovers on next attempt', async () => {
+      fetchStub
+        .onFirstCall()
+        .resolves(
+          new Response(
+            JSON.stringify({
+              success: false,
+              totalResults: 0,
+              data: {},
+              error: 'SearXNG timed out',
+              errorCode: 'upstream_timeout',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+        .onSecondCall()
+        .resolves(
+          new Response(
+            JSON.stringify({
+              success: true,
+              totalResults: 1,
+              data: {
+                web: [{ title: 'Result', url: 'https://example.com' }],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      });
+      try {
+        const client = createApiClient({ ...mockConfig, maxRetries: 2 });
+        const promise = client.search({ query: 'browserless' });
+        await clock.tickAsync(3000);
+        const res = await promise;
+        expect(res.success).to.equal(true);
+        expect(res.totalResults).to.equal(1);
+        expect(fetchStub.callCount).to.equal(2);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('returns the final SearXNG failure response after exhausting retries', async () => {
+      fetchStub.callsFake(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: false,
+              totalResults: 0,
+              data: {},
+              error: 'Upstream unavailable',
+              errorCode: 'upstream_unavailable',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      );
+
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      });
+      try {
+        const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+        const promise = client.search({ query: 'browserless' });
+        await clock.tickAsync(3000);
+        const res = await promise;
+        expect(res.success).to.equal(false);
+        expect(res.errorCode).to.equal('upstream_unavailable');
+        expect(fetchStub.callCount).to.equal(2);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('converts client-side fetch timeout into a non-retried TIMEOUT error', async () => {
+      fetchStub.callsFake(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(
+                new DOMException('This operation was aborted', 'AbortError'),
+              );
+            });
+          }),
+      );
+
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      });
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const promise = client.map({ url: 'https://slow.example' });
+        const settled = promise.then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(7000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err).to.be.instanceOf(Error);
+        expect(err.code).to.equal('TIMEOUT');
+        expect(err.message).to.include('Request timed out after 1000ms');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
       }
     });
   });

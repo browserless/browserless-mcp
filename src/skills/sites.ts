@@ -77,11 +77,32 @@ export interface SiteSkill {
 const manifest = new Map<string, SiteSkill[]>();
 const byId = new Map<string, SiteSkill>();
 
-const bareHost = (host: string): string =>
-  host
+/**
+ * Normalize a site host or URL string (e.g. "https://www.ebay.com/sch/...",
+ * "ebay.com:443/itm", " www.ebay.com ") to its canonical bare hostname ("ebay.com").
+ */
+export const normalizeSiteHost = (input: string): string => {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('://') || trimmed.includes('/')) {
+    try {
+      const parsed = new URL(
+        trimmed.includes('://') ? trimmed : `https://${trimmed}`,
+      );
+      if (parsed.hostname) {
+        return parsed.hostname.toLowerCase().replace(/^www\./, '');
+      }
+    } catch {
+      /* fall through to string normalization */
+    }
+  }
+  return trimmed
     .toLowerCase()
     .replace(/:\d+$/, '')
     .replace(/^www\./, '');
+};
+
+const bareHost = (host: string): string => normalizeSiteHost(host);
 
 export const listSiteSkillsForHost = (host: string): SiteSkill[] =>
   manifest.get(bareHost(host)) ?? [];
@@ -132,7 +153,19 @@ export const loadSiteSkill = (
   id: string,
   attribution?: { token: string; mcpSessionId: string | undefined },
 ): { body: string; skill: SiteSkill; receipt?: SkillReceipt } | null => {
-  const skill = byId.get(id.toLowerCase());
+  const trimmedId = id.trim();
+  let skill = byId.get(trimmedId.toLowerCase());
+  if (!skill) {
+    const stripped = trimmedId.replace(/^https?:\/\//i, '');
+    const slash = stripped.indexOf('/');
+    if (slash > 0) {
+      const host = normalizeSiteHost(stripped.slice(0, slash));
+      const slug = stripped.slice(slash + 1).replace(/^\/+|\/+$/g, '');
+      if (host && slug) {
+        skill = byId.get(`${host}/${slug}`.toLowerCase());
+      }
+    }
+  }
   if (!skill) return null;
   let receipt: SkillReceipt | undefined;
   if (attribution?.token && skill.version !== undefined) {
