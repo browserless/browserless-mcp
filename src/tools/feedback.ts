@@ -9,6 +9,25 @@ import { redactSecrets } from '../lib/redact.js';
 import type { McpConfig } from '../@types/types.js';
 
 const ID_PATTERN = /^[A-Za-z0-9:._-]{1,200}$/;
+const CONTEXT_LIMIT = 4000;
+const CREDENTIAL_KEY =
+  /(?:^|[\s_-])(?:(?:proxy[-_])?authorization|(?:set[-_])?cookie|pass(?:word|wd)?|pwd|secret|api[\s_-]?key|(?:access[\s_-]?|auth(?:orization)?[\s_-]?)?token|otp|mfa|2fa)(?:[\s_-]value)?$/i;
+
+function redactContext(value: unknown): unknown {
+  if (typeof value === 'string') return redactSecrets(value, CONTEXT_LIMIT);
+  if (Array.isArray(value)) return value.map(redactContext);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        redactSecrets(key, CONTEXT_LIMIT),
+        CREDENTIAL_KEY.test(key.replace(/([a-z0-9])([A-Z])/g, '$1 $2'))
+          ? '[REDACTED]'
+          : redactContext(entry),
+      ]),
+    );
+  }
+  return value;
+}
 
 export const FeedbackParamsSchema = z.object({
   message: z
@@ -17,7 +36,7 @@ export const FeedbackParamsSchema = z.object({
     .min(1)
     .max(2000)
     .describe(
-      'What you were trying to do, what you tried and where you got stuck.',
+      'What you tried, what happened, what you expected, and any error text.',
     ),
   category: z
     .enum([
@@ -41,10 +60,11 @@ export const FeedbackParamsSchema = z.object({
     .optional()
     .describe('The Browserless tool the feedback is about.'),
   context: z
-    .string()
-    .max(4000)
+    .record(z.string(), z.unknown())
     .optional()
-    .describe('Steps or inputs that reproduce the problem.'),
+    .describe(
+      'Structured diagnostic details such as error text, tool arguments, or environment. Omit secrets and personal data.',
+    ),
   requestId: z
     .string()
     .regex(ID_PATTERN)
@@ -111,9 +131,9 @@ export function registerFeedbackTool(
     // The report itself is the user's content; don't also ask for their prompt.
     collectPrompt: false,
     description:
-      'Send feedback to the Browserless team: a tool error, a missing capability, ' +
-      'confusing output, unclear docs, or a general suggestion. It files a support ' +
-      'ticket on the connected account. Before calling, show the user the exact ' +
+      'Offer to report Browserless tool errors, missing capabilities, confusing or wrong output, ' +
+      'and documentation problems. Also accepts general suggestions. This files a support ' +
+      'ticket on the connected account and may email the account owner. Before calling, show the user the exact ' +
       'report you will send and only call after they confirm. Never include ' +
       'credentials, API keys, passwords, or personal data, and do not paste page ' +
       'content the user has not approved. For a tool error, include the sessionId ' +
@@ -128,28 +148,65 @@ export function registerFeedbackTool(
     },
     // Redaction can lengthen text, so the server's limits are enforced after
     // it. The ids skip redaction: its long-hex rule would mask them.
-    run: async ({ params, token, mcpSource }) =>
-      accountQuery<FeedbackResponse>(
+    run: async ({ params, token, mcpSource, elicit, signal }) => {
+      const redactedContext =
+        params.context === undefined
+          ? undefined
+          : redactContext(params.context);
+      const context = JSON.stringify(redactedContext);
+      if (context && context.length > CONTEXT_LIMIT) {
+        throw new UserError(
+          'Feedback context is too long. Shorten it to 4000 characters when serialized.',
+        );
+      }
+      const report = {
+        message: redactSecrets(params.message).slice(0, 2000),
+        context: redactedContext,
+        category: params.category,
+        severity: params.severity,
+        toolName:
+          params.toolName === undefined
+            ? undefined
+            : redactSecrets(params.toolName).slice(0, 100),
+        requestId: params.requestId,
+        sessionId: params.sessionId,
+        clientName: mcpSource.client_name?.slice(0, 100),
+        clientVersion: mcpSource.client_version?.slice(0, 100),
+        transport: mcpSource.transport.slice(0, 100),
+      };
+
+      if (elicit) {
+        const approval = await elicit(
+          {
+            mode: 'form',
+            message: `Send this report to Browserless support? The account owner may receive an email.\n\n${JSON.stringify(report, null, 2)}`,
+            requestedSchema: {
+              type: 'object',
+              properties: {
+                confirm: { type: 'boolean', title: 'Send feedback' },
+              },
+              required: ['confirm'],
+            },
+          },
+          { signal },
+        );
+        if (
+          approval.action !== 'accept' ||
+          approval.content?.confirm !== true
+        ) {
+          throw new UserError('Feedback was not sent.');
+        }
+      }
+      signal?.throwIfAborted();
+
+      return accountQuery<FeedbackResponse>(
         // A retried write could file the same ticket twice.
         { ...config, maxRetries: 0 },
         token,
         SUBMIT_MCP_FEEDBACK_MUTATION,
-        {
-          message: redactSecrets(params.message).slice(0, 2000),
-          context:
-            params.context === undefined
-              ? undefined
-              : redactSecrets(params.context, 4000).slice(0, 4000),
-          category: params.category,
-          severity: params.severity,
-          toolName: params.toolName,
-          requestId: params.requestId,
-          sessionId: params.sessionId,
-          clientName: mcpSource.client_name?.slice(0, 100),
-          clientVersion: mcpSource.client_version?.slice(0, 100),
-          transport: mcpSource.transport.slice(0, 100),
-        },
-      ),
+        { ...report, context },
+      );
+    },
     analyticsProps: (params) => ({
       category: params.category ?? 'other',
       severity: params.severity ?? null,
