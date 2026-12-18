@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.57.1](https://github.com/browserless/browserless-mcp/compare/v1.57.0...v1.57.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* describe what onlyMainContent removes ([#691](https://github.com/browserless/browserless-mcp/issues/691)) ([e7ba670](https://github.com/browserless/browserless-mcp/commit/e7ba670239efd876fcc52b02a7b901aff9c06e3d))
+* mark browserless_skill as a separate tool and reject it as an agent command ([#694](https://github.com/browserless/browserless-mcp/issues/694)) ([5ff2cb8](https://github.com/browserless/browserless-mcp/commit/5ff2cb86ce8adffdb3f257103d38a9ad3a09074b))
+* pin the MCP SDK so consumer installs keep session replay working ([#695](https://github.com/browserless/browserless-mcp/issues/695)) ([f098eb8](https://github.com/browserless/browserless-mcp/commit/f098eb895a8a11c47f489770e495ba0818c3fb7a))
+
 ## [1.57.0](https://github.com/browserless/browserless-mcp/compare/v1.56.2...v1.57.0) (2026-12-16)
 
 
