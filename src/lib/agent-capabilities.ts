@@ -9,7 +9,6 @@ export function agentCapabilities(
   config: McpConfig,
   apiUrl: string,
   token?: string,
-  discover = true,
 ) {
   if (!token) return Promise.resolve(undefined);
   let cache = caches.get(config);
@@ -23,7 +22,6 @@ export function agentCapabilities(
   >;
   const cached = cache.get<Discovery>(key);
   if (cached) return cached;
-  if (!discover) return Promise.resolve(undefined);
   const discovery = fetchAgentCapabilities(
     buildAgentWsUrl(apiUrl, token),
     'browserless_agent',

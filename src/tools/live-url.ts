@@ -158,8 +158,8 @@ export function registerLiveURLTool(
   analytics?: AnalyticsHelper,
 ): void {
   const inline = !isCompliant(config) && config.transport === 'httpStream';
-  const unavailable = async (apiUrl: string, token?: string, discover = true) =>
-    (await agentCapabilities(config, apiUrl, token, discover))?.capabilities[
+  const unavailable = async (apiUrl: string, token?: string) =>
+    (await agentCapabilities(config, apiUrl, token))?.capabilities[
       'rest-live-viewer'
     ]?.available === false;
   const surfaceForSession = async (session?: BrowserlessSession) =>
@@ -173,7 +173,7 @@ export function registerLiveURLTool(
     apiUrl,
     token,
   }: Pick<ToolRunContext<unknown>, 'apiUrl' | 'token'>) => {
-    if (await unavailable(apiUrl, token, false))
+    if (await unavailable(apiUrl, token))
       throw new UserError('Live viewer is not available on this endpoint.');
   };
   defineTool<
