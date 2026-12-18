@@ -36,6 +36,8 @@ const BASELINE_PATTERNS = [
   'https://eu1.make.celonis.com/oauth/cb/mcp',
   'https://replit.com/connectors/oauth/callback',
   'https://bolt.new/mcp/oauth/callback',
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect',
+  'https://global.consent.azure-apim.net/redirect/*',
 ];
 
 describe('config.uploadDirs', () => {
