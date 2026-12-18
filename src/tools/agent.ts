@@ -2160,6 +2160,7 @@ export const runAgentCommands = async (
         const secretCaptureBlocked = !!captureBlockedSuggestion;
         let suggestion: string | undefined;
         if (
+          !basicTarget &&
           !secretCaptureBlocked &&
           err.code === 'SELECTOR_NOT_FOUND' &&
           cmd.method !== 'waitForSelector' &&
