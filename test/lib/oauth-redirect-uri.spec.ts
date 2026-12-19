@@ -40,6 +40,12 @@ const WILDCARD_CALLBACKS = [
   'https://chatgpt.com/connector/oauth/browserless',
 ];
 
+const NOTION_CALLBACKS = [
+  'https://app.notion.com/workflows/mcp/oauth/callback',
+  'https://app.stg.notion.com/workflows/mcp/oauth/callback',
+  'https://app.dev.notion.com/workflows/mcp/oauth/callback',
+];
+
 const LOOKALIKE_CALLBACKS = [
   'https://vscodexdev/redirect',
   'https://insidersxvscode.dev/redirect',
@@ -49,6 +55,14 @@ const LOOKALIKE_CALLBACKS = [
   'https://vscode.dev/redirect#fragment',
   'http://127.0.0.1/other',
   'https://wwwxcursor.com/agents/mcp/oauth/callback',
+  'https://appxnotion.com/workflows/mcp/oauth/callback',
+  'https://app.notion.com.evil.example/workflows/mcp/oauth/callback',
+  'https://app.other.notion.com/workflows/mcp/oauth/callback',
+  'https://app.notion.com/workflows/mcp/oauth/callback/',
+  'https://app.notion.com/workflows/mcp/oauth/callback?next=evil',
+  'http://app.notion.com/workflows/mcp/oauth/callback',
+  'http://app.stg.notion.com/workflows/mcp/oauth/callback',
+  'http://app.dev.notion.com/workflows/mcp/oauth/callback',
   'https://apixdevin.ai/mcp/oauth/callback',
   'https://api.betaxdevin.ai/mcp/oauth/callback',
   'https://wwwxmake.com/oauth/cb/mcp',
@@ -216,7 +230,11 @@ describe('Browserless OAuth redirect URI validation', () => {
     }
   });
 
-  for (const redirectUri of [...EXACT_CALLBACKS, ...WILDCARD_CALLBACKS]) {
+  for (const redirectUri of [
+    ...EXACT_CALLBACKS,
+    ...WILDCARD_CALLBACKS,
+    ...NOTION_CALLBACKS,
+  ]) {
     it(`accepts configured callback ${redirectUri}`, () => {
       expect(isAllowedOAuthRedirectUri(redirectUri, patterns)).to.equal(true);
     });
@@ -840,6 +858,36 @@ describe('Browserless OAuth redirect URI validation', () => {
       await redis.quit();
     }
   });
+
+  for (const redirectUri of NOTION_CALLBACKS) {
+    it(`registers and authorizes Notion's callback ${redirectUri} with PKCE`, async () => {
+      const proxy = new BrowserlessOAuthProxy(buildConfig());
+      try {
+        const registration = await proxy.registerClient({
+          redirect_uris: [redirectUri],
+          token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+        });
+        expect(registration.redirect_uris).to.deep.equal([redirectUri]);
+        const response = await proxy.authorize({
+          client_id: registration.client_id,
+          redirect_uri: redirectUri,
+          code_challenge: 'pEBxCafD9QGkNN6MEtL_JBmM8tP-5jcOlDwInA2IYdc',
+          code_challenge_method: 'S256',
+          response_type: 'code',
+          state: 'notion-state',
+        });
+        expect(response.status).to.equal(302);
+        const location = new URL(response.headers.get('location')!);
+        expect(location.origin + location.pathname).to.equal(
+          'http://127.0.0.1:9/oauth/authorize',
+        );
+      } finally {
+        proxy.destroy();
+      }
+    });
+  }
 
   it('delegates valid and pre-existing loopback registrations with Redis storage', async () => {
     const redis = new RedisMock() as unknown as Redis;
