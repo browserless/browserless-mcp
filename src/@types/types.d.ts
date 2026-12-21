@@ -619,6 +619,7 @@ export interface PdfRequest {
   format: 'letter' | 'a4';
   landscape: boolean;
   timeout?: number;
+  blockConsentModals?: boolean;
 }
 
 export interface ExportRequest {

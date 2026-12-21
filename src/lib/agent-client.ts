@@ -917,20 +917,17 @@ interface AgentCapability {
   availableAt?: string[];
 }
 
-interface AgentCapabilityManifest {
+export interface AgentCapabilityManifest {
   version: number;
   route: string;
   capabilities: Record<string, AgentCapability>;
 }
 
-/** Validate declared plan requirements before opening a browser session. */
-export const preflightAgentCapabilities = async (
+export const fetchAgentCapabilities = async (
   agentUrl: string,
-  required: string[],
   mcpTool = AGENT_TOOL_NAME,
-): Promise<void> => {
-  if (required.length === 0) return;
-
+  timeoutMs = 10_000,
+): Promise<AgentCapabilityManifest> => {
   const url = new URL(agentUrl);
   url.protocol =
     url.protocol === 'wss:' || url.protocol === 'https:' ? 'https:' : 'http:';
@@ -938,7 +935,8 @@ export const preflightAgentCapabilities = async (
 
   const res = await fetch(url, {
     headers: { 'x-browserless-mcp-tool': mcpTool },
-    signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
@@ -962,6 +960,17 @@ export const preflightAgentCapabilities = async (
   ) {
     throw new Error('Capability discovery returned an unsupported manifest.');
   }
+  return manifest;
+};
+
+/** Validate declared plan requirements before opening a browser session. */
+export const preflightAgentCapabilities = async (
+  agentUrl: string,
+  required: string[],
+  mcpTool = AGENT_TOOL_NAME,
+): Promise<void> => {
+  if (required.length === 0) return;
+  const manifest = await fetchAgentCapabilities(agentUrl, mcpTool);
 
   const missing = required.filter(
     (name) => manifest.capabilities[name]?.available !== true,

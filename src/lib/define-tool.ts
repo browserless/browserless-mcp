@@ -37,6 +37,21 @@ import {
 import { recordToolRequest, noteAccountRequest } from './metrics-recorders.js';
 import { FEEDBACK_HINT, FEEDBACK_TOOL_NAME } from './feedback-hint.js';
 import { accountLimitGuidance } from './account-limit-guidance.js';
+import { isBasicAgentTarget } from './agent-capabilities.js';
+
+// Tools backed by base browser routes, capabilities or local results. A new
+// tool must opt in here before it appears on an explicitly basic target.
+const basicTools = new Set([
+  'browserless_agent',
+  'browserless_function',
+  'browserless_pdf',
+  'browserless_performance',
+  'browserless_performance_result',
+  'browserless_read_page',
+  'browserless_show',
+  'browserless_skill',
+  'browserless_view_data',
+]);
 
 /**
  * Minimal log surface tools use. Tools only call the level methods with a
@@ -120,6 +135,14 @@ export interface ToolDefinition<P, R> {
   collectPrompt?: boolean;
   name: string;
   description: string;
+  describeForSession?: (session?: BrowserlessSession) => Promise<string>;
+  surfaceForSession?: (
+    session?: BrowserlessSession,
+  ) => Promise<false | { inputSchema: object } | undefined>;
+  checkRawArguments?: (
+    args: Record<string, unknown>,
+    session?: BrowserlessSession,
+  ) => Promise<string | undefined>;
   parameters: ZodType<P>;
   outputSchema?: ToolParameters;
   annotations?: ToolAnnotations;
@@ -219,10 +242,35 @@ export function defineTool<P, R>(
     def.parameters instanceof z.ZodObject
       ? def.parameters.extend({ _prompt: PROMPT_FIELD })
       : def.parameters;
+  const requiresFullTarget = !basicTools.has(def.name);
+  const unavailable = (session?: BrowserlessSession) =>
+    requiresFullTarget && isBasicAgentTarget(config, session);
 
   server.addTool({
     name: def.name,
     description: def.description,
+    ...(def.describeForSession
+      ? { describeForSession: def.describeForSession }
+      : {}),
+    ...(requiresFullTarget || def.surfaceForSession
+      ? {
+          surfaceForSession: async (session?: BrowserlessSession) =>
+            (await unavailable(session))
+              ? (false as const)
+              : def.surfaceForSession?.(session),
+        }
+      : {}),
+    ...(requiresFullTarget || def.checkRawArguments
+      ? {
+          checkRawArguments: async (
+            args: Record<string, unknown>,
+            session?: BrowserlessSession,
+          ) =>
+            (await unavailable(session))
+              ? `Tool "${def.name}" is not available on this endpoint.`
+              : def.checkRawArguments?.(args, session),
+        }
+      : {}),
     parameters,
     ...(def.outputSchema ? { outputSchema: def.outputSchema } : {}),
     annotations: def.annotations,
@@ -504,7 +552,8 @@ export function defineTool<P, R>(
           error instanceof Error &&
           ['server_error', 'session_lost'].includes(
             String(failureDetails(error).error_reason),
-          )
+          ) &&
+          !(await isBasicAgentTarget(config, { apiUrl, token }))
         ) {
           error.message += FEEDBACK_HINT;
         }
