@@ -207,6 +207,11 @@ const previewCases = {
     await wait(() => $('.perf-scores'));
     check(!$('.perf-preview') && !$('.perf-progress') && text('#performance h1') === 'Performance report', 'result-only rendering');
   `,
+  'text-only result points to the conversation instead of a schema error': `
+    await bridge.sendToolResult({ content: [{ type: 'text', text: 'Lighthouse Scores: performance 90' }] });
+    await wait(() => text('#performance').includes('The audit results are in the conversation.'));
+    check(!$('#performance [role="alert"]') && !text('#performance').includes('invalid_type'), 'text-only result rendered an error');
+  `,
   'report DOM is unchanged on hosts that advertise just one chat capability': `
     await result();
     await wait(() => $('.perf-scores'));

@@ -151,6 +151,13 @@ function mountPerformanceAudit(root, rawPayload, app, onResult) {
 export function mountPerformance(root, rawPayload, app, onResult, auditRef) {
   if (rawPayload?.kind === 'performance-pending')
     return mountPerformanceAudit(root, rawPayload, app, onResult);
+  // Some hosts mount the widget without declaring MCP Apps support, so the
+  // server sends them the text-only result with no structured report.
+  if (rawPayload === undefined) {
+    root.innerHTML =
+      '<header class="perf-heading"><div><h1>Performance report</h1></div></header><p class="perf-empty">The audit results are in the conversation.</p>';
+    return { dispose() {} };
+  }
   const report = PerformanceViewSchema.parse(rawPayload);
   const controller = new AbortController();
   const chatEnabled = chatSupported(app);
