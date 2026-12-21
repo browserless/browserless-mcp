@@ -262,9 +262,7 @@ describe('MCP Server Integration', () => {
       expect(paid.description)
         .to.include('screenshot')
         .and.not.include('uploadFile');
-      expect(legacy.description)
-        .to.include('Untrusted content')
-        .and.not.match(/screenshot|uploadFile/);
+      expect(legacy.description).to.equal(enterprise.description);
       expect(oss.inputSchema.properties).not.to.have.any.keys(
         'proxy',
         'record',
@@ -409,8 +407,8 @@ describe('MCP Server Integration', () => {
       expect(await skillDescription(clients[0])).not.to.match(
         /shadow-dom|captchas|vision-fallback/,
       );
-      expect(await skillDescription(clients[2])).not.to.include(
-        '**shadow-dom**',
+      expect(await skillDescription(clients[2])).to.equal(
+        await skillDescription(clients[3]),
       );
       expect(await skillDescription(clients[3])).to.include('**shadow-dom**');
       expect(clients[0].getInstructions()).to.include(

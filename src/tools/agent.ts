@@ -1113,12 +1113,7 @@ export function registerAgentTools(
         if (target?.basic) {
           return `Load a Browserless agent skill by id: ${[...basicSkills].join(', ')}.`;
         }
-        return target?.manifest && !target.basic
-          ? SKILL_TOOL_DESCRIPTION
-          : SKILL_TOOL_DESCRIPTION.replace(
-              /^- \*\*shadow-dom\*\*[^\n]*\n/m,
-              '',
-            );
+        return SKILL_TOOL_DESCRIPTION;
       },
     }),
     parameters: compliant
@@ -1228,13 +1223,13 @@ export function registerAgentTools(
           : undefined,
       describeForSession: async (session) => {
         const token = session?.token ?? config.browserlessToken;
-        if (!token) return baseDescription;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
         const { manifest, basic } = await discover(apiUrl, token);
+        if (!manifest) return fullDescription;
         const available = (name: string) =>
-          manifest?.capabilities[name]?.available === true;
+          manifest.capabilities[name]?.available === true;
         // Preserve guidance for targets serving the original v1 manifest.
-        const fullGuidance = manifest?.capabilities['full-agent-guidance'];
+        const fullGuidance = manifest.capabilities['full-agent-guidance'];
         if (
           fullGuidance?.available ??
           ['vision', 'os-spoofing', 'datacenter-proxy', 'secret-capture'].every(

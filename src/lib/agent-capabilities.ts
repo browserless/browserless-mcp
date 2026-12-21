@@ -26,7 +26,12 @@ export function agentCapabilities(
     buildAgentWsUrl(apiUrl, token),
     'browserless_agent',
     2_000,
-  ).catch(() => undefined);
+  ).catch(() => {
+    // A tools/list request reads the schema and description separately.
+    // Share this failure across those reads without keeping it for 15 seconds.
+    if (cache.get<Discovery>(key) === discovery) cache.set(key, discovery, 100);
+    return undefined;
+  });
   cache.set(key, discovery);
   return discovery;
 }

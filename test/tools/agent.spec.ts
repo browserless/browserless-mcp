@@ -8045,6 +8045,81 @@ const fullAgentDescriptionResponse = () =>
     }),
   );
 
+describe('agent guidance when discovery fails', () => {
+  afterEach(() => sinon.restore());
+
+  const descriptions = () => {
+    const server = new FastMCP({ name: 'description-test', version: '1.0.0' });
+    const added = sinon.spy(server, 'addTool');
+    registerAgentTools(server, { ...mockConfig });
+    return ['browserless_agent', 'browserless_skill'].map(
+      (name) =>
+        (
+          added.getCalls().find(({ args }) => args[0].name === name)!
+            .args[0] as {
+            describeForSession?: () => Promise<string>;
+          }
+        ).describeForSession!,
+    );
+  };
+
+  for (const failure of ['network', '404', 'timeout']) {
+    it(`preserves legacy guidance after a discovery ${failure}`, async () => {
+      const fetch = sinon.stub(globalThis, 'fetch');
+      if (failure === 'network') fetch.rejects(new TypeError('Network error'));
+      else if (failure === '404')
+        fetch.callsFake(async () => new Response(null, { status: 404 }));
+      else
+        fetch.callsFake(
+          async (_url, init) =>
+            new Promise((_resolve, reject) => {
+              init!.signal!.addEventListener(
+                'abort',
+                () => reject(init!.signal!.reason),
+                { once: true },
+              );
+            }),
+        );
+
+      const [agent, skill] = await Promise.all(
+        descriptions().map((describe) => describe()),
+      );
+      expect(agent).to.include('## Embedded PDF text');
+      expect(skill).to.include('shadow-dom');
+      expect(fetch.callCount).to.equal(1);
+    });
+  }
+
+  it('rediscovers a basic target after a transient failure', async () => {
+    const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+    const fetch = sinon.stub(globalThis, 'fetch');
+    fetch.onFirstCall().rejects(new TypeError('Network error'));
+    fetch.callsFake(
+      async () =>
+        new Response(
+          JSON.stringify({
+            version: 1,
+            route: '/chromium/agent',
+            capabilities: {
+              'enterprise-session-options': { available: false },
+            },
+          }),
+        ),
+    );
+
+    const [agent, skill] = descriptions();
+    await agent();
+    clock.tick(200);
+    expect(await agent())
+      .to.include('## Command parameters')
+      .and.not.include('## Embedded PDF text');
+    expect(await skill()).to.equal(
+      'Load a Browserless agent skill by id: modals, dynamic-content, tabs.',
+    );
+    expect(fetch.callCount).to.equal(2);
+  });
+});
+
 describe('browserless_agent media description', () => {
   afterEach(() => sinon.restore());
 
