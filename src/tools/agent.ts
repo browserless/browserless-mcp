@@ -1260,7 +1260,7 @@ export function registerAgentTools(
           available('vision')
             ? 'Use screenshot and viewport for visual inspection.'
             : basic &&
-              'Use screenshot to capture the current page for visual inspection.',
+              'Use screenshot to capture the current page for visual inspection. Use viewport to resize before taking a screenshot.',
         ].filter(Boolean);
         if (basic) notes.push(`\n${basicAgentParameterReference}`);
         return [baseDescription, ...notes].join('\n');

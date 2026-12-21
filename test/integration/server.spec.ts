@@ -257,7 +257,8 @@ describe('MCP Server Integration', () => {
         .and.include('Frame snapshots and deep selectors are unavailable.')
         .and.include('Untrusted content')
         .and.include('Use screenshot to capture the current page')
-        .and.not.match(/viewport|deep-ref/);
+        .and.include('Use viewport to resize before taking a screenshot')
+        .and.not.include('deep-ref');
       expect(paid.description)
         .to.include('screenshot')
         .and.not.include('uploadFile');
@@ -286,6 +287,7 @@ describe('MCP Server Integration', () => {
           'url',
           'title',
           'markdown',
+          'viewport',
         ]);
         expect(methods).not.to.include('liveURL').and.not.to.include('solve');
       }
@@ -297,6 +299,7 @@ describe('MCP Server Integration', () => {
       expect(reference)
         .to.include('- evaluate { content }')
         .and.include('- waitForTimeout { time }')
+        .and.include('- viewport { width, height,')
         .and.include('- createTab { url?, activate?, waitUntil? }')
         .and.include('activate: false');
       expect(enterprise.description).not.to.include('## Command parameters');

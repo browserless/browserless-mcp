@@ -1384,6 +1384,7 @@ const basicAgentMethod = z.enum([
   'reload',
   'snapshot',
   'screenshot',
+  'viewport',
   'click',
   'checkbox',
   'hover',
@@ -1415,6 +1416,7 @@ const basicAgentMethod = z.enum([
 const basicBqlParameters: Partial<
   Record<z.infer<typeof basicAgentMethod>, string>
 > = {
+  viewport: 'width, height, deviceScaleFactor?, mobile?, hasTouch?, landscape?',
   waitForNetworkIdle: 'idleTime?, concurrency?, timeout?',
   markdown: 'selector?, timeout?, visible?',
   title: '',
