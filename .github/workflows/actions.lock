@@ -37,6 +37,7 @@ workflows:
     '.github/workflows/release-please.yml':
         - 'actions/create-github-app-token@v3.4.0'
         - 'googleapis/release-please-action@v5.0.2'
+    '.github/workflows/sbom.yml': []
     '.github/workflows/test.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.2.0'

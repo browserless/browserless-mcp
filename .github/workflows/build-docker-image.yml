@@ -15,6 +15,8 @@ jobs:
     permissions:
       packages: write
       contents: read
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -40,6 +42,7 @@ jobs:
         run: echo "IMAGE_TAG=${GITHUB_REF_NAME////-}" >> "$GITHUB_ENV"
 
       - name: Publish the Image
+        id: publish
         uses: docker/build-push-action@v7.4.0
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -53,3 +56,19 @@ jobs:
           platforms: |
             linux/amd64
             linux/arm64
+
+  image-sbom:
+    needs: push_to_registry
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    permissions:
+      contents: write
+      packages: read
+    uses: browserless/.github/.github/workflows/sbom.yml@154ff6460a28b33d83ff7090e800fa7c0393219a
+    with:
+      image: ghcr.io/browserless/browserless-mcp@${{ needs.push_to_registry.outputs.digest }}
+      platform: linux/${{ matrix.arch }}
+      name: browserless-mcp-linux-${{ matrix.arch }}
+      release-tag: ${{ github.event_name == 'push' && github.ref_name || '' }}
