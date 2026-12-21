@@ -120,10 +120,29 @@ describe('MCP Server Integration', () => {
   it('lists agent guidance for each authenticated target on the first request', async () => {
     let failOssDiscovery = false;
     const upgrades: URL[] = [];
+    const toolRequests: string[] = [];
     const upstream = createHttpServer((req, res) => {
       const url = new URL(req.url!, 'http://fixture');
       if (url.pathname.endsWith('/active')) {
         res.writeHead(204).end();
+        return;
+      }
+      if (!url.pathname.endsWith('/chromium/agent/capabilities'))
+        toolRequests.push(url.pathname);
+      if (url.pathname.endsWith('/pdf')) {
+        let body = '';
+        req.setEncoding('utf8').on('data', (chunk: string) => (body += chunk));
+        req.on('end', () => {
+          const params = JSON.parse(body);
+          const basic = url.pathname.startsWith('/oss/');
+          if (
+            (basic && !Object.hasOwn(params, 'blockConsentModals')) ||
+            (!basic && params.blockConsentModals === true)
+          ) {
+            res.setHeader('content-type', 'application/pdf');
+            res.end('%PDF-1.4 fixture');
+          } else res.writeHead(400).end('Unexpected PDF options');
+        });
         return;
       }
       if (
@@ -174,6 +193,7 @@ describe('MCP Server Integration', () => {
         TRANSPORT: 'httpStream',
         PORT: String(port),
         BROWSERLESS_API_URL: api,
+        BROWSERLESS_API_SERVER: `${api}/account-api`,
         MCP_COMPLIANCE_MODE: 'false',
         OAUTH_ENABLED: 'false',
         REDIS_URL: '',
@@ -273,15 +293,68 @@ describe('MCP Server Integration', () => {
         .and.include('handoff_status');
       expect(enterprise.inputSchema).to.deep.equal(paid.inputSchema);
       const toolNames = async (client: Client) =>
-        (await client.listTools()).tools.map(({ name }) => name);
-      expect(await toolNames(clients[0])).not.to.include.members([
-        'browserless_live_url',
+        (await client.listTools()).tools.map(({ name }) => name).sort();
+      const basicTools = [
+        'browserless_agent',
+        'browserless_function',
+        'browserless_pdf',
+        'browserless_performance',
+        'browserless_performance_result',
+        'browserless_show',
+        'browserless_skill',
+        'browserless_view_data',
+      ];
+      const fullTools = [
+        ...basicTools,
+        'browserless_account',
+        'browserless_agent_runs',
+        'browserless_crawl',
         'browserless_create_live_url',
-      ]);
-      expect(await toolNames(clients[3])).to.include.members([
+        'browserless_export',
+        'browserless_feedback',
+        'browserless_handoff_state',
+        'browserless_link_checkout',
+        'browserless_link_connect',
         'browserless_live_url',
-        'browserless_create_live_url',
-      ]);
+        'browserless_logs',
+        'browserless_map',
+        'browserless_profiles',
+        'browserless_search',
+        'browserless_sessions',
+        'browserless_smartscraper',
+        'browserless_stage_file',
+        'browserless_usage',
+      ].sort();
+      expect(await toolNames(clients[0])).to.deep.equal(basicTools);
+      for (const client of clients.slice(1))
+        expect(await toolNames(client)).to.deep.equal(fullTools);
+      const showDescription = async (client: Client) =>
+        (await client.listTools()).tools.find(
+          ({ name }) => name === 'browserless_show',
+        )?.description;
+      expect(await showDescription(clients[0]))
+        .to.include('screenshots')
+        .and.not.match(/replay|handoff|account|hosted/);
+      expect(await showDescription(clients[3])).to.include('human handoff');
+      const priorRequests = toolRequests.length;
+      for (const [name, args] of [
+        ['browserless_account', {}],
+        ['browserless_search', { query: 'fixture' }],
+      ] as const) {
+        const result = await clients[0].callTool({ name, arguments: args });
+        expect(result.isError).to.equal(true);
+        expect(JSON.stringify(result.content)).to.include(
+          'not available on this endpoint',
+        );
+      }
+      expect(toolRequests).to.have.length(priorRequests);
+      for (const client of [clients[0], clients[3]]) {
+        const pdf = await client.callTool({
+          name: 'browserless_pdf',
+          arguments: { url: 'https://example.com' },
+        });
+        expect(pdf.isError, JSON.stringify(pdf.content)).not.to.equal(true);
+      }
       await stdio.connect(
         new StdioClientTransport({
           command: process.execPath,
@@ -301,8 +374,8 @@ describe('MCP Server Integration', () => {
       );
       expect(stdioAgent?.inputSchema).to.deep.equal(oss.inputSchema);
       expect(stdioAgent?.description).to.include('files: [{ path }]');
-      expect(stdioTools.map(({ name }) => name)).not.to.include(
-        'browserless_live_url',
+      expect(stdioTools.map(({ name }) => name).sort()).to.deep.equal(
+        basicTools,
       );
       const staleViewer = await clients[0].callTool({
         name: 'browserless_create_live_url',

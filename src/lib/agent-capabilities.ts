@@ -1,4 +1,4 @@
-import type { McpConfig } from '../@types/types.js';
+import type { BrowserlessSession, McpConfig } from '../@types/types.js';
 import { fullHash } from './account-resolver.js';
 import { buildAgentWsUrl, fetchAgentCapabilities } from './agent-client.js';
 import { ResponseCache } from './cache.js';
@@ -29,4 +29,18 @@ export function agentCapabilities(
   ).catch(() => undefined);
   cache.set(key, discovery);
   return discovery;
+}
+
+export async function isBasicAgentTarget(
+  config: McpConfig,
+  session?: Pick<BrowserlessSession, 'apiUrl' | 'token'>,
+): Promise<boolean> {
+  const manifest = await agentCapabilities(
+    config,
+    session?.apiUrl ?? config.browserlessApiUrl,
+    session?.token ?? config.browserlessToken,
+  );
+  return (
+    manifest?.capabilities['enterprise-session-options']?.available === false
+  );
 }

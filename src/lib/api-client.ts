@@ -606,7 +606,9 @@ export function createApiClient(
         body: {
           url: params.url,
           options: { format: params.format, landscape: params.landscape },
-          blockConsentModals: true,
+          ...(params.blockConsentModals === false
+            ? {}
+            : { blockConsentModals: true }),
         },
         timeout,
         handleResponse: readGeneric,

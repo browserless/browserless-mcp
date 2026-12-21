@@ -11,8 +11,11 @@ import { findHandoff, readHandoff } from '../lib/handoff.js';
 import { HandoffStateSchema } from '../lib/view-schemas.js';
 import { mediaOrigin } from '../lib/agent-media.js';
 import { AgentRunSummarySchema } from '../lib/agent-run-view.js';
+import { isBasicAgentTarget } from '../lib/agent-capabilities.js';
 
 const ViewParams = z.object({ viewRef: z.string().max(128) });
+const showDescription =
+  'Display a prepared Browserless replay, screenshot gallery, video, human handoff, account usage, active sessions, request-log explorer, or hosted agent run timeline inline. Pass the exact viewRef returned by its producer tool. Never repeats browser actions, downloads, or creates another handoff.';
 
 // Recheck the source under the current API credential: revoked access/deleted
 // recordings must not remain readable through a previously prepared reference.
@@ -23,6 +26,8 @@ async function authorize(
   const view = replayViews.require(ctx.params.viewRef, ctx.viewOwner);
   // Captured media is an owned snapshot, independent of the live browser/replay API.
   if (view.prepared.kind === 'agent-media') return;
+  if (await isBasicAgentTarget(config, ctx))
+    throw new UserError(VIEW_UNAVAILABLE);
   if (view.prepared.kind === 'agent-run') {
     try {
       await ctx.client.getAgentRun(
@@ -88,8 +93,11 @@ export function registerShowTools(
 ): void {
   defineTool(server, config, analytics, {
     name: 'browserless_show',
-    description:
-      'Display a prepared Browserless replay, screenshot gallery, video, human handoff, account usage, active sessions, request-log explorer, or hosted agent run timeline inline. Pass the exact viewRef returned by its producer tool. Never repeats browser actions, downloads, or creates another handoff.',
+    description: showDescription,
+    describeForSession: async (session) =>
+      (await isBasicAgentTarget(config, session))
+        ? 'Display captured screenshots inline. Pass the exact viewRef returned by browserless_agent. Never repeats browser actions.'
+        : showDescription,
     collectPrompt: false,
     parameters: ViewParams,
     outputSchema: ShowOutputSchema,
@@ -103,6 +111,8 @@ export function registerShowTools(
     run: async (ctx) => {
       const handoff = findHandoff(ctx.params.viewRef, ctx.viewOwner);
       if (handoff) {
+        if (await isBasicAgentTarget(config, ctx))
+          throw new UserError(VIEW_UNAVAILABLE);
         const state = await readHandoff(handoff, ctx.client);
         return {
           content: [{ type: 'text' as const, text: handoff.prepared.summary }],
