@@ -71,6 +71,7 @@ import {
 } from '../skills/index.js';
 import {
   loadSiteSkill,
+  normalizeSiteHost,
   renderSiteSkillList,
   siteRecipeNotice,
   hydrateRemoteSkills,
@@ -748,15 +749,21 @@ export const buildSkillEventProps = (
   loaded?: { skill: SiteSkill; receipt?: SkillReceipt },
 ): Record<string, unknown> => {
   const listingSite = params.site !== undefined;
-  const siteSkillLoad = !listingSite && !!params.id?.includes('/');
+  const normalizedSite = listingSite
+    ? normalizeSiteHost(params.site!) || params.site
+    : undefined;
+  const trimmedId = params.id?.trim() ?? '';
+  const siteSkillLoad = !listingSite && trimmedId.includes('/');
   return {
-    skill: params.id ?? `site:${params.site}`,
+    skill: params.id ?? `site:${normalizedSite}`,
     skill_action: listingSite ? 'list_site' : 'load',
     site_skill: listingSite || siteSkillLoad,
     host: listingSite
-      ? params.site
+      ? normalizedSite
       : siteSkillLoad
-        ? params.id!.split('/')[0]
+        ? normalizeSiteHost(
+            trimmedId.replace(/^https?:\/\//i, '').split('/')[0],
+          ) || trimmedId.split('/')[0]
         : undefined,
     success: !!body,
     ...(loaded?.receipt
@@ -1144,8 +1151,18 @@ export function registerAgentTools(
         throw new UserError(`Skill "${id}" is not available on this endpoint.`);
       }
       // Site recipes live in the remote bucket; hydrate the host before lookup.
-      const siteHost =
-        params.site ?? (id.includes('/') ? id.split('/')[0] : '');
+      // Normalize full URLs, paths, ports, and www. prefixes so lookups never
+      // build malformed "https://https://..." URLs or miss the host manifest.
+      const rawSiteHost =
+        params.site !== undefined
+          ? params.site
+          : id.trim().includes('/')
+            ? id
+                .trim()
+                .replace(/^https?:\/\//i, '')
+                .split('/')[0]
+            : '';
+      const siteHost = normalizeSiteHost(rawSiteHost);
       if (!compliant && siteHost) {
         await hydrateRemoteSkills(
           `https://${siteHost}`,
@@ -1164,7 +1181,7 @@ export function registerAgentTools(
       const body = compliant
         ? renderSkill(id as SkillId, true)
         : params.site !== undefined
-          ? renderSiteSkillList(params.site)
+          ? renderSiteSkillList(siteHost || params.site)
           : renderSkill(id as SkillId, false) || loaded?.body || '';
       analytics?.fireSkill(token, {
         ...buildSkillEventProps(params, body, loaded),

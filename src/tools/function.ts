@@ -105,7 +105,7 @@ export const formatFunctionContent = (
       new UserError(
         `Function returned ${response.data.length} chars (~${approxTokens} tokens), ` +
           `exceeding the ${MAX_TEXT_RESPONSE_CHARS}-char (~${capTokens}-token) limit. ` +
-          `Either filter/summarize inside your function, or — for binary outputs such as ` +
+          `Either filter/summarize inside your function, pass toDisk: true to save large text/JSON outside model context, or — for binary outputs such as ` +
           `image/jpeg, image/png, audio/mpeg or application/pdf — return the bytes directly ` +
           `(for example return await page.screenshot({ type: "jpeg" })) instead of wrapping ` +
           `them in an object or a base64 string, so they come back as a proper content block.`,
