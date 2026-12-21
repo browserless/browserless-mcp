@@ -19,6 +19,11 @@ const TEAMS_CALLBACK =
 const POWER_PLATFORM_CALLBACK =
   'https://global.consent.azure-apim.net/redirect/connector-123';
 
+const POSTHOG_CALLBACKS = [
+  'https://us.posthog.com/api/mcp_store/oauth_redirect/',
+  'https://eu.posthog.com/api/mcp_store/oauth_redirect/',
+];
+
 const EXACT_CALLBACKS = [
   'http://127.0.0.1/',
   'https://vscode.dev/redirect',
@@ -37,6 +42,7 @@ const EXACT_CALLBACKS = [
   'https://eu1.make.celonis.com/oauth/cb/mcp',
   'https://replit.com/connectors/oauth/callback',
   'https://bolt.new/mcp/oauth/callback',
+  ...POSTHOG_CALLBACKS,
   TEAMS_CALLBACK,
 ];
 
@@ -74,6 +80,13 @@ const LOOKALIKE_CALLBACKS = [
   'https://bolt.new/mcp/oauth/callback?next=evil',
   'http://bolt.new/mcp/oauth/callback',
   'https://bolt.new/mcp/oauth/other',
+  'https://us.posthog.com/api/mcp_store/oauth_redirect',
+  'https://us.posthog.com/api/mcp_store/oauth_redirect/?next=evil',
+  'https://usposthog.com/api/mcp_store/oauth_redirect/',
+  'https://us.posthog.com.evil.example/api/mcp_store/oauth_redirect/',
+  'https://evil.us.posthog.com/api/mcp_store/oauth_redirect/',
+  'http://us.posthog.com/api/mcp_store/oauth_redirect/',
+  'http://eu.posthog.com/api/mcp_store/oauth_redirect/',
   'https://teamsxmicrosoft.com/api/platform/v1.0/oAuthRedirect',
   'https://teams.microsoft.com.evil.example/api/platform/v1.0/oAuthRedirect',
   'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect/',
@@ -828,6 +841,36 @@ describe('Browserless OAuth redirect URI validation', () => {
           code_challenge_method: 'S256',
           resource: 'http://127.0.0.1:18081/mcp',
           state: 'client-state',
+        });
+        expect(response.status).to.equal(302);
+        expect(response.headers.get('location')).to.include(
+          '127.0.0.1:9/oauth/authorize',
+        );
+      } finally {
+        proxy.destroy();
+      }
+    });
+  }
+
+  for (const redirectUri of POSTHOG_CALLBACKS) {
+    it(`registers and authorizes the PostHog callback ${redirectUri}`, async () => {
+      const proxy = new BrowserlessOAuthProxy(buildConfig());
+      try {
+        const registration = await proxy.registerClient({
+          client_name: 'MCP Store by PostHog',
+          redirect_uris: [redirectUri],
+          token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+        });
+        expect(registration.redirect_uris).to.deep.equal([redirectUri]);
+        const response = await proxy.authorize({
+          client_id: registration.client_id,
+          redirect_uri: redirectUri,
+          response_type: 'code',
+          code_challenge: 'pEBxCafD9QGkNN6MEtL_JBmM8tP-5jcOlDwInA2IYdc',
+          code_challenge_method: 'S256',
+          state: 'posthog-state',
         });
         expect(response.status).to.equal(302);
         expect(response.headers.get('location')).to.include(
