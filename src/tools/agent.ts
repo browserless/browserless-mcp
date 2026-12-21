@@ -1253,7 +1253,7 @@ export function registerAgentTools(
           available('uploads') &&
             (config.transport === 'stdio'
               ? 'Use uploadFile with params { selector, files: [{ path }] }. Select the file input and use a local path inside an allowed upload directory.'
-              : 'Use uploadFile with params { selector, files: [{ handle }] }. Select the file input and use a handle from supported file staging. HTTP cannot read local paths.'),
+              : 'Use uploadFile with params { selector, files: [{ handle }] }. Reuse a handle from getDownloads. To upload a new local file, have the user or HTTP client stage it with authenticated POST /upload on the MCP server (multipart field file, same token as this session). HTTP cannot read local paths or stage a native client attachment automatically.'),
           available('downloads') &&
             'Use getDownloads to retrieve completed downloads.',
           available('vision')

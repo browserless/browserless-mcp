@@ -252,6 +252,8 @@ describe('MCP Server Integration', () => {
         .to.include('uploadFile')
         .and.include('selector')
         .and.include('files: [{ handle }]')
+        .and.include('authenticated POST /upload')
+        .and.include('getDownloads')
         .and.include('Frame snapshots and deep selectors are unavailable.')
         .and.include('Untrusted content')
         .and.include('Use screenshot to capture the current page')
