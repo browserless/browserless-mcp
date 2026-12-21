@@ -242,7 +242,15 @@ describe('direct live viewer over MCP HTTP', () => {
         name: 'browserless_create_live_url',
         arguments: { browserId: 'browser-1' },
       });
-      assert.equal(fallback.structuredContent, undefined);
+      assert.equal(
+        (fallback.structuredContent as any)?.action,
+        'create',
+        'hosts that mount the advertised widget without declaring MCP Apps still need its data',
+      );
+      assert.equal(
+        (fallback._meta?.payload as any)?.liveURL,
+        `${base}/e/abcdef/live/index.html?i=live-1`,
+      );
       assert.equal(
         JSON.parse((fallback.content as any)[0].text).liveURL,
         `${base}/e/abcdef/live/index.html?i=live-1`,
