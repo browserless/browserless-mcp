@@ -289,6 +289,17 @@ describe('MCP Server Integration', () => {
         ]);
         expect(methods).not.to.include('liveURL').and.not.to.include('solve');
       }
+      const reference = oss.description!.split('## Command parameters\n')[1];
+      expect(reference).to.be.a('string');
+      expect(
+        [...reference.matchAll(/^- (\w+) \{/gm)].map((match) => match[1]),
+      ).to.have.members(ossFields.method.enum);
+      expect(reference)
+        .to.include('- evaluate { content }')
+        .and.include('- waitForTimeout { time }')
+        .and.include('- createTab { url?, activate?, waitUntil? }')
+        .and.include('activate: false');
+      expect(enterprise.description).not.to.include('## Command parameters');
       expect(legacy.inputSchema).to.deep.equal(paid.inputSchema);
       expect(enterprise.description)
         .to.include('## Site recipes')

@@ -81,6 +81,7 @@ import {
 import {
   AgentToolParamsSchema,
   basicAgentInputSchema,
+  basicAgentParameterReference,
   GenericCommandSchema,
   TypedAgentCommandSchema,
   isTypedAgentMethod,
@@ -1261,6 +1262,7 @@ export function registerAgentTools(
             : basic &&
               'Use screenshot to capture the current page for visual inspection.',
         ].filter(Boolean);
+        if (basic) notes.push(`\n${basicAgentParameterReference}`);
         return [baseDescription, ...notes].join('\n');
       },
     }),

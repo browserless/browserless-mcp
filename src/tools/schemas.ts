@@ -1411,6 +1411,37 @@ const basicAgentMethod = z.enum([
   'close',
 ]);
 
+// These commands go through the generic BQL path instead of a typed MCP schema.
+const basicBqlParameters: Partial<
+  Record<z.infer<typeof basicAgentMethod>, string>
+> = {
+  waitForNetworkIdle: 'idleTime?, concurrency?, timeout?',
+  markdown: 'selector?, timeout?, visible?',
+  title: '',
+  url: '',
+};
+
+const basicParameterLines = basicAgentMethod.options.map((method) => {
+  const typed = specificCommandSchemas.find(
+    (schema) => schema.shape.method.value === method,
+  );
+  let keys = basicBqlParameters[method];
+  if (typed) {
+    const params = z.toJSONSchema(typed.shape.params, { io: 'input' });
+    keys = Object.keys(params.properties ?? {})
+      .map((key) => `${key}${params.required?.includes(key) ? '' : '?'}`)
+      .join(', ');
+  }
+  if (keys === undefined) throw new Error(`Missing parameters for ${method}`);
+  return `- ${method} ${keys ? `{ ${keys} }` : '{}'}`;
+});
+
+export const basicAgentParameterReference = [
+  '## Command parameters',
+  'Put these keys in params; ? means optional. Times are in milliseconds. For a background tab, set activate: false on createTab.',
+  ...basicParameterLines,
+].join('\n');
+
 export const basicAgentInputSchema = z.toJSONSchema(
   agentParamsObject
     .pick({
