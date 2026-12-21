@@ -90,6 +90,10 @@ async function withServer(
         res.end(
           JSON.stringify({ data: { mcpConnectorAnalytics: options.consent } }),
         );
+      } else if (new URL(req.url!, 'http://localhost').pathname === '/search') {
+        res.end(
+          JSON.stringify({ success: false, errorCode: 'upstream_unavailable' }),
+        );
       } else {
         res.end('{}');
       }
@@ -205,6 +209,7 @@ describe('connector analytics over MCP and SQS', function () {
           'analytics_version',
           'error_category',
           'status_code',
+          'error_code',
           'error_reason',
           'error_source',
           'client_name',
@@ -237,8 +242,16 @@ describe('connector analytics over MCP and SQS', function () {
             Object.keys(event.event_properties),
           );
           expect(raw[i]).not.to.match(/CONNECTORSENTINELQUERY|\/path|x=1/);
-          if (event.event_properties.tool === read.name)
+          if (event.event_properties.tool === read.name) {
             expect(event.event_properties.url).to.equal('example.com');
+            expect(event.event_properties.error_code).to.be.a('string').and.not
+              .empty;
+          } else {
+            expect(event.event_properties).to.include({
+              success: false,
+              error_code: 'upstream_unavailable',
+            });
+          }
         }
       },
     );

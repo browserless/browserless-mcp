@@ -8,6 +8,7 @@ import {
   downloadOwner,
   getDownload,
 } from '../../src/lib/download-store.js';
+import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { registerDownloadRoute } from '../../src/resources/download-route.js';
 import { registerPerformanceTool } from '../../src/tools/performance.js';
 import type { McpConfig } from '../../src/@types/types.js';
@@ -71,6 +72,31 @@ describe('browserless_performance tool', () => {
   it('registers the tool on the server', () => {
     const server = new FastMCP({ name: 'test', version: '0.1.0' });
     expect(() => registerPerformanceTool(server, mockConfig)).to.not.throw();
+  });
+
+  it('reports NOT_FOUND for an unavailable audit reference', async () => {
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const addTool = sinon.spy(server, 'addTool');
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    registerPerformanceTool(server, mockConfig, analytics);
+    const resultTool = addTool.args.find(
+      ([tool]) => tool.name === 'browserless_performance_result',
+    )![0];
+
+    const error = await resultTool
+      .execute(
+        { auditRef: 'abbc1549-04cc-4446-8807-a79a2e143989' },
+        mockContext,
+      )
+      .catch((err: unknown) => err);
+
+    expect(error).to.be.instanceOf(UserError);
+    expect(fire.firstCall.args[2]).to.include({
+      success: false,
+      error_code: 'NOT_FOUND',
+      error_reason: 'not_found',
+    });
   });
 
   it('propagates MCP cancellation to the API request without retrying', async () => {
