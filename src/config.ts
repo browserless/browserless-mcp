@@ -22,6 +22,9 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
   'https://grok.com/connectors/oauth/callback/', // Grok Build web (trailing-slash variant)
   'cursor://anysphere.cursor-mcp/oauth/callback', // Cursor (private-use URI scheme registered by the desktop app)
   'https://www.cursor.com/agents/mcp/oauth/callback', // Cursor MCP OAuth callback (hosted web callback the current Cursor client actually DCRs with)
+  'https://app.notion.com/workflows/mcp/oauth/callback', // Notion production
+  'https://app.stg.notion.com/workflows/mcp/oauth/callback', // Notion staging
+  'https://app.dev.notion.com/workflows/mcp/oauth/callback', // Notion development
   'https://api.devin.ai/mcp/oauth/callback', // Devin prod
   'https://api.beta.devin.ai/mcp/oauth/callback', // Devin beta
   'https://api.itsdev.in/mcp/oauth/callback', // Devin dev
