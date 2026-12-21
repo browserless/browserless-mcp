@@ -332,8 +332,10 @@ describe('compliance mode — compliant tool surface', () => {
       Buffer.from('%PDF-1.4\n'),
       Buffer.alloc(64, 32),
     ]);
-    sinon
-      .stub(globalThis, 'fetch')
+    const fetch = sinon.stub(globalThis, 'fetch');
+    fetch.callsFake(async () => new Response(null, { status: 404 }));
+    fetch
+      .withArgs(sinon.match(/\/pdf\?/))
       .resolves(
         new Response(pdf, { headers: { 'Content-Type': 'application/pdf' } }),
       );
