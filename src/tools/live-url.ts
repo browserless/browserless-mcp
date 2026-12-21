@@ -119,7 +119,6 @@ async function createLiveURL(
     client,
     params,
     apiUrl,
-    uiEnabled,
   }: ToolRunContext<z.infer<typeof CreateLiveURLParamsSchema>>,
   config: McpConfig,
   inline: boolean,
@@ -137,7 +136,9 @@ async function createLiveURL(
   }
   const started = Date.now();
   const result = await client.createLiveURL(browserId, options);
-  return inline && uiEnabled
+  // Hosts may mount the advertised widget without declaring the MCP Apps
+  // extension, so its data cannot depend on uiEnabled.
+  return inline
     ? liveURLView(
         result,
         browserId,

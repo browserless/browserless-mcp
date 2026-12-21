@@ -8,7 +8,8 @@ Creating live viewer links for a running browser with `browserless_live_url` and
 It returns JSON without opening a widget for any action, including handoff
 preparation, status, and close. On the full HTTP surface, use
 `browserless_create_live_url({ browserId, ...options })` to create an inline live
-viewer for clients that advertise MCP Apps support. This dedicated tool accepts
+viewer in MCP Apps clients. Its result always carries the widget data, because
+some hosts mount the advertised widget without declaring MCP Apps support. This dedicated tool accepts
 the same creation options without an `action` parameter. The original JSON result, including
 the viewer URL, remains in `content` for clients that advertise Apps support
 but do not render widgets. The widget reads its viewer URL from `_meta`; IDs
