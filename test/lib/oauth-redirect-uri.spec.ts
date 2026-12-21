@@ -14,6 +14,11 @@ import {
 } from '../../src/lib/oauth-redirect-uri.js';
 import { RedisTokenStorage } from '../../src/lib/redis-token-storage.js';
 
+const TEAMS_CALLBACK =
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect';
+const POWER_PLATFORM_CALLBACK =
+  'https://global.consent.azure-apim.net/redirect/connector-123';
+
 const POSTHOG_CALLBACKS = [
   'https://us.posthog.com/api/mcp_store/oauth_redirect/',
   'https://eu.posthog.com/api/mcp_store/oauth_redirect/',
@@ -38,12 +43,14 @@ const EXACT_CALLBACKS = [
   'https://replit.com/connectors/oauth/callback',
   'https://bolt.new/mcp/oauth/callback',
   ...POSTHOG_CALLBACKS,
+  TEAMS_CALLBACK,
 ];
 
 const WILDCARD_CALLBACKS = [
   'http://localhost:31337/callback',
   'http://127.0.0.1:4567/callback',
   'https://chatgpt.com/connector/oauth/browserless',
+  POWER_PLATFORM_CALLBACK,
 ];
 
 const LOOKALIKE_CALLBACKS = [
@@ -80,6 +87,17 @@ const LOOKALIKE_CALLBACKS = [
   'https://evil.us.posthog.com/api/mcp_store/oauth_redirect/',
   'http://us.posthog.com/api/mcp_store/oauth_redirect/',
   'http://eu.posthog.com/api/mcp_store/oauth_redirect/',
+  'https://teamsxmicrosoft.com/api/platform/v1.0/oAuthRedirect',
+  'https://teams.microsoft.com.evil.example/api/platform/v1.0/oAuthRedirect',
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect/',
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect?next=evil',
+  'http://teams.microsoft.com/api/platform/v1.0/oAuthRedirect',
+  'https://globalxconsent.azure-apim.net/redirect/abc',
+  'https://global.consent.azure-apim.net.evil.example/redirect/abc',
+  'https://global.consent.azure-apim.net/redirect/abc/def',
+  'https://global.consent.azure-apim.net/redirect/abc?next=evil',
+  'http://global.consent.azure-apim.net/redirect/abc',
+  'https://global.consent.azure-apim.net/redirect',
 ];
 
 const LOOPBACK_CONFUSION_CALLBACKS = [
@@ -798,34 +816,41 @@ describe('Browserless OAuth redirect URI validation', () => {
     }
   });
 
-  it("registers Bolt's connector callback and authorizes it", async () => {
-    const proxy = new BrowserlessOAuthProxy(buildConfig());
-    const redirectUri = 'https://bolt.new/mcp/oauth/callback';
-    try {
-      const registration = await proxy.registerClient({
-        redirect_uris: [redirectUri],
-        token_endpoint_auth_method: 'none',
-        grant_types: ['authorization_code', 'refresh_token'],
-        response_types: ['code'],
-      });
-      expect(registration.redirect_uris).to.deep.equal([redirectUri]);
-      const response = await proxy.authorize({
-        client_id: registration.client_id,
-        redirect_uri: redirectUri,
-        response_type: 'code',
-        code_challenge: 'pEBxCafD9QGkNN6MEtL_JBmM8tP-5jcOlDwInA2IYdc',
-        code_challenge_method: 'S256',
-        resource: 'http://127.0.0.1:18081/mcp',
-        state: 'bolt-state',
-      });
-      expect(response.status).to.equal(302);
-      expect(response.headers.get('location')).to.include(
-        '127.0.0.1:9/oauth/authorize',
-      );
-    } finally {
-      proxy.destroy();
-    }
-  });
+  for (const [client, redirectUri] of [
+    ['Bolt', 'https://bolt.new/mcp/oauth/callback'],
+    ['Claude', 'https://claude.ai/api/mcp/auth_callback'],
+    ['Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback'],
+    ['Teams', TEAMS_CALLBACK],
+    ['Power Platform', POWER_PLATFORM_CALLBACK],
+  ]) {
+    it(`registers and authorizes the ${client} callback with PKCE`, async () => {
+      const proxy = new BrowserlessOAuthProxy(buildConfig());
+      try {
+        const registration = await proxy.registerClient({
+          redirect_uris: [redirectUri],
+          token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+        });
+        expect(registration.redirect_uris).to.deep.equal([redirectUri]);
+        const response = await proxy.authorize({
+          client_id: registration.client_id,
+          redirect_uri: redirectUri,
+          response_type: 'code',
+          code_challenge: 'pEBxCafD9QGkNN6MEtL_JBmM8tP-5jcOlDwInA2IYdc',
+          code_challenge_method: 'S256',
+          resource: 'http://127.0.0.1:18081/mcp',
+          state: 'client-state',
+        });
+        expect(response.status).to.equal(302);
+        expect(response.headers.get('location')).to.include(
+          '127.0.0.1:9/oauth/authorize',
+        );
+      } finally {
+        proxy.destroy();
+      }
+    });
+  }
 
   for (const redirectUri of POSTHOG_CALLBACKS) {
     it(`registers and authorizes the PostHog callback ${redirectUri}`, async () => {

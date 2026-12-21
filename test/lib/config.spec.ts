@@ -38,6 +38,8 @@ const BASELINE_PATTERNS = [
   'https://bolt.new/mcp/oauth/callback',
   'https://us.posthog.com/api/mcp_store/oauth_redirect/',
   'https://eu.posthog.com/api/mcp_store/oauth_redirect/',
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect',
+  'https://global.consent.azure-apim.net/redirect/*',
 ];
 
 describe('config.uploadDirs', () => {

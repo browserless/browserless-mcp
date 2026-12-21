@@ -32,6 +32,8 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
   'https://bolt.new/mcp/oauth/callback', // Bolt.new custom MCP connector
   'https://us.posthog.com/api/mcp_store/oauth_redirect/', // PostHog MCP Store (US)
   'https://eu.posthog.com/api/mcp_store/oauth_redirect/', // PostHog MCP Store (EU)
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect', // Microsoft 365 Copilot and Teams
+  'https://global.consent.azure-apim.net/redirect/*', // Copilot Studio / Power Platform per-connector callback
 ];
 
 // Fail closed: any SET value except an explicit opt-out (false/0/no/off) enables
