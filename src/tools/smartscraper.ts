@@ -1,6 +1,7 @@
 import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { z } from 'zod';
+import { smartScrapeTimeout } from '../config.js';
 import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
 import { profileField } from './schemas.js';
 import { ResponseCache } from '../lib/cache.js';
@@ -114,7 +115,7 @@ export const SmartScraperParamsSchema = z
       .positive()
       .optional()
       .describe(
-        "Request timeout in milliseconds, up to your plan's maximum session time. Leave unset for the default (normally 120000); pages behind a captcha can take over a minute.",
+        "Request timeout in milliseconds, up to your plan's maximum session time. Leave unset for the default (normally 120000); pages behind a captcha can take over a minute. Your MCP client may stop waiting sooner (often at 60 seconds): raise its limit, or pass a lower timeout.",
       ),
     profile: profileField('before scraping'),
     toDisk: z
@@ -278,6 +279,8 @@ export const SmartScraperResponseSchema = z.object({
     .optional(),
 });
 
+const PROGRESS_INTERVAL_MS = 10_000;
+
 async function prepareScreenshotView(
   owner: string,
   screenshot: string,
@@ -343,15 +346,28 @@ export function registerSmartScraperTool(
       `live session first, or omit the profile parameter to scrape ` +
       `anonymously.`,
     cache,
-    run: async ({ client, params, signal }) => {
+    run: async ({ client, params, signal, reportProgress }) => {
       const { toDisk: _toDisk, ...request } = params;
-      return client.smartScrape(request, signal);
+      const timeout = smartScrapeTimeout(config, params.timeout);
+      const startedAt = Date.now();
+      // Clients that extend their own time limit on progress would otherwise
+      // hear nothing until the scrape ends.
+      const heartbeat = setInterval(() => {
+        const progress = ((Date.now() - startedAt) / timeout) * 100;
+        if (progress < 100) {
+          reportProgress({ progress, total: 100 }).catch(() => undefined);
+        }
+      }, PROGRESS_INTERVAL_MS);
+      try {
+        return await client.smartScrape(request, signal);
+      } finally {
+        clearInterval(heartbeat);
+      }
     },
     analyticsProps: (params, result) => ({
       url: params.url,
       formats: (params.formats ?? ['markdown']).join(','),
-      timeout:
-        params.timeout ?? config.smartScrapeTimeout ?? config.requestTimeout,
+      timeout: smartScrapeTimeout(config, params.timeout),
       cache_hit: result.cacheHit,
       ok: result.ok,
       status_code: result.statusCode,

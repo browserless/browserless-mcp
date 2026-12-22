@@ -63,6 +63,13 @@ export function classifyComplianceInput(
   return 'unrecognized';
 }
 
+export function smartScrapeTimeout(
+  config: Pick<McpConfig, 'smartScrapeTimeout' | 'requestTimeout'>,
+  requested?: number,
+): number {
+  return requested ?? config.smartScrapeTimeout ?? config.requestTimeout;
+}
+
 export function getConfig(): McpConfig & { uploadDirs: string[] } {
   const oauthRegisterRateLimitPerHour = Number(
     process.env.OAUTH_REGISTER_RATE_LIMIT_PER_HOUR ?? '300',

@@ -396,8 +396,8 @@ describe('createApiClient', () => {
     for (const { name, failAfterMs, calls } of [
       { name: 'retries a quick server error', failAfterMs: 10, calls: 2 },
       {
-        name: 'does not retry once the timeout has been spent',
-        failAfterMs: 1500,
+        name: 'does not retry once half the timeout has been spent',
+        failAfterMs: 600,
         calls: 1,
       },
     ]) {
@@ -431,6 +431,54 @@ describe('createApiClient', () => {
         }
       });
     }
+
+    it('gives a retry only the time left', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      try {
+        fetchStub
+          .onFirstCall()
+          .callsFake(
+            () =>
+              new Promise((resolve) =>
+                setTimeout(
+                  () => resolve(new Response('', { status: 503 })),
+                  40000,
+                ),
+              ),
+          );
+        fetchStub
+          .onSecondCall()
+          .callsFake(
+            (_url: string, init: RequestInit) =>
+              new Promise((_resolve, reject) =>
+                init.signal!.addEventListener('abort', () =>
+                  reject(init.signal!.reason),
+                ),
+              ),
+          );
+        const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+        const settled = client
+          .smartScrape({ url: 'https://example.com', timeout: 120000 })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+        await clock.tickAsync(125001);
+
+        expect(await settled).to.be.instanceOf(Error);
+        expect(fetchStub.callCount).to.equal(2);
+        const retryTimeout = Number(
+          new URL(String(fetchStub.secondCall.args[0])).searchParams.get(
+            'timeout',
+          ),
+        );
+        expect(retryTimeout).to.be.within(79000, 79500);
+      } finally {
+        clock.restore();
+      }
+    });
 
     it('aborts the request and does not retry when the caller cancels', async () => {
       const caller = new AbortController();

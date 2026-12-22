@@ -110,6 +110,44 @@ describe('browserless_smartscraper tool', () => {
     return addToolSpy.firstCall.args[0].execute;
   }
 
+  it('reports rising progress while a scrape runs and stops when it ends', async () => {
+    const clock = sinon.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'Date',
+      ],
+    });
+    try {
+      fetchStub.callsFake(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () =>
+                resolve(new Response(JSON.stringify(makeSuccessResponse()))),
+              25000,
+            ),
+          ),
+      );
+      const settled = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+      )(
+        { url: 'https://example.com', formats: ['markdown'], timeout: 100000 },
+        mockContext as never,
+      );
+      await clock.tickAsync(60000);
+      await settled;
+
+      expect(
+        mockContext.reportProgress.args.map(([{ progress }]) => progress),
+      ).to.deep.equal([0, 10, 20, 100]);
+    } finally {
+      clock.restore();
+    }
+  });
+
   it('cancels the scrape when the client cancels the tool call', async () => {
     const caller = new AbortController();
     const reason = new Error('client cancelled');
