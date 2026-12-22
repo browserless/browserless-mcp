@@ -73,7 +73,9 @@ describe('browserless_pdf tool', () => {
   let previousDownloads: string | undefined;
 
   beforeEach(async () => {
-    fetchStub = sinon.stub(globalThis, 'fetch');
+    const fetch = sinon.stub(globalThis, 'fetch');
+    fetch.callsFake(async () => new Response(null, { status: 404 }));
+    fetchStub = fetch.withArgs(sinon.match(/\/pdf\?/));
     previousDownloads = process.env.BROWSERLESS_DOWNLOAD_DIR;
     downloads = await mkdtemp(join(tmpdir(), 'pdf-tool-'));
     process.env.BROWSERLESS_DOWNLOAD_DIR = downloads;

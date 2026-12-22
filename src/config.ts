@@ -5,6 +5,9 @@ import { delimiter, resolve } from 'node:path';
 
 export const DEFAULT_API_URL = 'https://production-sfo.browserless.io';
 export const DEFAULT_API_SERVER_URL = 'https://api.browserless.io';
+// Pages behind a captcha can take over a minute. This is also the free plan's
+// maximum session time, and the API rejects a timeout above the plan's maximum.
+export const DEFAULT_SMART_SCRAPE_TIMEOUT_MS = 120_000;
 
 // Baseline allow-list of redirect URIs for MCP clients that legitimately DCR
 // against the hosted mcp.browserless.io deployment. Extend at runtime via
@@ -22,6 +25,9 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
   'https://grok.com/connectors/oauth/callback/', // Grok Build web (trailing-slash variant)
   'cursor://anysphere.cursor-mcp/oauth/callback', // Cursor (private-use URI scheme registered by the desktop app)
   'https://www.cursor.com/agents/mcp/oauth/callback', // Cursor MCP OAuth callback (hosted web callback the current Cursor client actually DCRs with)
+  'https://app.notion.com/workflows/mcp/oauth/callback', // Notion production
+  'https://app.stg.notion.com/workflows/mcp/oauth/callback', // Notion staging
+  'https://app.dev.notion.com/workflows/mcp/oauth/callback', // Notion development
   'https://api.devin.ai/mcp/oauth/callback', // Devin prod
   'https://api.beta.devin.ai/mcp/oauth/callback', // Devin beta
   'https://api.itsdev.in/mcp/oauth/callback', // Devin dev
@@ -30,6 +36,10 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
   'https://eu1.make.celonis.com/oauth/cb/mcp', // Make.com Celonis-hosted (enterprise) — EU region
   'https://replit.com/connectors/oauth/callback', // Replit Agent MCP connector
   'https://bolt.new/mcp/oauth/callback', // Bolt.new custom MCP connector
+  'https://us.posthog.com/api/mcp_store/oauth_redirect/', // PostHog MCP Store (US)
+  'https://eu.posthog.com/api/mcp_store/oauth_redirect/', // PostHog MCP Store (EU)
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect', // Microsoft 365 Copilot and Teams
+  'https://global.consent.azure-apim.net/redirect/*', // Copilot Studio / Power Platform per-connector callback
 ];
 
 // Fail closed: any SET value except an explicit opt-out (false/0/no/off) enables
@@ -51,6 +61,13 @@ export function classifyComplianceInput(
   if (COMPLIANCE_OPT_OUT.has(v)) return 'opt-out';
   if (COMPLIANCE_OPT_IN.has(v)) return 'opt-in';
   return 'unrecognized';
+}
+
+export function smartScrapeTimeout(
+  config: Pick<McpConfig, 'smartScrapeTimeout' | 'requestTimeout'>,
+  requested?: number,
+): number {
+  return requested ?? config.smartScrapeTimeout ?? config.requestTimeout;
 }
 
 export function getConfig(): McpConfig & { uploadDirs: string[] } {
@@ -80,6 +97,11 @@ export function getConfig(): McpConfig & { uploadDirs: string[] } {
     ].map((dir) => resolve(dir)),
     port: parseInt(process.env.PORT ?? '8080', 10),
     requestTimeout: parseInt(process.env.BROWSERLESS_TIMEOUT ?? '30000', 10),
+    smartScrapeTimeout: parseInt(
+      process.env.BROWSERLESS_TIMEOUT ??
+        String(DEFAULT_SMART_SCRAPE_TIMEOUT_MS),
+      10,
+    ),
     maxRetries: parseInt(process.env.BROWSERLESS_MAX_RETRIES ?? '3', 10),
     cacheTtlMs: parseInt(process.env.BROWSERLESS_CACHE_TTL ?? '60000', 10),
     analyticsEnabled: process.env.ANALYTICS_ENABLED === 'true',

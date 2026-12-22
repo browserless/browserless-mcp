@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   createApiClient,
+  parseRetryAfterMs,
   ProfileNotFoundError,
 } from '../../src/lib/api-client.js';
 import { ResponseCache } from '../../src/lib/cache.js';
@@ -371,6 +372,151 @@ describe('createApiClient', () => {
         });
       });
     }
+
+    it('uses the smart scrape default unless the caller sets a timeout', async () => {
+      fetchStub.callsFake(
+        async () => new Response(JSON.stringify(mockSuccessResponse)),
+      );
+      const client = createApiClient({
+        ...mockConfig,
+        smartScrapeTimeout: 120000,
+      });
+      await client.smartScrape({ url: 'https://example.com/default' });
+      await client.smartScrape({
+        url: 'https://example.com/explicit',
+        timeout: 45000,
+      });
+
+      const timeouts = fetchStub.args.map(([url]) =>
+        new URL(String(url)).searchParams.get('timeout'),
+      );
+      expect(timeouts).to.deep.equal(['120000', '45000']);
+    });
+
+    for (const { name, failAfterMs, retryAfter, calls } of [
+      { name: 'retries a quick server error', failAfterMs: 10, calls: 2 },
+      {
+        name: 'does not retry once half the timeout has been spent',
+        failAfterMs: 6000,
+        calls: 1,
+      },
+      {
+        name: 'does not retry when Retry-After would use up the timeout',
+        failAfterMs: 50,
+        retryAfter: '10',
+        calls: 1,
+      },
+    ]) {
+      it(name, async () => {
+        const clock = sinon.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'Date'],
+        });
+        try {
+          fetchStub.callsFake(
+            () =>
+              new Promise((resolve) =>
+                setTimeout(
+                  () =>
+                    resolve(
+                      new Response('', {
+                        status: 503,
+                        headers: retryAfter
+                          ? { 'Retry-After': retryAfter }
+                          : {},
+                      }),
+                    ),
+                  failAfterMs,
+                ),
+              ),
+          );
+          const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+          const settled = client
+            .smartScrape({ url: 'https://example.com', timeout: 10000 })
+            .then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+          await clock.tickAsync(30000);
+
+          expect(await settled).to.have.property('apiStatus', 503);
+          expect(fetchStub.callCount).to.equal(calls);
+        } finally {
+          clock.restore();
+        }
+      });
+    }
+
+    it('gives a retry only the time left', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      try {
+        fetchStub
+          .onFirstCall()
+          .callsFake(
+            () =>
+              new Promise((resolve) =>
+                setTimeout(
+                  () => resolve(new Response('', { status: 503 })),
+                  40000,
+                ),
+              ),
+          );
+        fetchStub
+          .onSecondCall()
+          .callsFake(
+            (_url: string, init: RequestInit) =>
+              new Promise((_resolve, reject) =>
+                init.signal!.addEventListener('abort', () =>
+                  reject(init.signal!.reason),
+                ),
+              ),
+          );
+        const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+        const settled = client
+          .smartScrape({ url: 'https://example.com', timeout: 120000 })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+        await clock.tickAsync(125001);
+
+        expect(await settled).to.be.instanceOf(Error);
+        expect(fetchStub.callCount).to.equal(2);
+        const retryTimeout = Number(
+          new URL(String(fetchStub.secondCall.args[0])).searchParams.get(
+            'timeout',
+          ),
+        );
+        expect(retryTimeout).to.be.within(79000, 79500);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('aborts the request and does not retry when the caller cancels', async () => {
+      const caller = new AbortController();
+      fetchStub.callsFake(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) =>
+            init.signal!.addEventListener('abort', () =>
+              reject(init.signal!.reason),
+            ),
+          ),
+      );
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      const settled = client
+        .smartScrape({ url: 'https://example.com' }, caller.signal)
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      const reason = new Error('client cancelled');
+      caller.abort(reason);
+
+      expect(await settled).to.equal(reason);
+      expect(fetchStub.callCount).to.equal(1);
+    });
 
     it('preserves the exact request URL for an allowed API override', async () => {
       fetchStub.resolves(
@@ -1433,6 +1579,332 @@ describe('createApiClient', () => {
         expect.fail('should have thrown');
       } catch (err) {
         expect((err as Error).message).to.include('Server error 500');
+      }
+    });
+  });
+
+  describe('resilience and recovery', () => {
+    it('parses delta-seconds and HTTP-date Retry-After headers', () => {
+      expect(parseRetryAfterMs('5')).to.equal(5000);
+      expect(parseRetryAfterMs('0')).to.equal(undefined);
+      expect(parseRetryAfterMs('')).to.equal(undefined);
+      expect(parseRetryAfterMs(null)).to.equal(undefined);
+      expect(parseRetryAfterMs('invalid')).to.equal(undefined);
+      const now = Date.parse('2026-12-18T12:00:00Z');
+      expect(parseRetryAfterMs('Fri, 18 Dec 2026 12:00:07 GMT', now)).to.equal(
+        7000,
+      );
+      expect(parseRetryAfterMs('Fri, 18 Dec 2026 11:59:55 GMT', now)).to.equal(
+        undefined,
+      );
+    });
+
+    it('surfaces Retry-After hint on 429 without retrying', async () => {
+      fetchStub.resolves(
+        new Response('Too Many Requests', {
+          status: 429,
+          statusText: 'Too Many Requests',
+          headers: { 'Retry-After': '7' },
+        }),
+      );
+
+      const client = createApiClient({ ...mockConfig, maxRetries: 2 });
+      try {
+        await client.search({ query: 'test' });
+        expect.fail('should have thrown');
+      } catch (err) {
+        expect((err as Error).message).to.equal(
+          'Server error 429: Too Many Requests (retry after 7s)',
+        );
+        expect(fetchStub.callCount).to.equal(1);
+      }
+    });
+
+    it('retries transient SearXNG upstream_timeout and recovers on next attempt', async () => {
+      fetchStub
+        .onFirstCall()
+        .resolves(
+          new Response(
+            JSON.stringify({
+              success: false,
+              totalResults: 0,
+              data: {},
+              error: 'SearXNG timed out',
+              errorCode: 'upstream_timeout',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+        .onSecondCall()
+        .resolves(
+          new Response(
+            JSON.stringify({
+              success: true,
+              totalResults: 1,
+              data: {
+                web: [{ title: 'Result', url: 'https://example.com' }],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      });
+      try {
+        const client = createApiClient({ ...mockConfig, maxRetries: 2 });
+        const promise = client.search({ query: 'browserless' });
+        await clock.tickAsync(3000);
+        const res = await promise;
+        expect(res.success).to.equal(true);
+        expect(res.totalResults).to.equal(1);
+        expect(fetchStub.callCount).to.equal(2);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('returns the final SearXNG failure response after exhausting retries', async () => {
+      fetchStub.callsFake(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: false,
+              totalResults: 0,
+              data: {},
+              error: 'Upstream unavailable',
+              errorCode: 'upstream_unavailable',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      );
+
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      });
+      try {
+        const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+        const promise = client.search({ query: 'browserless' });
+        await clock.tickAsync(3000);
+        const res = await promise;
+        expect(res.success).to.equal(false);
+        expect(res.errorCode).to.equal('upstream_unavailable');
+        expect(fetchStub.callCount).to.equal(2);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('converts client-side fetch timeout into a non-retried TIMEOUT error', async () => {
+      fetchStub.callsFake(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(
+                new DOMException('This operation was aborted', 'AbortError'),
+              );
+            });
+          }),
+      );
+
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      });
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const promise = client.map({ url: 'https://slow.example' });
+        const settled = promise.then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(7000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err).to.be.instanceOf(Error);
+        expect(err.code).to.equal('TIMEOUT');
+        expect(err.message).to.include('Request timed out after 1000ms');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    /** Response whose body never finishes until the request signal aborts. */
+    const stalledBody = (
+      signal: AbortSignal | null | undefined,
+      status = 200,
+      headers: Record<string, string> = {},
+    ) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const abort = () =>
+              controller.error(
+                new DOMException('This operation was aborted', 'AbortError'),
+              );
+            if (signal?.aborted) abort();
+            else signal?.addEventListener('abort', abort, { once: true });
+          },
+        }),
+        { status, headers: { 'Content-Type': 'application/json', ...headers } },
+      );
+
+    const fakeClock = () =>
+      sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    it('classifies a deadline abort while reading a JSON body as TIMEOUT without retrying', async () => {
+      fetchStub.callsFake(async (_url: string, init?: RequestInit) =>
+        stalledBody(init?.signal),
+      );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const settled = client.map({ url: 'https://slow.example' }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(7000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err.code).to.equal('TIMEOUT');
+        expect(err.message).to.include('Request timed out after 1000ms');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('classifies a deadline abort while reading a generic body as TIMEOUT without retrying', async () => {
+      fetchStub.callsFake(async (_url: string, init?: RequestInit) =>
+        stalledBody(init?.signal, 200, { 'Content-Type': 'text/html' }),
+      );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const settled = client.exportPage({ url: 'https://slow.example' }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(7000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err.code).to.equal('TIMEOUT');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('does not reclassify body read errors that are not aborts', async () => {
+      fetchStub.callsFake(
+        async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new TypeError('terminated'));
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      );
+      const client = createApiClient({ ...mockConfig, maxRetries: 0 });
+      const err = (await client.map({ url: 'https://example.com' }).then(
+        () => undefined,
+        (e: unknown) => e,
+      )) as Error & { code?: string };
+      expect(err).to.be.instanceOf(TypeError);
+      expect(err.code).to.equal(undefined);
+      expect(err.message).to.equal('terminated');
+    });
+
+    it('preserves caller cancellation while reading a body', async () => {
+      const caller = new AbortController();
+      fetchStub.callsFake(async (_url: string, init?: RequestInit) =>
+        stalledBody(init?.signal),
+      );
+      const client = createApiClient({ ...mockConfig, maxRetries: 0 });
+      const settled = client
+        .performance({ url: 'https://example.com' }, caller.signal)
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      caller.abort();
+      const err = (await settled) as Error & { code?: string };
+      expect(err.name).to.equal('AbortError');
+      expect(err.code).not.to.equal('TIMEOUT');
+      expect(fetchStub.callCount).to.equal(1);
+    });
+
+    it('does not retry a deadline timeout through a custom shouldRetry predicate', async () => {
+      fetchStub.callsFake(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(
+                new DOMException('This operation was aborted', 'AbortError'),
+              );
+            });
+          }),
+      );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({
+          ...mockConfig,
+          requestTimeout: 1000,
+          maxRetries: 3,
+        });
+        const settled = client.getCrawl('crawl-1').then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await clock.tickAsync(30000);
+        const err = (await settled) as Error & { code?: string };
+        expect(err.code).to.equal('TIMEOUT');
+        expect(fetchStub.callCount).to.equal(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('honors Retry-After from a custom response handler', async () => {
+      fetchStub
+        .onFirstCall()
+        .resolves(
+          new Response('busy', {
+            status: 503,
+            headers: { 'Retry-After': '4' },
+          }),
+        )
+        .onSecondCall()
+        .resolves(
+          new Response(JSON.stringify({ status: 'completed', pages: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      const clock = fakeClock();
+      try {
+        const client = createApiClient({ ...mockConfig, maxRetries: 2 });
+        const promise = client.getCrawl('crawl-1');
+        await clock.tickAsync(3000);
+        expect(fetchStub.callCount).to.equal(1);
+        await clock.tickAsync(1500);
+        await promise;
+        expect(fetchStub.callCount).to.equal(2);
+      } finally {
+        clock.restore();
       }
     });
   });

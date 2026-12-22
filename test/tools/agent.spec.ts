@@ -138,7 +138,7 @@ describe('browserless_agent PDF reading', () => {
 
   for (const transport of ['stdio', 'httpStream'] as const) {
     for (const complianceMode of [false, true]) {
-      it(`keeps PDF discovery within the client description limit (${transport}, compliant=${complianceMode})`, () => {
+      it(`keeps PDF discovery within the client description limit (${transport}, compliant=${complianceMode})`, async () => {
         const server = new FastMCP({ name: 'test', version: '0.1.0' });
         const added = sinon.spy(server, 'addTool');
         registerAgentTools(server, {
@@ -146,10 +146,18 @@ describe('browserless_agent PDF reading', () => {
           transport,
           complianceMode,
         });
-        const description = added
+        const tool = added
           .getCalls()
-          .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-          .description!;
+          .find((call) => call.args[0].name === 'browserless_agent')!
+          .args[0] as {
+          description: string;
+          describeForSession?: () => Promise<string>;
+        };
+        sinon
+          .stub(globalThis, 'fetch')
+          .callsFake(async () => fullAgentDescriptionResponse());
+        const description =
+          (await tool.describeForSession?.()) ?? tool.description;
         // Claude Code clips this tool's description at this boundary.
         const visible = description.slice(0, 16397);
         if (complianceMode) {
@@ -203,6 +211,9 @@ describe('browserless_agent PDF reading', () => {
     'readPdf',
     'text',
     'html',
+    'markdown',
+    'title',
+    'url',
     'evaluate',
     'snapshot',
     'getTabs',
@@ -695,6 +706,74 @@ describe('browserless_skill tool', () => {
     expect(text).to.not.include('## Purpose');
   });
 
+  it('normalizes full URLs passed to browserless_skill site and id', async () => {
+    await seedSiteSkill(
+      'ebay.com',
+      'find-a-product',
+      '---\nname: find-a-product\ntitle: Find\nwebsite: ebay.com\n---\n# Find\n## Steps\n1. Search',
+    );
+    const skillCall = addToolSpy
+      .getCalls()
+      .find((c) => c.args[0].name === 'browserless_skill');
+    const listResult = await skillCall!.args[0].execute(
+      { site: 'https://www.ebay.com/sch/i.html?_nkw=laptop' },
+      mockContext,
+    );
+    const listText = (
+      listResult.content[0] as Extract<Content, { type: 'text' }>
+    ).text;
+    expect(listText).to.include('SITE RECIPES for ebay.com');
+    expect(listText).to.include('ebay.com/find-a-product');
+
+    const loadResult = await skillCall!.args[0].execute(
+      { id: 'https://www.ebay.com/find-a-product' },
+      mockContext,
+    );
+    const loadText = (
+      loadResult.content[0] as Extract<Content, { type: 'text' }>
+    ).text;
+    expect(loadText).to.include('SITE SKILL: ebay.com/find-a-product');
+  });
+
+  it('trims padded URL skill ids before extracting the host on a cold cache', async () => {
+    const domains: string[] = [];
+    sinon.stub(globalThis, 'fetch').callsFake(async (input) => {
+      const domain = new URL(String(input)).searchParams.get('domain') ?? '';
+      domains.push(domain);
+      return new Response(
+        JSON.stringify(
+          domain === 'ebay.com'
+            ? [{ task: 'find-a-product', title: 'Find', skill_md: '# Find' }]
+            : [],
+        ),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    const skillCall = addToolSpy
+      .getCalls()
+      .find((c) => c.args[0].name === 'browserless_skill');
+    const result = await skillCall!.args[0].execute(
+      { id: ' https://www.ebay.com/find-a-product ' },
+      mockContext,
+    );
+    expect(domains).to.include('ebay.com');
+    expect(domains).not.to.include('https:');
+    const text = (result.content[0] as Extract<Content, { type: 'text' }>).text;
+    expect(text).to.include('SITE SKILL: ebay.com/find-a-product');
+  });
+
+  it('reports the normalized host for padded URL skill ids in analytics', () => {
+    expect(
+      buildSkillEventProps(
+        { id: ' https://www.ebay.com/find-a-product ' },
+        'body',
+      ),
+    ).to.include({
+      skill_action: 'load',
+      site_skill: true,
+      host: 'ebay.com',
+    });
+  });
   it('reports no recipe for an unknown host', async () => {
     const skillCall = addToolSpy
       .getCalls()
@@ -4884,6 +4963,72 @@ describe('browserless_agent integration binding guard', () => {
     expect(fetchStub.called).to.equal(false);
   });
 
+  it('rejects browserless_skill sent as an agent method without opening a browser', async () => {
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .rejects(new Error('down'));
+    const execute = getAgentExecute('http://127.0.0.1:1');
+
+    try {
+      await execute(
+        {
+          method: 'browserless_skill',
+          params: { site: 'quotes.toscrape.com' },
+        },
+        { ...mockContext, sessionId: 'skill-as-agent-method' },
+      );
+      expect.fail('expected UserError');
+    } catch (err) {
+      expect((err as Error).message).to.include(
+        '"browserless_skill" is a separate tool',
+      );
+    }
+    expect(fetchStub.called).to.equal(false);
+  });
+
+  it('closes a kept session and drops a browserless_skill sent after close', async () => {
+    const dispatched: string[] = [];
+    const srv = await makeRespondingServer((method) => {
+      dispatched.push(method);
+      return method === 'text' ? { text: 'page' } : {};
+    });
+    const ctx = { ...mockContext, sessionId: 'skill-after-close' };
+    const textOf = (result: unknown) =>
+      (result as { content: Array<{ type: string; text?: string }> }).content
+        .map((block) => block.text ?? '')
+        .join('\n');
+    try {
+      const execute = getAgentExecute(srv.url);
+      const opened = textOf(
+        await execute({ method: 'text', keepSessionAlive: true }, ctx),
+      );
+      const sessionId = opened.match(/sessionId: (\S+)/)?.[1];
+      expect(sessionId, 'kept session handle').to.be.a('string');
+
+      const closed = textOf(
+        await execute(
+          {
+            sessionId,
+            commands: [
+              { method: 'close' },
+              { method: 'browserless_skill', params: { site: 'example.com' } },
+            ],
+          },
+          ctx,
+        ),
+      );
+
+      expect(closed).not.to.include('is a separate tool');
+      expect(closed).to.include('Browser session closed');
+      for (let i = 0; i < 50 && srv.closedConnections() === 0; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      expect(dispatched).not.to.include('browserless_skill');
+      expect(srv.closedConnections()).to.equal(1);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('rejects an unsafe secret-capture batch before opening a WebSocket', async () => {
     const srv = await makeRespondingServer(() => ({}));
     try {
@@ -7959,6 +8104,90 @@ describe('browserless_agent skill outcome forwarding', () => {
   });
 });
 
+const fullAgentDescriptionResponse = () =>
+  new Response(
+    JSON.stringify({
+      version: 1,
+      route: '/chromium/agent',
+      capabilities: { 'full-agent-guidance': { available: true } },
+    }),
+  );
+
+describe('agent guidance when discovery fails', () => {
+  afterEach(() => sinon.restore());
+
+  const descriptions = () => {
+    const server = new FastMCP({ name: 'description-test', version: '1.0.0' });
+    const added = sinon.spy(server, 'addTool');
+    registerAgentTools(server, { ...mockConfig });
+    return ['browserless_agent', 'browserless_skill'].map(
+      (name) =>
+        (
+          added.getCalls().find(({ args }) => args[0].name === name)!
+            .args[0] as {
+            describeForSession?: () => Promise<string>;
+          }
+        ).describeForSession!,
+    );
+  };
+
+  for (const failure of ['network', '404', 'timeout']) {
+    it(`preserves legacy guidance after a discovery ${failure}`, async () => {
+      const fetch = sinon.stub(globalThis, 'fetch');
+      if (failure === 'network') fetch.rejects(new TypeError('Network error'));
+      else if (failure === '404')
+        fetch.callsFake(async () => new Response(null, { status: 404 }));
+      else
+        fetch.callsFake(
+          async (_url, init) =>
+            new Promise((_resolve, reject) => {
+              init!.signal!.addEventListener(
+                'abort',
+                () => reject(init!.signal!.reason),
+                { once: true },
+              );
+            }),
+        );
+
+      const [agent, skill] = await Promise.all(
+        descriptions().map((describe) => describe()),
+      );
+      expect(agent).to.include('## Embedded PDF text');
+      expect(skill).to.include('shadow-dom');
+      expect(fetch.callCount).to.equal(1);
+    });
+  }
+
+  it('rediscovers a basic target after a transient failure', async () => {
+    const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+    const fetch = sinon.stub(globalThis, 'fetch');
+    fetch.onFirstCall().rejects(new TypeError('Network error'));
+    fetch.callsFake(
+      async () =>
+        new Response(
+          JSON.stringify({
+            version: 1,
+            route: '/chromium/agent',
+            capabilities: {
+              'enterprise-session-options': { available: false },
+            },
+          }),
+        ),
+    );
+
+    const [agent, skill] = descriptions();
+    await agent();
+    clock.tick(200);
+    expect(await agent())
+      .to.include('## Command parameters')
+      .and.not.include('## Embedded PDF text');
+    expect(await skill()).to.equal(
+      'Load a Browserless agent skill by id: modals, dynamic-content, tabs.',
+    );
+    expect(fetch.callCount).to.equal(2);
+  });
+});
+
 describe('browserless_agent media description', () => {
   afterEach(() => sinon.restore());
 
@@ -7985,17 +8214,24 @@ describe('browserless_agent media description', () => {
       false,
     ],
   ] as const) {
-    it(`advertises media viewing only when available: ${name}`, () => {
+    it(`advertises media viewing only when available: ${name}`, async () => {
       const server = new FastMCP({
         name: 'description-test',
         version: '1.0.0',
       });
       const added = sinon.spy(server, 'addTool');
       registerAgentTools(server, { ...mockConfig, ...config });
-      const description = added
+      const tool = added
         .getCalls()
-        .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-        .description;
+        .find((call) => call.args[0].name === 'browserless_agent')!.args[0] as {
+        description?: string;
+        describeForSession?: () => Promise<string>;
+      };
+      sinon
+        .stub(globalThis, 'fetch')
+        .callsFake(async () => fullAgentDescriptionResponse());
+      const description =
+        (await tool.describeForSession?.()) ?? tool.description;
       expect(description?.includes('Media-producing calls')).to.equal(expected);
       expect(description).not.to.include('one command batch for one gallery');
     });
@@ -8010,17 +8246,24 @@ describe('browserless_agent handoff description', () => {
     ['stdio', false, false],
     ['httpStream', true, false],
   ] as const) {
-    it(`scopes the external handoff advice: ${transport}, compliance ${complianceMode}`, () => {
+    it(`scopes the external handoff advice: ${transport}, compliance ${complianceMode}`, async () => {
       const server = new FastMCP({
         name: 'description-test',
         version: '1.0.0',
       });
       const added = sinon.spy(server, 'addTool');
       registerAgentTools(server, { ...mockConfig, transport, complianceMode });
-      const description = added
+      const tool = added
         .getCalls()
-        .find((call) => call.args[0].name === 'browserless_agent')!.args[0]
-        .description;
+        .find((call) => call.args[0].name === 'browserless_agent')!.args[0] as {
+        description?: string;
+        describeForSession?: () => Promise<string>;
+      };
+      sinon
+        .stub(globalThis, 'fetch')
+        .callsFake(async () => fullAgentDescriptionResponse());
+      const description =
+        (await tool.describeForSession?.()) ?? tool.description;
       expect(
         description?.includes(
           'or you cannot tell, do not call handoff (it returns an error there)',

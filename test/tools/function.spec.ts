@@ -515,6 +515,7 @@ describe('formatFunctionContent', () => {
       expect((err as Error).message).not.to.match(/return \{ ?type:/);
       expect((err as Error).message).to.include('return the bytes directly');
       expect((err as Error).message).to.include('exceeding the 200000-char');
+      expect((err as Error).message).to.include('toDisk: true');
     }
   });
 

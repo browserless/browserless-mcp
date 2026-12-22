@@ -42,7 +42,9 @@ export const CrawlScrapeOptionsSchema = z.object({
     .boolean()
     .optional()
     .default(true)
-    .describe('Extract only the main content using Readability'),
+    .describe(
+      "Extract only the main article using Readability. Strips headers, navigation, footers, sidebars and menus, and on listing pages also pagination, login links, and each item's tags and metadata. Set false to keep whole-page content.",
+    ),
   includeTags: z
     .array(z.string())
     .optional()

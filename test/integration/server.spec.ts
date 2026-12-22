@@ -25,6 +25,7 @@ import { defineTool } from '../../src/lib/define-tool.js';
 import { resolveBrowserlessRequestAuth } from '../../src/lib/http-auth.js';
 import { isApiKeyCheck, stubApiKeyCheck } from '../helpers/api-key-check.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { registerSmartScraperTool } from '../../src/tools/smartscraper.js';
 import { registerApiDocsResource } from '../../src/resources/api-docs.js';
@@ -113,6 +114,360 @@ describe('MCP Server Integration', () => {
       consumeDownload(record.id, owner);
       await rm(record.path, { force: true });
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists agent guidance for each authenticated target on the first request', async () => {
+    let failOssDiscovery = false;
+    const upgrades: URL[] = [];
+    const toolRequests: string[] = [];
+    const upstream = createHttpServer((req, res) => {
+      const url = new URL(req.url!, 'http://fixture');
+      if (url.pathname.endsWith('/active')) {
+        res.writeHead(204).end();
+        return;
+      }
+      if (!url.pathname.endsWith('/chromium/agent/capabilities'))
+        toolRequests.push(url.pathname);
+      if (url.pathname.endsWith('/pdf')) {
+        let body = '';
+        req.setEncoding('utf8').on('data', (chunk: string) => (body += chunk));
+        req.on('end', () => {
+          const params = JSON.parse(body);
+          const basic = url.pathname.startsWith('/oss/');
+          if (
+            (basic && !Object.hasOwn(params, 'blockConsentModals')) ||
+            (!basic && params.blockConsentModals === true)
+          ) {
+            res.setHeader('content-type', 'application/pdf');
+            res.end('%PDF-1.4 fixture');
+          } else res.writeHead(400).end('Unexpected PDF options');
+        });
+        return;
+      }
+      if (
+        !url.pathname.endsWith('/chromium/agent/capabilities') ||
+        url.searchParams.get('token') !== 'a'.repeat(24) ||
+        url.pathname.startsWith('/legacy/') ||
+        (failOssDiscovery && url.pathname.startsWith('/oss/'))
+      ) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          version: 1,
+          route: '/chromium/agent',
+          capabilities: url.pathname.startsWith('/enterprise/')
+            ? { 'full-agent-guidance': { available: true } }
+            : url.pathname.startsWith('/enterprise-v1/')
+              ? {
+                  vision: { available: true },
+                  'os-spoofing': { available: true },
+                  'datacenter-proxy': { available: true },
+                  'secret-capture': { available: true },
+                }
+              : url.pathname.startsWith('/paid/')
+                ? { vision: { available: true } }
+                : {
+                    snapshot: { available: true },
+                    uploads: { available: true },
+                    'enterprise-session-options': { available: false },
+                    'rest-live-viewer': { available: false },
+                  },
+        }),
+      );
+    }).listen(0, '127.0.0.1');
+    upstream.on('upgrade', (req, socket) => {
+      upgrades.push(new URL(req.url!, 'http://fixture'));
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    });
+    await once(upstream, 'listening');
+    const api = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    const child = spawn(process.execPath, ['build/src/index.js'], {
+      env: {
+        ...process.env,
+        TRANSPORT: 'httpStream',
+        PORT: String(port),
+        BROWSERLESS_API_URL: api,
+        BROWSERLESS_API_SERVER: `${api}/account-api`,
+        MCP_COMPLIANCE_MODE: 'false',
+        OAUTH_ENABLED: 'false',
+        REDIS_URL: '',
+        ANALYTICS_ENABLED: 'false',
+        OTEL_ENABLED: 'false',
+      },
+      stdio: 'ignore',
+    });
+    const exited = once(child, 'exit');
+    const targets = ['oss', 'paid', 'legacy', 'enterprise', 'enterprise-v1'];
+    const clients = targets.map(
+      (name) => new Client({ name, version: '0.0.0' }),
+    );
+    const stdio = new Client({ name: 'oss-stdio', version: '0.0.0' });
+    try {
+      let ready = false;
+      for (let i = 0; i < 100 && child.exitCode === null; i++) {
+        ready = await fetch(`${base}/health`).then(
+          (r) => r.ok,
+          () => false,
+        );
+        if (ready) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(ready, 'MCP server starts').to.equal(true);
+      const callOss = (params = {}) =>
+        clients[0].callTool({
+          name: 'browserless_agent',
+          arguments: { commands: [{ method: 'snapshot' }], ...params },
+        });
+      const [oss, paid, legacy, enterprise, enterpriseV1] = await Promise.all(
+        clients.map(async (client, i) => {
+          await client.connect(
+            new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+              requestInit: {
+                headers: {
+                  Authorization: `Bearer ${'a'.repeat(24)}`,
+                  'x-browserless-api-url': `${api}/${targets[i]}`,
+                },
+              },
+            }),
+          );
+          if (i === 0) {
+            expect(await callOss({ profile: 'unsupported' })).to.have.property(
+              'isError',
+              true,
+            );
+            expect(upgrades).to.have.length(0);
+          }
+          return (await client.listTools()).tools.find(
+            ({ name }) => name === 'browserless_agent',
+          )!;
+        }),
+      );
+      expect(oss.description)
+        .to.include('uploadFile')
+        .and.include('selector')
+        .and.include('files: [{ handle }]')
+        .and.include('authenticated POST /upload')
+        .and.include('getDownloads')
+        .and.include('Frame snapshots and deep selectors are unavailable.')
+        .and.include('Untrusted content')
+        .and.include('Use screenshot to capture the current page')
+        .and.include('Use viewport to resize before taking a screenshot')
+        .and.not.include('deep-ref');
+      expect(paid.description)
+        .to.include('screenshot')
+        .and.not.include('uploadFile');
+      expect(legacy.description).to.equal(enterprise.description);
+      expect(oss.inputSchema.properties).not.to.have.any.keys(
+        'proxy',
+        'record',
+        'createProfile',
+        'integrationId',
+        'requiredCapabilities',
+      );
+      const ossFields = oss.inputSchema.properties as {
+        method: { enum: string[] };
+        commands: { items: { properties: { method: { enum: string[] } } } };
+      };
+      for (const methods of [
+        ossFields.method.enum,
+        ossFields.commands.items.properties.method.enum,
+      ]) {
+        expect(methods).to.include.members([
+          'snapshot',
+          'screenshot',
+          'checkbox',
+          'url',
+          'title',
+          'markdown',
+          'viewport',
+        ]);
+        expect(methods).not.to.include('liveURL').and.not.to.include('solve');
+      }
+      const reference = oss.description!.split('## Command parameters\n')[1];
+      expect(reference).to.be.a('string');
+      expect(
+        [...reference.matchAll(/^- (\w+) \{/gm)].map((match) => match[1]),
+      ).to.have.members(ossFields.method.enum);
+      expect(reference)
+        .to.include('- evaluate { content }')
+        .and.include('- waitForTimeout { time }')
+        .and.include('- viewport { width, height,')
+        .and.include('- createTab { url?, activate?, waitUntil? }')
+        .and.include('activate: false');
+      expect(enterprise.description).not.to.include('## Command parameters');
+      expect(legacy.inputSchema).to.deep.equal(paid.inputSchema);
+      expect(enterprise.description)
+        .to.include('## Site recipes')
+        .and.include('handoff_status');
+      expect(enterprise.inputSchema).to.deep.equal(paid.inputSchema);
+      const toolNames = async (client: Client) =>
+        (await client.listTools()).tools.map(({ name }) => name).sort();
+      const basicTools = [
+        'browserless_agent',
+        'browserless_function',
+        'browserless_pdf',
+        'browserless_performance',
+        'browserless_performance_result',
+        'browserless_show',
+        'browserless_skill',
+        'browserless_view_data',
+      ];
+      const fullTools = [
+        ...basicTools,
+        'browserless_account',
+        'browserless_agent_runs',
+        'browserless_crawl',
+        'browserless_create_live_url',
+        'browserless_export',
+        'browserless_feedback',
+        'browserless_handoff_state',
+        'browserless_link_checkout',
+        'browserless_link_connect',
+        'browserless_live_url',
+        'browserless_logs',
+        'browserless_map',
+        'browserless_profiles',
+        'browserless_screenshot',
+        'browserless_search',
+        'browserless_sessions',
+        'browserless_smartscraper',
+        'browserless_stage_file',
+        'browserless_usage',
+      ].sort();
+      expect(await toolNames(clients[0])).to.deep.equal(basicTools);
+      for (const client of clients.slice(1))
+        expect(await toolNames(client)).to.deep.equal(fullTools);
+      const showDescription = async (client: Client) =>
+        (await client.listTools()).tools.find(
+          ({ name }) => name === 'browserless_show',
+        )?.description;
+      expect(await showDescription(clients[0]))
+        .to.include('screenshots')
+        .and.not.match(/replay|handoff|account|hosted/);
+      expect(await showDescription(clients[3])).to.include('human handoff');
+      const priorRequests = toolRequests.length;
+      for (const [name, args] of [
+        ['browserless_account', {}],
+        ['browserless_search', { query: 'fixture' }],
+      ] as const) {
+        const result = await clients[0].callTool({ name, arguments: args });
+        expect(result.isError).to.equal(true);
+        expect(JSON.stringify(result.content)).to.include(
+          'not available on this endpoint',
+        );
+      }
+      expect(toolRequests).to.have.length(priorRequests);
+      for (const client of [clients[0], clients[3]]) {
+        const pdf = await client.callTool({
+          name: 'browserless_pdf',
+          arguments: { url: 'https://example.com' },
+        });
+        expect(pdf.isError, JSON.stringify(pdf.content)).not.to.equal(true);
+      }
+      await stdio.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: ['build/src/index.js'],
+          env: {
+            TRANSPORT: 'stdio',
+            BROWSERLESS_API_URL: `${api}/oss`,
+            BROWSERLESS_TOKEN: 'a'.repeat(24),
+            ANALYTICS_ENABLED: 'false',
+          },
+          stderr: 'pipe',
+        }),
+      );
+      const stdioTools = (await stdio.listTools()).tools;
+      const stdioAgent = stdioTools.find(
+        ({ name }) => name === 'browserless_agent',
+      );
+      expect(stdioAgent?.inputSchema).to.deep.equal(oss.inputSchema);
+      expect(stdioAgent?.description).to.include('files: [{ path }]');
+      expect(stdioTools.map(({ name }) => name).sort()).to.deep.equal(
+        basicTools,
+      );
+      const staleViewer = await clients[0].callTool({
+        name: 'browserless_create_live_url',
+        arguments: { browserId: 'fixture' },
+      });
+      expect(staleViewer.isError).to.equal(true);
+      expect(JSON.stringify(staleViewer.content)).to.include(
+        'not available on this endpoint',
+      );
+      expect(enterpriseV1.description).to.equal(enterprise.description);
+      const skillDescription = async (client: Client) =>
+        (await client.listTools()).tools.find(
+          ({ name }) => name === 'browserless_skill',
+        )?.description;
+      expect(await skillDescription(clients[0])).not.to.match(
+        /shadow-dom|captchas|vision-fallback/,
+      );
+      expect(await skillDescription(clients[2])).to.equal(
+        await skillDescription(clients[3]),
+      );
+      expect(await skillDescription(clients[3])).to.include('**shadow-dom**');
+      expect(clients[0].getInstructions()).to.include(
+        'If the browserless_skill schema accepts `site`',
+      );
+      for (const args of [
+        { site: 'amazon.com' },
+        { id: 'tabs', site: 'amazon.com' },
+      ]) {
+        const result = await clients[0].callTool({
+          name: 'browserless_skill',
+          arguments: args,
+        });
+        expect(result.isError).to.equal(true);
+        expect(JSON.stringify(result.content)).to.include(
+          'Site recipes are not available on this endpoint.',
+        );
+      }
+      const wrongTypes = { proxy: 'residential', record: 'true' };
+      const basicRejection = await callOss(wrongTypes);
+      expect(JSON.stringify(basicRejection.content)).to.include(
+        'does not support: proxy, record.',
+      );
+      const fullRejection = await clients[3].callTool({
+        name: 'browserless_agent',
+        arguments: { commands: [{ method: 'snapshot' }], ...wrongTypes },
+      });
+      expect(JSON.stringify(fullRejection.content)).to.include(
+        'parameter validation failed',
+      );
+      expect(
+        await clients[0].callTool({
+          name: 'browserless_skill',
+          arguments: { id: 'shadow-dom' },
+        }),
+      ).to.have.property('isError', true);
+
+      failOssDiscovery = true;
+      await clients[0].listTools();
+      const unsupported = await callOss({
+        proxy: { proxy: 'datacenter' },
+        profile: 'unsupported',
+      });
+      expect(JSON.stringify(unsupported.content)).to.include(
+        'does not support: proxy, profile.',
+      );
+      expect(upgrades).to.have.length(0);
+      await callOss();
+      expect(upgrades).to.have.length(1);
+      expect(upgrades[0].searchParams.has('emulationOs')).to.equal(false);
+      expect(upgrades[0].searchParams.has('humanlike')).to.equal(false);
+    } finally {
+      await Promise.all(
+        [...clients, stdio].map((client) => client.close().catch(() => {})),
+      );
+      child.kill('SIGTERM');
+      await exited;
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
 

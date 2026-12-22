@@ -517,4 +517,46 @@ describe('browserless_search tool', () => {
       total: 100,
     });
   });
+
+  it('rejects whitespace-only search queries during schema validation', () => {
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerSearchTool(server, mockConfig);
+    const schema = spy.firstCall.args[0].parameters as z.ZodType;
+    expect(schema.safeParse({ query: '   ' }).success).to.equal(false);
+    expect(schema.safeParse({ query: '  browserless  ' }).success).to.equal(
+      true,
+    );
+  });
+
+  for (const [errorCode, expectedHint] of [
+    ['upstream_timeout', 'simplify the query'],
+    ['upstream_unavailable', 'browserless_smartscraper'],
+    ['no_results', 'broaden or simplify'],
+  ] as const) {
+    it(`includes actionable recovery guidance for ${errorCode}`, async () => {
+      fetchStub.resolves(
+        new Response(
+          JSON.stringify({
+            success: false,
+            totalResults: 0,
+            data: {},
+            error: 'backend error',
+            errorCode,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const execute = getToolExecute(server);
+      try {
+        await execute({ query: 'test' }, mockContext);
+        expect.fail('should have thrown');
+      } catch (err) {
+        expect(err).to.be.instanceOf(UserError);
+        expect((err as Error).message).to.include('Search failed:');
+        expect((err as Error).message).to.include(expectedHint);
+      }
+    });
+  }
 });

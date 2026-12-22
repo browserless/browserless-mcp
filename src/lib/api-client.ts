@@ -37,7 +37,7 @@ import type {
 } from '../@types/types.js';
 import { retryWithBackoff } from './retry.js';
 import { ResponseCache } from './cache.js';
-import { DEFAULT_API_SERVER_URL } from '../config.js';
+import { DEFAULT_API_SERVER_URL, smartScrapeTimeout } from '../config.js';
 
 /**
  * Thrown when an API call references a profile that does not exist for the
@@ -99,6 +99,11 @@ interface ApiFetchOptions<T> {
   /** Sent as the Accept header when set. */
   accept?: string;
   timeout: number;
+  /**
+   * Share `timeout` across retries: each attempt gets only the time left, and
+   * a retry is skipped when it would start with less than half of it left.
+   */
+  sharedTimeout?: boolean;
   /** If set, a 404 response throws ProfileNotFoundError. */
   profile?: string;
   /**
@@ -170,18 +175,74 @@ const LIGHTHOUSE_DEVICE_SETTINGS: Record<
   },
 };
 
+const MAX_RETRY_AFTER_MS = 10_000;
+
+/**
+ * Parse an HTTP Retry-After header (delta-seconds or HTTP-date) into milliseconds.
+ * Returns undefined when missing, malformed, or in the past.
+ */
+export function parseRetryAfterMs(
+  header: string | null | undefined,
+  now = Date.now(),
+): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return seconds > 0 ? seconds * 1000 : undefined;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return undefined;
+  const delta = dateMs - now;
+  return delta > 0 ? delta : undefined;
+}
+
+/** Deadline aborts surface as AbortError (or TimeoutError on some runtimes). */
+const isAbortError = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  ((error as { name?: unknown }).name === 'AbortError' ||
+    (error as { name?: unknown }).name === 'TimeoutError');
+
+const deadlineTimeoutError = (timeout: number): Error =>
+  Object.assign(
+    new Error(
+      `Request timed out after ${timeout}ms. Try increasing the timeout parameter or simplifying the request.`,
+    ),
+    { code: 'TIMEOUT', apiTimedOut: true },
+  );
+
+class TransientSearchError extends Error {
+  constructor(public readonly response: SearchResponse) {
+    super(`Transient search failure: ${response.errorCode ?? 'unknown'}`);
+    this.name = 'TransientSearchError';
+  }
+}
+
 const defaultShouldRetry = (error: Error): boolean => {
   if (error instanceof ProfileNotFoundError) return false;
+  if ((error as { apiTimedOut?: boolean }).apiTimedOut) return false;
   return !error.message.startsWith('Server error 4');
 };
 
 async function defaultHandleResponse<T>(res: Response): Promise<T> {
+  const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
   if (!res.ok && res.status >= 500) {
-    throw new Error(`Server error ${res.status}: ${res.statusText}`);
+    throw Object.assign(
+      new Error(`Server error ${res.status}: ${res.statusText}`),
+      retryAfterMs !== undefined ? { retryAfterMs } : {},
+    );
   }
   if (!res.ok) {
     const errorBody = await res.text().catch(() => res.statusText);
-    const message = errorBody.trim() || res.statusText;
+    const baseMessage = errorBody.trim() || res.statusText;
+    const retryHint =
+      res.status === 429 &&
+      retryAfterMs !== undefined &&
+      !/retry[- ]after/i.test(baseMessage)
+        ? ` (retry after ${Math.ceil(retryAfterMs / 1000)}s)`
+        : '';
     let code: unknown;
     try {
       const body = JSON.parse(errorBody);
@@ -189,9 +250,13 @@ async function defaultHandleResponse<T>(res: Response): Promise<T> {
     } catch {
       /* Non-JSON errors retain their existing message. */
     }
-    throw Object.assign(new Error(`Server error ${res.status}: ${message}`), {
-      apiCode: code,
-    });
+    throw Object.assign(
+      new Error(`Server error ${res.status}: ${baseMessage}${retryHint}`),
+      {
+        apiCode: code,
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      },
+    );
   }
   return (await res.json()) as T;
 }
@@ -211,7 +276,7 @@ function apiFetch<T>(
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) query.set(k, String(v));
   }
-  const url = `${config.browserlessApiUrl}${opts.path}?${query.toString()}`;
+  let deadline: number | undefined;
   const method = opts.method ?? 'POST';
   const headers: Record<string, string> = {
     ...(opts.body !== undefined
@@ -230,24 +295,52 @@ function apiFetch<T>(
   return retryWithBackoff(
     async () => {
       opts.signal?.throwIfAborted();
+      const timeout =
+        opts.sharedTimeout && deadline !== undefined
+          ? Math.max(deadline - Date.now(), 1)
+          : opts.timeout;
+      deadline ??= Date.now() + opts.timeout;
+      if (opts.sharedTimeout) query.set('timeout', String(timeout));
+      const url = `${config.browserlessApiUrl}${opts.path}?${query.toString()}`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(
-        () => controller.abort(),
-        opts.timeout + 5000,
-      );
+      let timedOut = false;
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeout + 5000);
       try {
-        const res = await fetch(url, {
-          ...init,
-          signal: opts.signal
-            ? AbortSignal.any([controller.signal, opts.signal])
-            : controller.signal,
-        });
+        let res: Response;
+        try {
+          res = await fetch(url, {
+            ...init,
+            signal: opts.signal
+              ? AbortSignal.any([controller.signal, opts.signal])
+              : controller.signal,
+          });
+        } catch (error) {
+          if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
+            throw deadlineTimeoutError(opts.timeout);
+          }
+          throw error;
+        }
         try {
           await throwIfProfileMissing(res, opts.profile);
           return await handle(res);
         } catch (error) {
+          // The deadline also aborts body reads inside response handlers.
+          if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
+            throw deadlineTimeoutError(opts.timeout);
+          }
           if (error instanceof Error && !res.ok) {
-            Object.assign(error, { apiStatus: res.status });
+            const attached = (error as { retryAfterMs?: unknown }).retryAfterMs;
+            const retryAfterMs =
+              typeof attached === 'number'
+                ? undefined
+                : parseRetryAfterMs(res.headers.get('retry-after'));
+            Object.assign(error, {
+              apiStatus: res.status,
+              ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+            });
           }
           throw error;
         }
@@ -258,8 +351,21 @@ function apiFetch<T>(
     {
       maxRetries: opts.maxRetries ?? config.maxRetries,
       baseDelayMs: 1000,
+      signal: opts.signal,
+      getDelayMs: (error) => {
+        const retryAfterMs = (error as { retryAfterMs?: number }).retryAfterMs;
+        if (typeof retryAfterMs === 'number' && retryAfterMs > 0) {
+          return Math.min(retryAfterMs, MAX_RETRY_AFTER_MS);
+        }
+        return undefined;
+      },
+      shouldWait: (delayMs) =>
+        !opts.sharedTimeout ||
+        (deadline ?? 0) - Date.now() - delayMs >= opts.timeout / 2,
       shouldRetry: (error) =>
         !opts.signal?.aborted &&
+        // Deadline timeouts are never retried, even by custom predicates.
+        !(error as { apiTimedOut?: boolean }).apiTimedOut &&
         (opts.shouldRetry ?? defaultShouldRetry)(error),
     },
   );
@@ -268,7 +374,11 @@ function apiFetch<T>(
 /** Read a Response as text or base64-encoded binary based on its content type. */
 async function readGeneric(res: Response): Promise<GenericApiResult> {
   if (!res.ok && res.status >= 500) {
-    throw new Error(`Server error ${res.status}: ${res.statusText}`);
+    const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+    throw Object.assign(
+      new Error(`Server error ${res.status}: ${res.statusText}`),
+      retryAfterMs !== undefined ? { retryAfterMs } : {},
+    );
   }
   const respContentType =
     res.headers.get('content-type') ?? 'application/octet-stream';
@@ -488,7 +598,10 @@ export function createApiClient(
     getAgentRun: (runId) =>
       readAgentRun(`/agent/run/${encodeURIComponent(runId)}`),
     listAgentRuns: (query) => readAgentRun('/agent/run', query),
-    async smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult> {
+    async smartScrape(
+      params: SmartScrapeRequest,
+      signal?: AbortSignal,
+    ): Promise<SmartScrapeResult> {
       const formats = params.formats ?? ['markdown'];
       const hasActions = !!params.actions?.length;
       const bypassCache = hasActions || params.maxAge !== undefined;
@@ -528,7 +641,7 @@ export function createApiClient(
         return { ...cached, cacheHit: true };
       }
 
-      const timeout = params.timeout ?? config.requestTimeout;
+      const timeout = smartScrapeTimeout(config, params.timeout);
       const result = await apiFetch<SmartScraperResponse>(config, {
         path: '/smart-scrape',
         query: { timeout, profile: params.profile },
@@ -547,6 +660,8 @@ export function createApiClient(
         }),
         timeout,
         profile: params.profile,
+        signal,
+        sharedTimeout: true,
         ...(hasActions ? { maxRetries: 0 } : {}),
       });
       if (
@@ -610,7 +725,9 @@ export function createApiClient(
         body: {
           url: params.url,
           options: { format: params.format, landscape: params.landscape },
-          blockConsentModals: true,
+          ...(params.blockConsentModals === false
+            ? {}
+            : { blockConsentModals: true }),
         },
         timeout,
         handleResponse: readGeneric,
@@ -762,22 +879,40 @@ export function createApiClient(
 
     async search(params: SearchRequest): Promise<SearchResponse> {
       const timeout = params.timeout ?? config.requestTimeout;
-      return apiFetch<SearchResponse>(config, {
-        path: '/search',
-        query: { timeout },
-        body: compact({
-          query: params.query,
-          limit: params.limit,
-          lang: params.lang,
-          country: params.country,
-          location: params.location,
-          tbs: params.tbs,
-          sources: params.sources,
-          categories: params.categories,
-          scrapeOptions: params.scrapeOptions,
-        }),
-        timeout,
-      });
+      try {
+        return await apiFetch<SearchResponse>(config, {
+          path: '/search',
+          query: { timeout },
+          body: compact({
+            query: params.query,
+            limit: params.limit,
+            lang: params.lang,
+            country: params.country,
+            location: params.location,
+            tbs: params.tbs,
+            sources: params.sources,
+            categories: params.categories,
+            scrapeOptions: params.scrapeOptions,
+          }),
+          timeout,
+          handleResponse: async (res) => {
+            const parsed = await defaultHandleResponse<SearchResponse>(res);
+            if (
+              !parsed.success &&
+              (parsed.errorCode === 'upstream_timeout' ||
+                parsed.errorCode === 'upstream_unavailable')
+            ) {
+              throw new TransientSearchError(parsed);
+            }
+            return parsed;
+          },
+        });
+      } catch (error) {
+        if (error instanceof TransientSearchError) {
+          return error.response;
+        }
+        throw error;
+      }
     },
 
     async performance(

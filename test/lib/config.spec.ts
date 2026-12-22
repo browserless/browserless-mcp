@@ -28,6 +28,9 @@ const BASELINE_PATTERNS = [
   'https://grok.com/connectors/oauth/callback/',
   'cursor://anysphere.cursor-mcp/oauth/callback',
   'https://www.cursor.com/agents/mcp/oauth/callback',
+  'https://app.notion.com/workflows/mcp/oauth/callback',
+  'https://app.stg.notion.com/workflows/mcp/oauth/callback',
+  'https://app.dev.notion.com/workflows/mcp/oauth/callback',
   'https://api.devin.ai/mcp/oauth/callback',
   'https://api.beta.devin.ai/mcp/oauth/callback',
   'https://api.itsdev.in/mcp/oauth/callback',
@@ -36,6 +39,10 @@ const BASELINE_PATTERNS = [
   'https://eu1.make.celonis.com/oauth/cb/mcp',
   'https://replit.com/connectors/oauth/callback',
   'https://bolt.new/mcp/oauth/callback',
+  'https://us.posthog.com/api/mcp_store/oauth_redirect/',
+  'https://eu.posthog.com/api/mcp_store/oauth_redirect/',
+  'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect',
+  'https://global.consent.azure-apim.net/redirect/*',
 ];
 
 describe('config.uploadDirs', () => {
@@ -130,6 +137,29 @@ describe('config.oauthAllowedRedirectUriPatterns', () => {
     const patterns = getConfig().oauthAllowedRedirectUriPatterns;
     expect(patterns).to.have.members(BASELINE_PATTERNS);
     expect(patterns).to.have.lengthOf(BASELINE_PATTERNS.length);
+  });
+});
+
+describe('config timeouts', () => {
+  const original = process.env.BROWSERLESS_TIMEOUT;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.BROWSERLESS_TIMEOUT;
+    else process.env.BROWSERLESS_TIMEOUT = original;
+  });
+
+  it('gives smart scrape a longer default than other requests', () => {
+    delete process.env.BROWSERLESS_TIMEOUT;
+    const config = getConfig();
+    expect(config.requestTimeout).to.equal(30000);
+    expect(config.smartScrapeTimeout).to.equal(120000);
+  });
+
+  it('applies BROWSERLESS_TIMEOUT to smart scrape too', () => {
+    process.env.BROWSERLESS_TIMEOUT = '45000';
+    const config = getConfig();
+    expect(config.requestTimeout).to.equal(45000);
+    expect(config.smartScrapeTimeout).to.equal(45000);
   });
 });
 

@@ -103,4 +103,50 @@ describe('retryWithBackoff', () => {
     expect(result).to.equal('recovered');
     expect(fn.callCount).to.equal(2);
   });
+
+  it('honors custom getDelayMs when provided', async () => {
+    const fn = sinon
+      .stub()
+      .onFirstCall()
+      .rejects(new Error('retry after'))
+      .onSecondCall()
+      .resolves('ok');
+
+    const promise = retryWithBackoff(fn, {
+      maxRetries: 2,
+      baseDelayMs: 100,
+      getDelayMs: () => 2500,
+    });
+
+    await clock.tickAsync(2000);
+    expect(fn.callCount).to.equal(1);
+
+    await clock.tickAsync(600);
+    expect(await promise).to.equal('ok');
+    expect(fn.callCount).to.equal(2);
+  });
+
+  it('aborts pending retry sleep immediately when signal aborts', async () => {
+    const controller = new AbortController();
+    const fn = sinon.stub().rejects(new Error('transient'));
+
+    const promise = retryWithBackoff(fn, {
+      maxRetries: 3,
+      baseDelayMs: 5000,
+      signal: controller.signal,
+    });
+
+    // Let the first attempt reject and enter sleep
+    await clock.tickAsync(10);
+    expect(fn.callCount).to.equal(1);
+
+    controller.abort(new Error('caller cancelled'));
+    try {
+      await promise;
+      expect.fail('should have rejected on abort');
+    } catch (err) {
+      expect((err as Error).message).to.equal('caller cancelled');
+      expect(fn.callCount).to.equal(1);
+    }
+  });
 });

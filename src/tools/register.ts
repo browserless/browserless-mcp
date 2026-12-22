@@ -83,7 +83,7 @@ export function registerSurface(
     // agent + skill tools
     {
       surface: 'full',
-      register: () => registerAgentTools(server, config, analytics),
+      register: () => registerAgentTools(server, config, analytics, true),
     },
     {
       surface: 'both',

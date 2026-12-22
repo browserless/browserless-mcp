@@ -96,6 +96,8 @@ export interface McpConfig {
   transport: 'stdio' | 'httpStream';
   port: number;
   requestTimeout: number;
+  // Falls back to `requestTimeout` when omitted.
+  smartScrapeTimeout?: number;
   maxRetries: number;
   cacheTtlMs: number;
   analyticsEnabled: boolean;
@@ -142,6 +144,12 @@ export interface RetryOptions {
   maxRetries: number;
   baseDelayMs: number;
   shouldRetry?: (error: Error) => boolean;
+  /** Optional override for the delay before the next retry (e.g. from Retry-After). */
+  getDelayMs?: (error: Error, attempt: number) => number | undefined;
+  /** Optional AbortSignal to cancel pending retry sleep immediately. */
+  signal?: AbortSignal;
+  /** Return false to give up instead of waiting this long for a retry. */
+  shouldWait?: (delayMs: number) => boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -619,6 +627,7 @@ export interface PdfRequest {
   format: 'letter' | 'a4';
   landscape: boolean;
   timeout?: number;
+  blockConsentModals?: boolean;
 }
 
 export interface ScreenshotRequest {
@@ -865,7 +874,10 @@ export interface ApiClient {
   ): Promise<LiveURLCreated>;
   getLiveURL(browserId: string, liveURLId: string): Promise<LiveURLState>;
   closeLiveURL(browserId: string, liveURLId: string): Promise<void>;
-  smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult>;
+  smartScrape(
+    params: SmartScrapeRequest,
+    signal?: AbortSignal,
+  ): Promise<SmartScrapeResult>;
   runFunction(params: FunctionRequest): Promise<GenericApiResult>;
   download(params: DownloadRequest): Promise<GenericApiResult>;
   exportPage(params: ExportRequest): Promise<GenericApiResult>;

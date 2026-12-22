@@ -11,6 +11,7 @@ import {
   storeDownload,
 } from '../lib/download-store.js';
 import { fileLinks } from '../lib/view-store.js';
+import { isBasicAgentTarget } from '../lib/agent-capabilities.js';
 
 /** Largest PDF attached to the reply; larger files are sent as a link only. */
 export const PDF_ATTACH_MAX_BYTES = 1_000_000;
@@ -42,6 +43,13 @@ export function registerPdfTool(
   defineTool(server, config, analytics, {
     name: 'browserless_pdf',
     description: PDF_DESCRIPTION,
+    describeForSession: async (session) =>
+      (await isBasicAgentTarget(config, session))
+        ? PDF_DESCRIPTION.replace(
+            'Cookie banners are hidden and page backgrounds are not printed.',
+            'Page backgrounds are not printed.',
+          )
+        : PDF_DESCRIPTION,
     parameters: PdfParamsSchema,
     annotations: {
       title: 'Save page as PDF',
@@ -53,11 +61,15 @@ export function registerPdfTool(
     connectorAttachments: true,
     analyticsProps: (params) => ({ url: params.url }),
     analyticsErrorProps: (params) => ({ url: params.url }),
-    run: ({ client, params }) =>
+    run: async ({ client, params, apiUrl, token }) =>
       client.pdf({
         url: params.url,
         format: params.paperSize,
         landscape: params.orientation === 'landscape',
+        blockConsentModals: !(await isBasicAgentTarget(config, {
+          apiUrl,
+          token,
+        })),
       }),
     async format(result, params, context) {
       if (!result.ok)

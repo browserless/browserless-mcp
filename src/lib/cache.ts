@@ -8,7 +8,10 @@ export class ResponseCache {
   private readonly ttlMs: number;
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
 
-  constructor(ttlMs: number) {
+  constructor(
+    ttlMs: number,
+    private readonly maxEntries = Infinity,
+  ) {
     this.ttlMs = ttlMs;
   }
 
@@ -41,6 +44,10 @@ export class ResponseCache {
   }
 
   set<T>(key: string, value: T, ttlMs: number = this.ttlMs): void {
+    if (this.store.size === this.maxEntries && !this.store.has(key)) {
+      const oldest = this.store.keys().next();
+      if (!oldest.done) this.store.delete(oldest.value);
+    }
     this.store.set(key, {
       value,
       expiresAt: Date.now() + ttlMs,

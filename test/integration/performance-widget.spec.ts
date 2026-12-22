@@ -37,6 +37,13 @@ describe('performance scorecard over real MCP HTTP', () => {
         release = resolve;
       });
       const backend = createServer(async (request, response) => {
+        if (
+          new URL(request.url!, 'http://localhost').pathname ===
+          '/chromium/agent/capabilities'
+        ) {
+          response.writeHead(404).end();
+          return;
+        }
         calls++;
         started();
         let body = '';
