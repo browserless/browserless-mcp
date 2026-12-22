@@ -2,6 +2,8 @@
 
 Skills, the built-in proxy and OS personas for `browserless_agent`.
 
+Against open-source Browserless, only the `modals`, `dynamic-content` and `tabs` skills load, and the proxy and personas aren't available. See [Self-hosting](../README.md#self-hosting).
+
 ## Skills
 
 The server ships with a built-in library of **Skills** — on-demand recipes the agent can load to handle tricky page mechanics. Skills auto-inject into `browserless_agent` responses when their triggers fire (e.g. the agent hits a cookie banner), and can also be loaded manually via the `browserless_skill` tool.

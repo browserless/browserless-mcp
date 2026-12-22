@@ -221,35 +221,80 @@ Live viewer links for a running browser are covered in [docs/live-urls.md](docs/
 
 ## Self-hosting
 
-The server can also be run locally — useful for air-gapped deployments or pointing at a self-hosted Browserless instance. Clone this repo and build the Docker image:
+You can run the server yourself, for example to pin a version, keep traffic on your own network, or point it at a self-hosted Browserless instance. It only relays tool calls: the browser work still runs on Browserless Cloud or on the instance you set in `BROWSERLESS_API_URL`. The published npm package needs Node.js 24 or later.
+
+**stdio with npx.** Local MCP clients can start the server as a subprocess. Most take an entry in this shape:
+
+```json
+{
+  "mcpServers": {
+    "browserless": {
+      "command": "npx",
+      "args": ["-y", "@browserless.io/mcp@1.58.0"],
+      "env": {
+        "BROWSERLESS_TOKEN": "your-token"
+      }
+    }
+  }
+}
+```
+
+Over stdio, downloads and PDFs are saved as local files.
+
+**HTTP with npx.** To serve Streamable HTTP for one or more clients:
+
+```bash
+TRANSPORT=httpStream PORT=8940 MCP_BASE_URL=http://127.0.0.1:8940 \
+  npx -y @browserless.io/mcp@1.58.0
+```
+
+**HTTP with Docker.** Clone this repo and build the image:
 
 ```bash
 docker build -f docker/Dockerfile -t browserless-mcp .
 
-docker run \
-  -e BROWSERLESS_TOKEN=your-token \
+docker run -d --name browserless-mcp -p 127.0.0.1:8940:8080 \
+  -e MCP_BASE_URL=http://127.0.0.1:8940 \
   -e BROWSERLESS_API_URL=https://your-browserless-instance.example.com \
-  -p 8080:8080 \
   browserless-mcp
 ```
 
-Then point your MCP client at `http://localhost:8080/mcp` using the same header/query-parameter auth as above.
+Then point your MCP client at `http://127.0.0.1:8940/mcp` with the same header or query-parameter auth as above. Over HTTP, each client sends its own token and the server forwards it to Browserless; it doesn't fall back to `BROWSERLESS_TOKEN`. OAuth is off on self-hosted servers.
+
+> [!IMPORTANT]
+> Set `MCP_BASE_URL` whenever you serve HTTP. It defaults to `https://mcp.browserless.io`, and the server builds download, PDF and media links from it, so without it your client gets links to the hosted server that don't work. Use the address your clients reach this server at: `https://`, or plain `http://` on `localhost`, `127.0.0.1` or `[::1]`. With `docker run`, that's the port you publish on the host, not the container's port 8080.
+
+**With open-source Browserless.** Open-source [Browserless](https://github.com/browserless/browserless) v2.67.0 and later serves the agent WebSocket this server needs at `/chromium/agent`. Start it with a `TIMEOUT` of several minutes; the 30-second default ends agent sessions between tool calls. [Self-host the MCP server with open-source Browserless](https://docs.browserless.io/mcp/browserless-mcp-server/self-host-open-source?utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=self-hosting) walks through running it with this server, client setup and a smoke test.
+
+On open source, the server reads `GET /chromium/agent/capabilities`, sees that Cloud and Enterprise session options are unavailable, and adapts:
+
+- It lists only the tools open source can serve: `browserless_agent`, `browserless_skill`, `browserless_function`, `browserless_pdf`, `browserless_performance`, `browserless_performance_result`, `browserless_show` and `browserless_view_data`.
+- `browserless_agent` offers 32 basic methods, with a shorter description that ends in a `## Command parameters` list. Methods such as `solve` and `liveURL` return `UNKNOWN_METHOD`.
+- `browserless_skill` offers `modals`, `dynamic-content` and `tabs`.
+- Options such as `proxy`, `profile`, `record`, `os`, `emulationOs` and `humanlike: true` are refused before a browser starts.
+- The account tools (`browserless_account`, `_usage`, `_sessions` and `_logs`) are hidden, because they call the account API at `BROWSERLESS_API_SERVER`, which doesn't know a self-hosted token.
+
+If the server can't read the capabilities endpoint, for example because Browserless is unreachable or the token is wrong, it keeps the full tool list. Seeing the account tools against an open-source instance means discovery failed.
 
 <details>
 <summary><b>Environment variables</b></summary>
 
-| Variable                    | Required | Default                                 | Description                                                                                                                                                                                                                                                               |
-| --------------------------- | -------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BROWSERLESS_TOKEN`         | Yes      | —                                       | Your Browserless API token                                                                                                                                                                                                                                                |
-| `BROWSERLESS_API_URL`       | No       | `https://production-sfo.browserless.io` | API endpoint (for self-hosted Browserless)                                                                                                                                                                                                                                |
-| `MCP_ALLOWED_API_URL_HOSTS` | No       | —                                       | Comma-separated hosts allowed for client-supplied API URL overrides, in addition to Browserless and the configured API origin                                                                                                                                             |
-| `BROWSERLESS_API_SERVER`    | No       | `https://api.browserless.io`            | Account API host — backs `browserless_account`, `_usage`, `_sessions` and `_logs`. A different host from `BROWSERLESS_API_URL`, which is a browser runtime. Trusted: replay downloads fetch the signed link this API returns, so point it only at an endpoint you operate |
-| `TRANSPORT`                 | No       | `stdio`                                 | Transport type: `stdio` or `httpStream`                                                                                                                                                                                                                                   |
-| `PORT`                      | No       | `8080`                                  | HTTP server port (only for `httpStream` transport)                                                                                                                                                                                                                        |
-| `BROWSERLESS_TIMEOUT`       | No       | `30000`                                 | Request timeout in milliseconds. When unset, `browserless_smartscraper` uses `120000`; set your MCP client's own request timeout above that, since many stop at 60 seconds                                                                                                |
-| `BROWSERLESS_MAX_RETRIES`   | No       | `3`                                     | Max retry attempts for failed requests                                                                                                                                                                                                                                    |
-| `BROWSERLESS_CACHE_TTL`     | No       | `60000`                                 | Cache TTL in milliseconds (0 to disable)                                                                                                                                                                                                                                  |
-| `MCP_COMPLIANCE_MODE`       | No       | unset (full surface)                    | Serve the reduced, directory-compliant surface. Fails closed: any set value except `false`/`0`/`no`/`off` enables it                                                                                                                                                      |
+| Variable                    | Required          | Default                                              | Description                                                                                                                                                                                                                                                               |
+| --------------------------- | ----------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BROWSERLESS_TOKEN`         | stdio only        | —                                                    | Your Browserless API token, or the `TOKEN` of a self-hosted instance. Over HTTP, clients send their own token instead                                                                                                                                                     |
+| `BROWSERLESS_API_URL`       | No                | `https://production-sfo.browserless.io`              | Browserless instance that runs the browsers (set it for self-hosted Browserless)                                                                                                                                                                                          |
+| `MCP_BASE_URL`              | When serving HTTP | `https://mcp.browserless.io`                         | Public origin of this server. Download, PDF and media links use it, so set it whenever you self-host over HTTP, or those links point at the hosted server                                                                                                                 |
+| `BROWSERLESS_PUBLIC_URL`    | No                | —                                                    | Public origin for live viewer links when clients reach Browserless at a different address than this server does. Open-source Browserless has no live viewer                                                                                                               |
+| `MCP_ALLOWED_API_URL_HOSTS` | No                | —                                                    | Comma-separated hosts allowed for client-supplied API URL overrides, in addition to Browserless and the configured API origin                                                                                                                                             |
+| `BROWSERLESS_API_SERVER`    | No                | `https://api.browserless.io`                         | Account API host — backs `browserless_account`, `_usage`, `_sessions` and `_logs`. A different host from `BROWSERLESS_API_URL`, which is a browser runtime. Trusted: replay downloads fetch the signed link this API returns, so point it only at an endpoint you operate |
+| `TRANSPORT`                 | No                | `stdio` (`httpStream` in the Docker image)           | Transport type: `stdio` or `httpStream`                                                                                                                                                                                                                                   |
+| `PORT`                      | No                | `8080`                                               | HTTP server port (only for `httpStream` transport)                                                                                                                                                                                                                        |
+| `BROWSERLESS_TIMEOUT`       | No                | `30000`                                              | Request timeout in milliseconds. When unset, `browserless_smartscraper` uses `120000`; set your MCP client's own request timeout above that, since many stop at 60 seconds                                                                                                |
+| `BROWSERLESS_MAX_RETRIES`   | No                | `3`                                                  | Max retry attempts for failed requests                                                                                                                                                                                                                                    |
+| `BROWSERLESS_CACHE_TTL`     | No                | `60000`                                              | Cache TTL in milliseconds (0 to disable)                                                                                                                                                                                                                                  |
+| `BROWSERLESS_DOWNLOAD_DIR`  | No                | `browserless-mcp-downloads` in the OS temp directory | Where the server stores downloads, PDFs and other files it saves                                                                                                                                                                                                          |
+| `BROWSERLESS_UPLOAD_DIRS`   | No                | —                                                    | Extra directories, separated by the OS path delimiter (`:` or `;`), that stdio clients may upload local files from. The download directory is always allowed                                                                                                              |
+| `MCP_COMPLIANCE_MODE`       | No                | unset (full surface)                                 | Serve the reduced, directory-compliant surface. Fails closed: any set value except `false`/`0`/`no`/`off` enables it                                                                                                                                                      |
 
 </details>
 
