@@ -1149,6 +1149,78 @@ describe('browserless_smartscraper tool', () => {
   });
 
   for (const transport of ['stdio', 'httpStream'] as const) {
+    it(`delivers inline PDF bytes on cache hits (${transport})`, async () => {
+      const pdf = Buffer.from('%PDF-1.4\ncache fixture\n%%EOF');
+      const blob = pdf.toString('base64');
+      fetchStub.resolves(
+        new Response(JSON.stringify(makeSuccessResponse({ pdf: blob })), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      const execute = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+        {
+          ...mockConfig,
+          transport,
+          cacheTtlMs: 10000,
+          mcpBaseUrl: 'https://mcp.example',
+        },
+      );
+      const context = { ...mockContext, sessionId: `inline-test-${transport}` };
+      const params = {
+        url: 'https://example.com',
+        formats: ['markdown', 'pdf'],
+        toDisk: false,
+      };
+      const locations: string[] = [];
+      try {
+        for (let i = 0; i < 2; i++) {
+          const { content } = (await execute(params, context)) as {
+            content: Content[];
+          };
+          const [first] = content;
+          expect(first.type).to.equal('text');
+          if (first.type !== 'text')
+            throw new Error('Expected PDF delivery text');
+          if (transport === 'stdio') {
+            const path = first.text.match(
+              /^Saved to (.+); it is deleted after 15 minutes\./,
+            )![1];
+            locations.push(path);
+            expect(await readFile(path)).to.deep.equal(pdf);
+          } else {
+            const url = first.text.match(
+              /https:\/\/mcp\.example\/mcp\/files\/\S+/,
+            )![0];
+            locations.push(url);
+          }
+          expect(content.at(-1)).to.deep.equal({
+            type: 'resource',
+            resource: {
+              uri: 'browserless://smartscraper/document.pdf',
+              mimeType: 'application/pdf',
+              blob,
+            },
+          });
+        }
+        expect(locations[0]).not.to.equal(locations[1]);
+        expect(
+          fetchStub.getCalls().filter((call) => !isApiKeyCheck(call.args[0])),
+        ).to.have.length(1);
+        if (transport === 'httpStream') {
+          for (const url of locations) {
+            const stored = fileLinks.get(
+              new URL(url).pathname.split('/').at(-1)!,
+            )!;
+            expect(await readFile(stored.path)).to.deep.equal(pdf);
+          }
+        }
+      } finally {
+        clearSession(context.sessionId);
+        await fileLinks.clear();
+      }
+    });
+
     it(`returns downloadable PDF bytes outside context (${transport})`, async () => {
       const pdf = Buffer.from('%PDF-1.4\n' + 'PDF content\n'.repeat(10000));
       const base64 = pdf.toString('base64');
@@ -1183,13 +1255,14 @@ describe('browserless_smartscraper tool', () => {
       try {
         // A cache hit must create a fresh handle, even after the first was consumed.
         const handles: string[] = [];
-        for (let i = 0; i < 2; i++) {
-          const result = await execute(params, context);
+        for (const toDisk of [undefined, true]) {
+          const result = await execute({ ...params, toDisk }, context);
           const content = (result as { content: Content[] }).content;
           const text = content
             .filter((c) => c.type === 'text')
             .map((c) => c.text)
             .join('\n');
+          expect(text).not.to.include('/mcp/files/');
           expect(text).to.include('# Hello World');
           expect(text).to.include('application/pdf');
           expect(text).not.to.include(base64);
