@@ -96,6 +96,8 @@ export interface McpConfig {
   transport: 'stdio' | 'httpStream';
   port: number;
   requestTimeout: number;
+  // Falls back to `requestTimeout` when omitted.
+  smartScrapeTimeout?: number;
   maxRetries: number;
   cacheTtlMs: number;
   analyticsEnabled: boolean;
@@ -863,7 +865,10 @@ export interface ApiClient {
   ): Promise<LiveURLCreated>;
   getLiveURL(browserId: string, liveURLId: string): Promise<LiveURLState>;
   closeLiveURL(browserId: string, liveURLId: string): Promise<void>;
-  smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult>;
+  smartScrape(
+    params: SmartScrapeRequest,
+    signal?: AbortSignal,
+  ): Promise<SmartScrapeResult>;
   runFunction(params: FunctionRequest): Promise<GenericApiResult>;
   download(params: DownloadRequest): Promise<GenericApiResult>;
   exportPage(params: ExportRequest): Promise<GenericApiResult>;

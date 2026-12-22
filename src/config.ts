@@ -5,6 +5,9 @@ import { delimiter, resolve } from 'node:path';
 
 export const DEFAULT_API_URL = 'https://production-sfo.browserless.io';
 export const DEFAULT_API_SERVER_URL = 'https://api.browserless.io';
+// Pages behind a captcha can take over a minute. This is also the free plan's
+// maximum session time, and the API rejects a timeout above the plan's maximum.
+export const DEFAULT_SMART_SCRAPE_TIMEOUT_MS = 120_000;
 
 // Baseline allow-list of redirect URIs for MCP clients that legitimately DCR
 // against the hosted mcp.browserless.io deployment. Extend at runtime via
@@ -87,6 +90,11 @@ export function getConfig(): McpConfig & { uploadDirs: string[] } {
     ].map((dir) => resolve(dir)),
     port: parseInt(process.env.PORT ?? '8080', 10),
     requestTimeout: parseInt(process.env.BROWSERLESS_TIMEOUT ?? '30000', 10),
+    smartScrapeTimeout: parseInt(
+      process.env.BROWSERLESS_TIMEOUT ??
+        String(DEFAULT_SMART_SCRAPE_TIMEOUT_MS),
+      10,
+    ),
     maxRetries: parseInt(process.env.BROWSERLESS_MAX_RETRIES ?? '3', 10),
     cacheTtlMs: parseInt(process.env.BROWSERLESS_CACHE_TTL ?? '60000', 10),
     analyticsEnabled: process.env.ANALYTICS_ENABLED === 'true',

@@ -579,7 +579,10 @@ export function createApiClient(
     getAgentRun: (runId) =>
       readAgentRun(`/agent/run/${encodeURIComponent(runId)}`),
     listAgentRuns: (query) => readAgentRun('/agent/run', query),
-    async smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult> {
+    async smartScrape(
+      params: SmartScrapeRequest,
+      signal?: AbortSignal,
+    ): Promise<SmartScrapeResult> {
       const formats = params.formats ?? ['markdown'];
       const hasActions = !!params.actions?.length;
       const bypassCache = hasActions || params.maxAge !== undefined;
@@ -619,7 +622,9 @@ export function createApiClient(
         return { ...cached, cacheHit: true };
       }
 
-      const timeout = params.timeout ?? config.requestTimeout;
+      const timeout =
+        params.timeout ?? config.smartScrapeTimeout ?? config.requestTimeout;
+      const startedAt = Date.now();
       const result = await apiFetch<SmartScraperResponse>(config, {
         path: '/smart-scrape',
         query: { timeout, profile: params.profile },
@@ -638,6 +643,10 @@ export function createApiClient(
         }),
         timeout,
         profile: params.profile,
+        signal,
+        // Without this, slow failures could hold one call for four full timeouts.
+        shouldRetry: (error) =>
+          Date.now() - startedAt < timeout && defaultShouldRetry(error),
         ...(hasActions ? { maxRetries: 0 } : {}),
       });
       if (

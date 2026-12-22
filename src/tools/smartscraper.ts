@@ -113,7 +113,9 @@ export const SmartScraperParamsSchema = z
       .int()
       .positive()
       .optional()
-      .describe('Request timeout in milliseconds'),
+      .describe(
+        "Request timeout in milliseconds, up to your plan's maximum session time. Leave unset for the default (normally 120000); pages behind a captcha can take over a minute.",
+      ),
     profile: profileField('before scraping'),
     toDisk: z
       .boolean()
@@ -341,14 +343,15 @@ export function registerSmartScraperTool(
       `live session first, or omit the profile parameter to scrape ` +
       `anonymously.`,
     cache,
-    run: async ({ client, params }) => {
+    run: async ({ client, params, signal }) => {
       const { toDisk: _toDisk, ...request } = params;
-      return client.smartScrape(request);
+      return client.smartScrape(request, signal);
     },
     analyticsProps: (params, result) => ({
       url: params.url,
       formats: (params.formats ?? ['markdown']).join(','),
-      timeout: params.timeout ?? config.requestTimeout,
+      timeout:
+        params.timeout ?? config.smartScrapeTimeout ?? config.requestTimeout,
       cache_hit: result.cacheHit,
       ok: result.ok,
       status_code: result.statusCode,
