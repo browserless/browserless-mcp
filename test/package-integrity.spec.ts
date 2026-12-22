@@ -19,6 +19,9 @@ const root = process.cwd();
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const conditionalCapability =
   'this.#capabilities.tools = globalThis.__browserlessMcpStaticTools ? {} : { listChanged: true };';
+const fastmcpFixture =
+  '  updateAuth(auth) {\n          streamEndpoint\n        });\n' +
+  'elicit: this.#createElicit(extra.requestId),';
 
 const distDir = () =>
   dirname(createRequire(import.meta.url).resolve('fastmcp'));
@@ -110,10 +113,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
           join(dist, '../package.json'),
           JSON.stringify({ main: 'dist/FastMCP.cjs' }),
         );
-        writeFileSync(
-          join(dist, 'FastMCP.cjs'),
-          '  updateAuth(auth) {\n          streamEndpoint\n        });',
-        );
+        writeFileSync(join(dist, 'FastMCP.cjs'), fastmcpFixture);
         const chunk = join(dist, 'chunk.js');
         writeFileSync(chunk, original);
         const script = join(fixture, 'patch-fastmcp.mjs');
@@ -157,7 +157,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
         );
         writeFileSync(
           join(dist, 'FastMCP.cjs'),
-          'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+          `this.#capabilities.tools = {};\n${fastmcpFixture}`,
         );
         for (const format of ['js', 'cjs'])
           writeFileSync(
@@ -239,7 +239,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
         );
         writeFileSync(
           join(dist, 'FastMCP.cjs'),
-          'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+          `this.#capabilities.tools = {};\n${fastmcpFixture}`,
         );
         const prime = join(dist, 'edge/a.js');
         const drifted = join(dist, 'edge/z.js');
@@ -346,7 +346,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
           );
           writeFileSync(
             join(fastmcp, 'FastMCP.cjs'),
-            'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+            `this.#capabilities.tools = {};\n${fastmcpFixture}`,
           );
           writeFileSync(
             join(proxy, '../package.json'),
@@ -396,7 +396,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
       );
       writeFileSync(
         join(fastmcp, 'FastMCP.cjs'),
-        'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+        `this.#capabilities.tools = {};\n${fastmcpFixture}`,
       );
       writeFileSync(
         join(proxy, '../package.json'),
@@ -509,7 +509,7 @@ describe('package integrity — installable by --omit=dev consumers', () => {
       }
       writeFileSync(
         join(fixture, 'node_modules/fastmcp/index.js'),
-        'this.#capabilities.tools = {};\n  updateAuth(auth) {\n          streamEndpoint\n        });',
+        `this.#capabilities.tools = {};\n${fastmcpFixture}`,
       );
       const proxy = join(fixture, 'node_modules/mcp-proxy/dist/index.js');
       mkdirSync(dirname(proxy));
