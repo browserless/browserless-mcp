@@ -4,13 +4,8 @@ import { z } from 'zod';
 import type { McpConfig } from '../@types/types.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { assertHttpScheme, defineTool } from '../lib/define-tool.js';
-import { fileLinkUrl, mediaOrigin } from '../lib/agent-media.js';
-import {
-  downloadOwner,
-  FILE_TRANSFER_MAX_BYTES,
-  storeDownload,
-} from '../lib/download-store.js';
-import { fileLinks } from '../lib/view-store.js';
+import { storePdf } from '../lib/agent-media.js';
+import { FILE_TRANSFER_MAX_BYTES } from '../lib/download-store.js';
 import { isBasicAgentTarget } from '../lib/agent-capabilities.js';
 
 /** Largest PDF attached to the reply; larger files are sent as a link only. */
@@ -91,48 +86,26 @@ export function registerPdfTool(
       const lines = [
         `PDF of ${params.url} (${body.length} bytes, ${params.paperSize}, ${params.orientation}).`,
       ];
-      let pointer: string | undefined;
-      if (config.transport === 'stdio') {
-        const record = await storeDownload(
-          filename,
-          'application/pdf',
-          body,
-          downloadOwner(context.token ?? ''),
-          context.sessionId,
-        );
-        lines.push(`Saved to ${record.path}; it is deleted after 15 minutes.`);
-        pointer = ' Use the saved file above.';
-      } else if (mediaOrigin(config)) {
-        const stored = await fileLinks.put(context.viewOwner, {
-          mimeType: 'application/pdf',
-          filename,
-          body,
-        });
-        if (stored) {
-          lines.push(
-            `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`,
-          );
-          pointer = ' Use the link above.';
-        } else if (!attach) {
-          // No link and no attachment would be a successful reply with no PDF.
+      const stored = await storePdf(config, context, filename, body);
+      if (stored.kind !== 'no-address') lines.push(stored.line);
+      // No link and no attachment would be a successful reply with no PDF.
+      if (!attach) {
+        if (stored.kind === 'store-full')
           throw new UserError(
             `The PDF is ${megabytes(body.length)} MB, too large to attach, and the server couldn't store it for a link right now. Try again later.`,
           );
-        } else {
-          lines.push(
-            "The server couldn't store the PDF for a link right now, so it is only attached to this reply.",
+        if (stored.kind === 'no-address')
+          throw new UserError(
+            `The PDF is ${megabytes(body.length)} MB, too large to attach, and this server has no public address for file links. Set MCP_BASE_URL to the server's https address.`,
           );
-        }
-      }
-      // No link and no attachment would be a successful reply with no PDF.
-      if (!attach && !pointer)
-        throw new UserError(
-          `The PDF is ${megabytes(body.length)} MB, too large to attach, and this server has no public address for file links. Set MCP_BASE_URL to the server's https address.`,
-        );
-      if (!attach)
+        const pointer =
+          stored.kind === 'path'
+            ? ' Use the saved file above.'
+            : ' Use the link above.';
         lines.push(
-          `The file is ${megabytes(body.length)} MB, too large to attach to this reply.${pointer ?? ''}`,
+          `The file is ${megabytes(body.length)} MB, too large to attach to this reply.${pointer}`,
         );
+      }
       const content: Content[] = [{ type: 'text', text: lines.join('\n') }];
       if (attach)
         content.push({

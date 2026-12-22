@@ -12,6 +12,7 @@ import { clearSession } from '../../src/lib/download-store.js';
 import { BoundedEventStore } from '../../src/lib/bounded-event-store.js';
 import { registerSurface } from '../../src/tools/register.js';
 import { registerDownloadRoute } from '../../src/resources/download-route.js';
+import { registerFileLinkRoute } from '../../src/resources/media-preview.js';
 
 /** Real MCP surface and admission stack; only the upstream vendor is local. */
 export async function artifactServer(complianceMode = false) {
@@ -73,6 +74,7 @@ export async function artifactServer(complianceMode = false) {
   });
   registerSurface(server, config);
   registerDownloadRoute(server, config);
+  registerFileLinkRoute(server);
   const eventStore = new BoundedEventStore();
   await server.start({
     transportType: 'httpStream',

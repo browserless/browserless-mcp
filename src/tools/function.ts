@@ -5,6 +5,7 @@ import { defineTool } from '../lib/define-tool.js';
 import { profileField } from './schemas.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { downloadExtension } from '../lib/download-store.js';
+import { inlinePdfLine } from '../lib/agent-media.js';
 import { formatDownloads } from './agent.js';
 import type {
   FunctionParams,
@@ -139,8 +140,10 @@ export function registerFunctionTool(
       'What the function returns decides the response:\n' +
       '  - Bytes (a Uint8Array), e.g. `return await page.screenshot({ type: "jpeg" })` or ' +
       '`return await page.pdf()`: the file type is detected from the bytes. PNG/JPEG/WebP → ' +
-      'vision content block (~1.5K tokens); MP3/WAV → audio content block; PDF and other ' +
-      'files → resource content block (attachment)\n' +
+      'vision content block (~1.5K tokens); MP3/WAV → audio content block; PDFs are attached ' +
+      'with a link that works for one hour (a saved file path when the server runs on your own machine), ' +
+      'unless you use a saved `profile`. Other files are attached without a link. ' +
+      'To turn a public page into a PDF, use browserless_pdf.\n' +
       '  - A string → text\n' +
       '  - Any other object or array → JSON text. A `{ data, type }` wrapper is NOT unwrapped, ' +
       'so wrapped bytes come back as a huge JSON text that fails the limit below\n' +
@@ -188,7 +191,7 @@ export function registerFunctionTool(
     format: async (
       response,
       params,
-      { token, sessionId, artifactDelivery },
+      { token, sessionId, artifactDelivery, viewOwner },
     ) => {
       if (!response.ok) {
         throw new UserError(
@@ -222,7 +225,24 @@ export function registerFunctionTool(
           },
         );
       }
-      return formatFunctionContent(response);
+      const content = formatFunctionContent(response);
+      const [metadata, file] = content;
+      if (metadata.type === 'text' && file.type === 'resource') {
+        const line =
+          file.resource.mimeType === 'application/pdf'
+            ? await inlinePdfLine(
+                config,
+                { token, sessionId, viewOwner },
+                {
+                  filename: 'function-result.pdf',
+                  data: response.data,
+                  profile: params.profile,
+                },
+              )
+            : 'This file is only attached to this reply; there is no link for it.';
+        metadata.text += `\n${line}`;
+      }
+      return content;
     },
   });
 }

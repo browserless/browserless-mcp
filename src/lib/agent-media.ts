@@ -1,8 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import type { McpConfig } from '../@types/types.js';
 import type { AgentRunResult } from '../tools/agent.js';
-import { downloadOwner, getDownload } from './download-store.js';
-import { replayViews } from './view-store.js';
+import {
+  downloadOwner,
+  FILE_TRANSFER_MAX_BYTES,
+  getDownload,
+  storeDownload,
+} from './download-store.js';
+import { fileLinks, replayViews } from './view-store.js';
 
 export interface MediaInput {
   type: 'image' | 'video';
@@ -48,6 +53,75 @@ export const fileLinkUrl = (
     ? `${origin}${config.complianceMode ? '/mcp/connector' : '/mcp'}/files/${capability}`
     : undefined;
 };
+
+type PdfLinkConfig = Pick<
+  McpConfig,
+  'transport' | 'mcpBaseUrl' | 'complianceMode'
+>;
+interface FileOwner {
+  token?: string;
+  sessionId?: string;
+  viewOwner: string;
+}
+
+type StoredPdf =
+  | { kind: 'path' | 'link' | 'store-full'; line: string }
+  | { kind: 'no-address' };
+
+const pdfStoreFull =
+  "The server couldn't store the PDF for a link right now, so it is only attached to this reply.";
+
+export async function storePdf(
+  config: PdfLinkConfig,
+  owner: FileOwner,
+  filename: string,
+  body: Buffer,
+): Promise<StoredPdf> {
+  if (config.transport === 'stdio') {
+    const record = await storeDownload(
+      filename,
+      'application/pdf',
+      body,
+      downloadOwner(owner.token ?? ''),
+      owner.sessionId,
+    );
+    return {
+      kind: 'path',
+      line: `Saved to ${record.path}; it is deleted after 15 minutes.`,
+    };
+  }
+  if (!mediaOrigin(config)) return { kind: 'no-address' };
+  const stored = await fileLinks.put(owner.viewOwner, {
+    mimeType: 'application/pdf',
+    filename,
+    body,
+  });
+  if (!stored) return { kind: 'store-full', line: pdfStoreFull };
+  return {
+    kind: 'link',
+    line: `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`,
+  };
+}
+
+export async function inlinePdfLine(
+  config: PdfLinkConfig,
+  owner: FileOwner,
+  pdf: { filename: string; data: string; profile?: string },
+): Promise<string> {
+  if (pdf.profile)
+    return 'This PDF is only attached to this reply. It was made with a saved login, so no link was created.';
+  try {
+    const body = Buffer.from(pdf.data, 'base64');
+    if (body.length > FILE_TRANSFER_MAX_BYTES)
+      return 'This PDF is only attached to this reply, because it is over the 50 MB limit.';
+    const stored = await storePdf(config, owner, pdf.filename, body);
+    return stored.kind === 'no-address'
+      ? 'This PDF is only attached to this reply, because this server has no public address for file links.'
+      : stored.line;
+  } catch {
+    return pdfStoreFull;
+  }
+}
 
 export function matchesMediaType(
   body: Buffer,
