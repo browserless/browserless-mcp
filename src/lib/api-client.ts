@@ -36,7 +36,7 @@ import type {
 } from '../@types/types.js';
 import { retryWithBackoff } from './retry.js';
 import { ResponseCache } from './cache.js';
-import { DEFAULT_API_SERVER_URL } from '../config.js';
+import { DEFAULT_API_SERVER_URL, smartScrapeTimeout } from '../config.js';
 
 /**
  * Thrown when an API call references a profile that does not exist for the
@@ -96,6 +96,11 @@ interface ApiFetchOptions<T> {
   /** Defaults to 'application/json' (only relevant when `body` is set). */
   contentType?: string;
   timeout: number;
+  /**
+   * Share `timeout` across retries: each attempt gets only the time left, and
+   * a retry is skipped when it would start with less than half of it left.
+   */
+  sharedTimeout?: boolean;
   /** If set, a 404 response throws ProfileNotFoundError. */
   profile?: string;
   /**
@@ -268,7 +273,7 @@ function apiFetch<T>(
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) query.set(k, String(v));
   }
-  const url = `${config.browserlessApiUrl}${opts.path}?${query.toString()}`;
+  let deadline: number | undefined;
   const method = opts.method ?? 'POST';
   const headers: Record<string, string> = {
     ...(opts.body !== undefined
@@ -286,12 +291,19 @@ function apiFetch<T>(
   return retryWithBackoff(
     async () => {
       opts.signal?.throwIfAborted();
+      const timeout =
+        opts.sharedTimeout && deadline !== undefined
+          ? Math.max(deadline - Date.now(), 1)
+          : opts.timeout;
+      deadline ??= Date.now() + opts.timeout;
+      if (opts.sharedTimeout) query.set('timeout', String(timeout));
+      const url = `${config.browserlessApiUrl}${opts.path}?${query.toString()}`;
       const controller = new AbortController();
       let timedOut = false;
       const timeoutId = setTimeout(() => {
         timedOut = true;
         controller.abort();
-      }, opts.timeout + 5000);
+      }, timeout + 5000);
       try {
         let res: Response;
         try {
@@ -343,6 +355,9 @@ function apiFetch<T>(
         }
         return undefined;
       },
+      shouldWait: (delayMs) =>
+        !opts.sharedTimeout ||
+        (deadline ?? 0) - Date.now() - delayMs >= opts.timeout / 2,
       shouldRetry: (error) =>
         !opts.signal?.aborted &&
         // Deadline timeouts are never retried, even by custom predicates.
@@ -579,7 +594,10 @@ export function createApiClient(
     getAgentRun: (runId) =>
       readAgentRun(`/agent/run/${encodeURIComponent(runId)}`),
     listAgentRuns: (query) => readAgentRun('/agent/run', query),
-    async smartScrape(params: SmartScrapeRequest): Promise<SmartScrapeResult> {
+    async smartScrape(
+      params: SmartScrapeRequest,
+      signal?: AbortSignal,
+    ): Promise<SmartScrapeResult> {
       const formats = params.formats ?? ['markdown'];
       const hasActions = !!params.actions?.length;
       const bypassCache = hasActions || params.maxAge !== undefined;
@@ -619,7 +637,7 @@ export function createApiClient(
         return { ...cached, cacheHit: true };
       }
 
-      const timeout = params.timeout ?? config.requestTimeout;
+      const timeout = smartScrapeTimeout(config, params.timeout);
       const result = await apiFetch<SmartScraperResponse>(config, {
         path: '/smart-scrape',
         query: { timeout, profile: params.profile },
@@ -638,6 +656,8 @@ export function createApiClient(
         }),
         timeout,
         profile: params.profile,
+        signal,
+        sharedTimeout: true,
         ...(hasActions ? { maxRetries: 0 } : {}),
       });
       if (

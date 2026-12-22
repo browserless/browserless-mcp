@@ -140,6 +140,29 @@ describe('config.oauthAllowedRedirectUriPatterns', () => {
   });
 });
 
+describe('config timeouts', () => {
+  const original = process.env.BROWSERLESS_TIMEOUT;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.BROWSERLESS_TIMEOUT;
+    else process.env.BROWSERLESS_TIMEOUT = original;
+  });
+
+  it('gives smart scrape a longer default than other requests', () => {
+    delete process.env.BROWSERLESS_TIMEOUT;
+    const config = getConfig();
+    expect(config.requestTimeout).to.equal(30000);
+    expect(config.smartScrapeTimeout).to.equal(120000);
+  });
+
+  it('applies BROWSERLESS_TIMEOUT to smart scrape too', () => {
+    process.env.BROWSERLESS_TIMEOUT = '45000';
+    const config = getConfig();
+    expect(config.requestTimeout).to.equal(45000);
+    expect(config.smartScrapeTimeout).to.equal(45000);
+  });
+});
+
 describe('config.allowedApiUrlHosts', () => {
   const key = 'MCP_ALLOWED_API_URL_HOSTS';
   const original = process.env[key];

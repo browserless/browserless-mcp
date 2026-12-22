@@ -373,6 +373,151 @@ describe('createApiClient', () => {
       });
     }
 
+    it('uses the smart scrape default unless the caller sets a timeout', async () => {
+      fetchStub.callsFake(
+        async () => new Response(JSON.stringify(mockSuccessResponse)),
+      );
+      const client = createApiClient({
+        ...mockConfig,
+        smartScrapeTimeout: 120000,
+      });
+      await client.smartScrape({ url: 'https://example.com/default' });
+      await client.smartScrape({
+        url: 'https://example.com/explicit',
+        timeout: 45000,
+      });
+
+      const timeouts = fetchStub.args.map(([url]) =>
+        new URL(String(url)).searchParams.get('timeout'),
+      );
+      expect(timeouts).to.deep.equal(['120000', '45000']);
+    });
+
+    for (const { name, failAfterMs, retryAfter, calls } of [
+      { name: 'retries a quick server error', failAfterMs: 10, calls: 2 },
+      {
+        name: 'does not retry once half the timeout has been spent',
+        failAfterMs: 6000,
+        calls: 1,
+      },
+      {
+        name: 'does not retry when Retry-After would use up the timeout',
+        failAfterMs: 50,
+        retryAfter: '10',
+        calls: 1,
+      },
+    ]) {
+      it(name, async () => {
+        const clock = sinon.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'Date'],
+        });
+        try {
+          fetchStub.callsFake(
+            () =>
+              new Promise((resolve) =>
+                setTimeout(
+                  () =>
+                    resolve(
+                      new Response('', {
+                        status: 503,
+                        headers: retryAfter
+                          ? { 'Retry-After': retryAfter }
+                          : {},
+                      }),
+                    ),
+                  failAfterMs,
+                ),
+              ),
+          );
+          const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+          const settled = client
+            .smartScrape({ url: 'https://example.com', timeout: 10000 })
+            .then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+          await clock.tickAsync(30000);
+
+          expect(await settled).to.have.property('apiStatus', 503);
+          expect(fetchStub.callCount).to.equal(calls);
+        } finally {
+          clock.restore();
+        }
+      });
+    }
+
+    it('gives a retry only the time left', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      try {
+        fetchStub
+          .onFirstCall()
+          .callsFake(
+            () =>
+              new Promise((resolve) =>
+                setTimeout(
+                  () => resolve(new Response('', { status: 503 })),
+                  40000,
+                ),
+              ),
+          );
+        fetchStub
+          .onSecondCall()
+          .callsFake(
+            (_url: string, init: RequestInit) =>
+              new Promise((_resolve, reject) =>
+                init.signal!.addEventListener('abort', () =>
+                  reject(init.signal!.reason),
+                ),
+              ),
+          );
+        const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+        const settled = client
+          .smartScrape({ url: 'https://example.com', timeout: 120000 })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+        await clock.tickAsync(125001);
+
+        expect(await settled).to.be.instanceOf(Error);
+        expect(fetchStub.callCount).to.equal(2);
+        const retryTimeout = Number(
+          new URL(String(fetchStub.secondCall.args[0])).searchParams.get(
+            'timeout',
+          ),
+        );
+        expect(retryTimeout).to.be.within(79000, 79500);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('aborts the request and does not retry when the caller cancels', async () => {
+      const caller = new AbortController();
+      fetchStub.callsFake(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) =>
+            init.signal!.addEventListener('abort', () =>
+              reject(init.signal!.reason),
+            ),
+          ),
+      );
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      const settled = client
+        .smartScrape({ url: 'https://example.com' }, caller.signal)
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      const reason = new Error('client cancelled');
+      caller.abort(reason);
+
+      expect(await settled).to.equal(reason);
+      expect(fetchStub.callCount).to.equal(1);
+    });
+
     it('preserves the exact request URL for an allowed API override', async () => {
       fetchStub.resolves(
         new Response(JSON.stringify(mockSuccessResponse), {
