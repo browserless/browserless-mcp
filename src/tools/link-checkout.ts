@@ -18,7 +18,7 @@ import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
 const MAX_CHECKOUT_AMOUNT_MINOR = 5_000;
 const OUTCOME_REPORT_TTL_MS = 15 * 60 * 1_000;
 const CHECKOUT_ID_RE = /^lkco_[A-Za-z0-9_-]{32}$/;
-const HANDLE_RE = /^(s:|attach:)[A-Za-z0-9:_-]{3,200}$/;
+const HANDLE_RE = /^(?:s:(?:d\d{1,19}\.)?|attach:)[A-Za-z0-9:_-]{3,200}$/;
 const CHECKOUT_ENDED_MESSAGE =
   'This Stripe Link checkout has ended and can no longer be resumed, cancelled, or reported. Do not submit payment again; check Link payment history before starting another checkout.';
 // Exact coordinator-owned validation messages only. Raw provider/frame errors

@@ -112,10 +112,11 @@ export const storeDownload = async (
     throw new Error('Invalid download filename.');
   }
   const dir = downloadsDir();
-  const id = tagId(randomBytes(16).toString('hex'));
+  const fileId = randomBytes(16).toString('hex');
+  const id = tagId(fileId);
   const safe = basename(filename) || 'download';
-  // Prefix with the id so files that share a name don't collide.
-  const path = join(dir, `${id}-${safe}`);
+  // Keep the routing tag out of the disk path to preserve the filename budget.
+  const path = join(dir, `${fileId}-${safe}`);
   const pending = { sessionId, cancelled: false };
   pendingWrites.add(pending);
   try {
