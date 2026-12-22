@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
+import { isIPv4 } from 'node:net';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { FastMCP, OAuthProvider } from 'fastmcp';
 import type { OAuthProxy } from 'fastmcp/auth';
@@ -18,6 +21,8 @@ import {
 } from './resources/media-preview.js';
 import { registerCloseRoute } from './resources/close-route.js';
 import { clearSession, closeDownloads } from './lib/download-store.js';
+import { ownerTag, patchApplied, tagId } from './lib/owner.js';
+import { startMemberRegistry } from './lib/member-registry.js';
 import { dropMcpSession, startSweepTimer } from './lib/agent-client.js';
 import {
   touchSession,
@@ -141,6 +146,22 @@ if (oauthProvider) {
 }
 
 const surface = config.complianceMode ? 'connector' : 'full';
+const ownerPatchVerified = ownerTag ? patchApplied() : false;
+if (ownerTag && !ownerPatchVerified)
+  console.error(
+    '[owner] mcp-proxy session id patch missing; member registry disabled',
+  );
+const privateIp = process.env.MCP_PRIVATE_IP;
+const registerMember =
+  ownerTag &&
+  ownerPatchVerified &&
+  redisClient &&
+  privateIp &&
+  isIPv4(privateIp) &&
+  /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(privateIp)
+    ? ({ redis: redisClient, tag: ownerTag, surface, ip: privateIp } as const)
+    : undefined;
+let registry: ReturnType<typeof startMemberRegistry> | undefined;
 // Re-check the actual dependency files rather than trust a stale installation
 // marker after a dependency change. Verification never writes them.
 const retainedReplayVerified =
@@ -259,6 +280,11 @@ const hybridAuthenticate =
   globalThis as { __browserlessMcpStaticTools?: boolean }
 ).__browserlessMcpStaticTools = isCompliant(config);
 
+if (ownerPatchVerified)
+  (
+    globalThis as { __browserlessMcpSessionId?: () => string }
+  ).__browserlessMcpSessionId = () => tagId(randomUUID());
+
 const server = new FastMCP<BrowserlessSession>({
   name: 'browserless-mcp',
   version: pkg.version,
@@ -357,6 +383,13 @@ const shutdown = (exitCode: number): void => {
   void (async () => {
     try {
       if (stdio) await closeDownloads();
+      if (registry) {
+        registry.stop();
+        await Promise.race([
+          registry.setDraining(),
+          delay(1000, undefined, { ref: false }),
+        ]);
+      }
       if (amplitudeAnalytics)
         await shutdownAmplitudeAnalytics(amplitudeAnalytics);
       // Flush the final metric + log batch before exit.
@@ -366,7 +399,7 @@ const shutdown = (exitCode: number): void => {
     }
   })();
 };
-if (stdio || amplitudeAnalytics || telemetryShutdown) {
+if (stdio || amplitudeAnalytics || telemetryShutdown || registerMember) {
   const listen = stdio ? process.on.bind(process) : process.once.bind(process);
   listen('SIGTERM', () => shutdown(143));
   listen('SIGINT', () => shutdown(130));
@@ -401,7 +434,7 @@ startSweepTimer();
 startSessionReaper(() => server.sessions);
 
 if (config.transport === 'httpStream') {
-  server.start({
+  const started = server.start({
     transportType: 'httpStream',
     httpStream: {
       port: config.port,
@@ -462,6 +495,8 @@ if (config.transport === 'httpStream') {
   if (!isCompliant(config)) registerMediaPreviewRoute(server);
 
   registerCloseRoute(server, config);
+  await started;
+  if (registerMember) registry = startMemberRegistry(registerMember);
   console.error(
     `[browserless-mcp] HTTP Streamable server listening on port ${config.port}`,
   );

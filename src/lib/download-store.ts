@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { tagId } from './owner.js';
 import { hashToken } from './utils.js';
 
 export type DownloadOwner = string;
@@ -122,7 +123,7 @@ export const storeDownload = async (
   }
   const dir = downloadsDir();
   const privateDir = !process.env.BROWSERLESS_DOWNLOAD_DIR;
-  const id = randomBytes(16).toString('hex');
+  const id = tagId(randomBytes(16).toString('hex'));
   const safe = basename(filename) || 'download';
   // Prefix with the id so files that share a name don't collide.
   const path = join(dir, `${id}-${safe}`);
