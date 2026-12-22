@@ -76,6 +76,9 @@ describe('Session opening records', () => {
       'agent_run',
       'mcp_client',
       'claude-plugin',
+      'cursor-plugin',
+      'gemini-extension',
+      'dify-plugin',
     ])
       expect(
         sessionOpenAttributes({ ...auth, source }, undefined).source,

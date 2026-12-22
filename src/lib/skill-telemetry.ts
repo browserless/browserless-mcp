@@ -46,6 +46,9 @@ export const skillSource = (source: string): string =>
     'agent_run',
     'mcp_client',
     'claude-plugin',
+    'cursor-plugin',
+    'gemini-extension',
+    'dify-plugin',
   ].includes(source)
     ? source
     : 'unknown';
