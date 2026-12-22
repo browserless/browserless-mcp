@@ -85,6 +85,23 @@ const ACCOUNT_USAGE_QUERY = `
 
 const DEFAULT_TIMEFRAME = 'day' as const;
 
+const usageCounters = (summary?: UsageSummary | null) => {
+  const counters = [
+    ['Successful', summary?.successful],
+    ['Errored', summary?.errored],
+    ['Timed out', summary?.timedout],
+    ['Queued', summary?.queued],
+    ['Rejected', summary?.rejected],
+    ['Peak concurrency', summary?.maxConcurrent],
+    ['Captchas solved', summary?.captcha],
+    ['Proxy bytes', summary?.proxy],
+  ] as const;
+  return {
+    counters,
+    total: counters.reduce((sum, [, v]) => sum + (v ?? 0), 0),
+  };
+};
+
 const formatUsage = (usage: UsageResponse, params: UsageParams): string => {
   const summary = usage.accountUsage?.summary;
   const units = usage.accountSummary?.cloudUnits;
@@ -116,17 +133,7 @@ const formatUsage = (usage: UsageResponse, params: UsageParams): string => {
     lines.push(``);
   }
 
-  const counters = [
-    ['Successful', summary?.successful],
-    ['Errored', summary?.errored],
-    ['Timed out', summary?.timedout],
-    ['Queued', summary?.queued],
-    ['Rejected', summary?.rejected],
-    ['Peak concurrency', summary?.maxConcurrent],
-    ['Captchas solved', summary?.captcha],
-    ['Proxy bytes', summary?.proxy],
-  ] as const;
-  const counterTotal = counters.reduce((sum, [, v]) => sum + (v ?? 0), 0);
+  const { counters, total: counterTotal } = usageCounters(summary);
 
   lines.push(
     `## Requests — last ${params.timeframe ?? DEFAULT_TIMEFRAME}, ${scope}`,
@@ -214,6 +221,9 @@ export function registerUsageTool(
       timeframe: params.timeframe ?? DEFAULT_TIMEFRAME,
       key_filter_count: params.apiKeyIds?.length ?? 0,
       units_used: result?.accountSummary?.cloudUnits?.used ?? undefined,
+      empty_result:
+        usageCounters(result?.accountUsage?.summary).total === 0 &&
+        (result?.accountSummary?.cloudUnits?.used ?? 0) === 0,
     }),
     format: (usage, params, { uiEnabled, viewOwner }) => {
       const content = [

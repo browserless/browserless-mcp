@@ -47,9 +47,12 @@ async function withServer(
     consent?: boolean | 'error' | 'unreachable';
     enabled?: boolean;
     compliant?: boolean;
+    api?: Record<string, unknown>;
+    queue?: 'silent';
   },
   run: (fixture: {
     client: Client;
+    connect: () => Promise<Client>;
     graphql: { url: string; headers: object; body: string }[];
     batches: string[][];
   }) => Promise<void>,
@@ -71,6 +74,7 @@ async function withServer(
         };
         expect(batch.Entries).not.to.be.empty;
         batches.push(batch.Entries.map((entry) => entry.MessageBody));
+        if (options.queue === 'silent') return;
         res.end(
           JSON.stringify({
             Successful: batch.Entries.map(({ Id, MessageBody }) => ({
@@ -91,7 +95,9 @@ async function withServer(
           JSON.stringify({ data: { mcpConnectorAnalytics: options.consent } }),
         );
       } else {
-        res.end('{}');
+        res.end(
+          JSON.stringify(options.api?.[req.url?.split('?')[0] ?? ''] ?? {}),
+        );
       }
     } catch (error) {
       errors.push(String(error));
@@ -127,7 +133,18 @@ async function withServer(
     AWS_MAX_ATTEMPTS: '1',
   };
   if (options.enabled !== false) env.ANALYTICS_ENABLED = 'true';
-  const client = new Client({ name: 'openai-mcp', version: '1.0.0' });
+  const clients: Client[] = [];
+  const connect = async () => {
+    const client = new Client({ name: 'openai-mcp', version: '1.0.0' });
+    clients.push(client);
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }),
+      { timeout: 5000 },
+    );
+    return client;
+  };
   const child = spawn(process.execPath, ['build/src/index.js'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -150,15 +167,9 @@ async function withServer(
       await health?.body?.cancel();
       return health?.ok === true;
     }, 'the MCP server');
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-        requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      }),
-      { timeout: 5000 },
-    );
-    await run({ client, graphql, batches });
+    await run({ client: await connect(), connect, graphql, batches });
   } finally {
-    await client.close();
+    await Promise.all(clients.map((client) => client.close()));
     if (child.exitCode === null) child.kill('SIGTERM');
     await exited;
     await close(sink);
@@ -174,6 +185,81 @@ async function withServer(
 
 describe('connector analytics over MCP and SQS', function () {
   this.timeout(30_000);
+
+  const search = { name: 'browserless_search', arguments: { query: sentinel } };
+  const searchBody = (errorCode: string) => ({
+    success: false,
+    totalResults: 0,
+    results: [],
+    errorCode,
+  });
+
+  it('groups calls across separate connections without exposing session IDs', async () => {
+    await withServer(
+      { compliant: false },
+      async ({ client, connect, batches }) => {
+        await client.callTool(search);
+        await (await connect()).callTool(search);
+        await until(() => batches.length === 2, 'both tool events');
+        const [first, second] = batches
+          .flat()
+          .map((body) => (JSON.parse(body) as QueueEvent).event_properties);
+        expect(first.mcp_run_id).to.be.a('string').and.equal(second.mcp_run_id);
+        expect(first.mcp_session_ref).to.match(/^[a-f0-9]{16}$/);
+        expect(second.mcp_session_ref)
+          .to.match(/^[a-f0-9]{16}$/)
+          .and.not.equal(first.mcp_session_ref);
+      },
+    );
+  });
+
+  for (const [label, compliant, errorCode, empty] of [
+    ['full server no results', false, 'no_results', true],
+    ['full server upstream failure', false, 'upstream_unavailable', false],
+    ['connector no results', true, 'no_results', true],
+  ] as const) {
+    it(`queues the empty mark correctly for ${label}`, async () => {
+      await withServer(
+        { compliant, consent: true, api: { '/search': searchBody(errorCode) } },
+        async ({ client, batches }) => {
+          await client.callTool(search);
+          await until(() => batches.length === 1, 'the search event');
+          const props = (JSON.parse(batches[0][0]) as QueueEvent)
+            .event_properties;
+          expect(props).to.include({
+            success: false,
+            error_reason: empty ? 'no_results' : 'server_error',
+          });
+          if (empty) expect(props).to.have.property('empty_result', true);
+          else expect(props).not.to.have.property('empty_result');
+          if (compliant) {
+            expect(props).not.to.have.property('mcp_run_id');
+            expect(props).not.to.have.property('mcp_session_ref');
+          }
+        },
+      );
+    });
+  }
+
+  it('returns search results before retrying a queue that never responds', async () => {
+    await withServer(
+      {
+        compliant: false,
+        queue: 'silent',
+        api: { '/search': searchBody('no_results') },
+      },
+      async ({ client, batches }) => {
+        const started = performance.now();
+        const result = await client.callTool(search);
+        expect(JSON.stringify(result.content)).to.include(
+          'broaden or simplify',
+        );
+        expect(performance.now() - started).to.be.lessThan(5000);
+        await until(() => batches.length >= 2, 'the retried event');
+        expect(batches[1]).to.deep.equal(batches[0]);
+      },
+    );
+  });
 
   it('queues only filtered tool events after affirmative consent and caches the answer', async () => {
     await withServer(
@@ -223,6 +309,7 @@ describe('connector analytics over MCP and SQS', function () {
           'size',
           'total_results',
           'links_found',
+          'empty_result',
         ];
         expect(
           events.map((event) => event.event_properties.tool),

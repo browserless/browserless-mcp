@@ -993,6 +993,7 @@ export interface AgentRunOptions {
   replies: AgentRunReplies;
   extras: boolean;
   closeAfter: 'success' | 'always';
+  resultProps?: (results: AgentRunResult['results']) => Record<string, unknown>;
 }
 export interface AgentRunResult {
   content: Content[];
@@ -1726,7 +1727,7 @@ export const runAgentCommands = async (
       api_url: apiUrl,
       success,
       ...(success
-        ? {}
+        ? options.resultProps?.(rawResults)
         : {
             ...(lastFailure ?? failureDetails(err)),
             error_category: lastCategory

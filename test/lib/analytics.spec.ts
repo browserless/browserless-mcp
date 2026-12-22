@@ -18,6 +18,134 @@ describe('AnalyticsHelper', () => {
     sinon.restore();
   });
 
+  it('caps pending tool events and accepts another when a slot settles', async () => {
+    let settle!: (result: { Failed: [] }) => void;
+    sqsSendStub.returns(new Promise(() => {}));
+    sqsSendStub.onFirstCall().returns(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const helper = new AnalyticsHelper(
+      true,
+      'https://sqs.example.com/queue',
+      'us-east-1',
+    );
+    for (let i = 0; i < 501; i++) helper.fireToolRequest(TOKEN, 'test', {});
+    expect(sqsSendStub.callCount).to.equal(500);
+    settle({ Failed: [] });
+    await new Promise(setImmediate);
+    helper.fireToolRequest(TOKEN, 'test', {});
+    helper.fireToolRequest(TOKEN, 'test', {});
+    expect(sqsSendStub.callCount).to.equal(501);
+  });
+
+  it('releases a slot when a delivery job rejects', async () => {
+    const helper = new AnalyticsHelper(true);
+    let reject!: (error: Error) => void;
+    const send = sinon.stub(helper, 'send').returns(new Promise(() => {}));
+    send.onFirstCall().returns(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    for (let i = 0; i < 500; i++) helper.fireToolRequest(TOKEN, 'test', {});
+    reject(new Error('failed'));
+    await new Promise(setImmediate);
+    helper.fireToolRequest(TOKEN, 'test', {});
+    expect(send.callCount).to.equal(501);
+  });
+
+  it('gives each attempt a fresh five-second deadline', async () => {
+    const controllers: AbortController[] = [];
+    const timeout = sinon.stub(AbortSignal, 'timeout').callsFake(() => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return controller.signal;
+    });
+    sqsSendStub.callsFake((_command, options) => {
+      const signal = options?.abortSignal as AbortSignal | undefined;
+      if (!signal) return Promise.reject(new Error('missing deadline'));
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    });
+    const helper = new AnalyticsHelper(
+      true,
+      'https://sqs.example.com/queue',
+      'us-east-1',
+    );
+    const sent = helper.send('MCP Tool Request', 123, { token: TOKEN });
+    for (let i = 0; i < 3; i++) {
+      expect(timeout.getCall(i)?.args).to.deep.equal([5000]);
+      controllers[i].abort();
+      await new Promise(setImmediate);
+    }
+    expect(await sent).to.equal(false);
+    expect(sqsSendStub.callCount).to.equal(3);
+  });
+
+  it('reports queue losses in rate-limited totals without event data', async () => {
+    const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+    const fetcher = sinon
+      .stub(globalThis, 'fetch')
+      .callsFake(async () => new Response());
+    const oldEndpoint = process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+    process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT =
+      'http://127.0.0.1:4318/v1/logs';
+    const helper = new AnalyticsHelper(
+      true,
+      'https://sqs.example.com/queue',
+      'us-east-1',
+    );
+    try {
+      let settle!: (result: { Failed: [] }) => void;
+      sqsSendStub.returns(
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+      for (let i = 0; i < 503; i++) helper.fireToolRequest(TOKEN, 'test', {});
+      expect(fetcher.callCount).to.equal(1);
+      settle({ Failed: [] });
+      await new Promise(setImmediate);
+      sqsSendStub.rejects(new Error('failed'));
+      helper.fireToolRequest(TOKEN, 'test', {});
+      await new Promise(setImmediate);
+      clock.tick(59_999);
+      sqsSendStub.resolves({ Failed: [] });
+      helper.fireToolRequest(TOKEN, 'test', {});
+      expect(fetcher.callCount).to.equal(1);
+      clock.tick(1);
+      helper.fireToolRequest(TOKEN, 'test', {});
+      expect(fetcher.callCount).to.equal(2);
+      for (const [i, [dropped, givenUp]] of [
+        [1, 0],
+        [2, 1],
+      ].entries()) {
+        const body = String(fetcher.getCall(i).args[1]?.body);
+        expect(body).not.to.include(TOKEN);
+        const record =
+          JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords[0];
+        expect(record.severityText).to.equal('WARN');
+        expect(record.attributes).to.have.deep.members([
+          {
+            key: 'event.name',
+            value: { stringValue: 'browserless.mcp.analytics.events_lost' },
+          },
+          { key: 'dropped', value: { intValue: String(dropped) } },
+          { key: 'given_up', value: { intValue: String(givenUp) } },
+        ]);
+      }
+    } finally {
+      if (oldEndpoint === undefined)
+        delete process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+      else process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = oldEndpoint;
+    }
+  });
+
   it('is active only when enabled and initialized with a queue', () => {
     const queueUrl = 'https://sqs.example.com/queue';
     const region = 'us-east-1';

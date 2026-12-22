@@ -110,6 +110,47 @@ describe('browserless_smartscraper tool', () => {
     return addToolSpy.firstCall.args[0].execute;
   }
 
+  for (const [label, formats, overrides, expected] of [
+    ['no content', ['markdown'], { markdown: null, content: null }, true],
+    ['hidden text', ['screenshot'], {}, true],
+    ['page text', ['markdown'], {}, false],
+    ['image', ['screenshot'], { screenshot: 'aW1hZ2U=' }, false],
+    [
+      'links',
+      ['links'],
+      { markdown: null, content: null, links: ['https://example.org'] },
+      false,
+    ],
+    [
+      'upstream failure',
+      ['markdown'],
+      { ok: false, statusCode: 403 },
+      undefined,
+    ],
+  ] as const) {
+    it(`classifies ${label} in scrape analytics`, async () => {
+      fetchStub.resolves(Response.json(makeSuccessResponse(overrides)));
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const spy = sinon.spy(server, 'addTool');
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      registerSmartScraperTool(server, mockConfig, analytics);
+      await spy.firstCall.args[0]
+        .execute({ url: 'https://example.com', formats }, mockContext)
+        .catch((error) => {
+          if (expected !== undefined) throw error;
+        });
+      expect(fire.callCount).to.equal(1);
+      if (expected === undefined)
+        expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
+      else
+        expect(fire.firstCall.args[2]).to.have.property(
+          'empty_result',
+          expected,
+        );
+    });
+  }
+
   it('reports rising progress while a scrape runs and stops when it ends', async () => {
     const clock = sinon.useFakeTimers({
       toFake: [

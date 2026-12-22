@@ -7,6 +7,8 @@ import { registerAccountTool } from '../../src/tools/account.js';
 import { registerUsageTool } from '../../src/tools/usage.js';
 import { registerSessionsTool } from '../../src/tools/sessions.js';
 import { registerLogsTool } from '../../src/tools/logs.js';
+import { registerAgentRunsTool } from '../../src/tools/agent-runs.js';
+import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { LogsParamsSchema } from '../../src/lib/log-view-schemas.js';
 import {
   buildReplayHtml,
@@ -63,11 +65,12 @@ const textOf = (result: unknown) =>
   ((result as { content: Content[] }).content[0] as { text: string }).text;
 
 const executeFor = (
-  register: (s: FastMCP, c: McpConfig) => void,
+  register: (s: FastMCP, c: McpConfig, analytics?: AnalyticsHelper) => void,
+  analytics?: AnalyticsHelper,
 ): ((args: unknown, ctx: unknown) => Promise<unknown>) => {
   const server = new FastMCP({ name: 'test', version: '0.1.0' });
   const addToolSpy = sinon.spy(server, 'addTool');
-  register(server, mockConfig);
+  register(server, mockConfig, analytics);
   return addToolSpy.firstCall.args[0].execute as never;
 };
 
@@ -84,6 +87,147 @@ describe('account-data tools', () => {
   });
 
   afterEach(() => sinon.restore());
+
+  for (const [action, count, empty] of [
+    ['list', 0, true],
+    ['list', 1, false],
+    ['get', 1, undefined],
+  ] as const) {
+    it(`reports agent run emptiness for ${action} with ${count} runs`, async () => {
+      const run = {
+        id: 'run_abc',
+        status: 'succeeded',
+        created_at: '2026-08-17T00:00:00Z',
+      };
+      fetchStub.resolves(
+        Response.json(action === 'list' ? { runs: count ? [run] : [] } : run),
+      );
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      await executeFor(registerAgentRunsTool, analytics)(
+        { action, runId: run.id },
+        mockContext,
+      );
+      expect(fire.callCount).to.equal(1);
+      if (empty === undefined)
+        expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
+      else
+        expect(fire.firstCall.args[2]).to.have.property('empty_result', empty);
+    });
+  }
+
+  for (const [register, params, data, empty] of [
+    [
+      registerAccountTool,
+      { action: 'billing' },
+      { accountSummary: null },
+      true,
+    ],
+    [registerAccountTool, { action: 'billing' }, { accountSummary: {} }, false],
+    [
+      registerAccountTool,
+      { action: 'keys' },
+      { accountSummary: { apiKeys: [] } },
+      true,
+    ],
+    [
+      registerAccountTool,
+      { action: 'keys' },
+      {
+        accountSummary: {
+          apiKeys: [{ apiKeyId: 'key_1', name: 'test', createdAt: 0 }],
+        },
+      },
+      false,
+    ],
+    [registerUsageTool, {}, {}, true],
+    [
+      registerUsageTool,
+      {},
+      {
+        accountUsage: { summary: { successful: 0 } },
+        accountSummary: { cloudUnits: { used: 0 } },
+      },
+      true,
+    ],
+    [
+      registerUsageTool,
+      {},
+      { accountUsage: { summary: { errored: 2 } } },
+      false,
+    ],
+    [
+      registerUsageTool,
+      {},
+      { accountSummary: { cloudUnits: { used: 2 } } },
+      false,
+    ],
+    [
+      registerSessionsTool,
+      { action: 'active' },
+      { getActiveSession: { sessions: [] } },
+      true,
+    ],
+    [
+      registerSessionsTool,
+      { action: 'active' },
+      {
+        getActiveSession: {
+          sessions: [
+            {
+              browserId: 'br_1',
+              startTime: '2026-08-17T00:00:00.000Z',
+              ttl: '30000',
+            },
+          ],
+        },
+      },
+      false,
+    ],
+    [
+      registerSessionsTool,
+      { action: 'persistent' },
+      { getPersistentSessions: { sessions: [] } },
+      true,
+    ],
+    [
+      registerSessionsTool,
+      { action: 'replays' },
+      { sessionReplayList: { data: [] } },
+      true,
+    ],
+    [
+      registerSessionsTool,
+      { action: 'integrations' },
+      { listOnePasswordIntegrations: [] },
+      true,
+    ],
+    [registerLogsTool, {}, { requestLogs: { entries: [] } }, true],
+    [
+      registerLogsTool,
+      {},
+      {
+        requestLogs: {
+          entries: [
+            {
+              timestamp: '2026-08-17T12:00:00.000Z',
+              eventName: 'request.failed',
+            },
+          ],
+        },
+      },
+      false,
+    ],
+  ] as const) {
+    it(`reports empty_result=${empty} for ${register.name} ${JSON.stringify(params)} with ${JSON.stringify(data)}`, async () => {
+      fetchStub.resolves(gql(data));
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      await executeFor(register, analytics)(params, mockContext);
+      expect(fire.callCount).to.equal(1);
+      expect(fire.firstCall.args[2]).to.have.property('empty_result', empty);
+    });
+  }
 
   describe('browserless_account', () => {
     const summary = {
@@ -398,6 +542,20 @@ describe('account-data tools', () => {
         ],
         website: 'https://example.com',
       };
+
+      it('leaves the empty mark absent on a successful replay', async () => {
+        fetchStub.onFirstCall().resolves(gql(replayResponse(SIGNED_URL)));
+        fetchStub.onSecondCall().resolves(Response.json(artifact));
+        const analytics = new AnalyticsHelper(false);
+        const fire = sinon.stub(analytics, 'fireToolRequest');
+        await executeFor(registerSessionsTool, analytics)(
+          { action: 'replay', sessionId: 'sr_1' },
+          mockContext,
+        );
+        expect(fire.callCount).to.equal(1);
+        expect(fire.firstCall.args[2]).to.include({ success: true });
+        expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
+      });
 
       it('requires a sessionId', async () => {
         try {

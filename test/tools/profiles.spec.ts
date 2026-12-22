@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { FastMCP } from 'fastmcp';
 import type { Content } from 'fastmcp';
+import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { registerProfilesTool } from '../../src/tools/profiles.js';
 import type { McpConfig } from '../../src/@types/types.js';
 
@@ -63,6 +64,25 @@ describe('browserless_profiles tool', () => {
     const addToolSpy = sinon.spy(server, 'addTool');
     registerProfilesTool(server, mockConfig);
     return addToolSpy.firstCall.args[0].execute;
+  }
+
+  for (const profiles of [
+    [],
+    [{ name: 'test', cookieCount: 0, originCount: 0 }],
+  ]) {
+    it(`reports profile-list emptiness for ${profiles.length} profiles`, async () => {
+      fetchStub.resolves(jsonResponse(profiles));
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const spy = sinon.spy(server, 'addTool');
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      registerProfilesTool(server, mockConfig, analytics);
+      await spy.firstCall.args[0].execute({}, mockContext);
+      expect(fire.firstCall.args[2]).to.have.property(
+        'empty_result',
+        profiles.length === 0,
+      );
+    });
   }
 
   it('registers the tool on the server', () => {

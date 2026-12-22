@@ -133,6 +133,7 @@ export function registerAgentRunsTool(
         ? {
             action: result.action,
             list_count: result.list.runs.length,
+            empty_result: result.list.runs.length === 0,
             had_cursor: Boolean(params.cursor),
           }
         : {

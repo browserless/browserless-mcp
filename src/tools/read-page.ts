@@ -68,8 +68,56 @@ export const absoluteHttpUrl = (
   }
 };
 
+type ReadPageFormat = z.infer<typeof ReadPageParamsSchema>['format'];
+
+const pageLines = (
+  format: 'links' | 'elements',
+  snapshot: SnapshotResult | undefined,
+  url: string,
+): string[] => {
+  const finalUrl = snapshot?.url || url;
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const element of snapshot?.elements ?? []) {
+    const frameUrl = snapshot?.frames?.find(
+      (frame) => frame.frameId === element.frameId,
+    )?.url;
+    const href = absoluteHttpUrl(element.href, frameUrl || finalUrl);
+    if (format === 'links') {
+      if (element.role !== 'link' || !href || seen.has(href)) continue;
+      seen.add(href);
+      lines.push(`- ${element.name || element.text || '(no text)'} — ${href}`);
+    } else {
+      const label = element.name || element.text || element.placeholder || '';
+      const role =
+        element.role === 'heading' ? `heading (${element.tag})` : element.role;
+      lines.push(
+        `- ${role}${label ? ` "${label}"` : ''}${element.role === 'link' && href ? ` → ${href}` : ''}`,
+      );
+    }
+  }
+  return lines;
+};
+
+export const isReadPageEmpty = (
+  format: ReadPageFormat,
+  results: AgentRunResult['results'],
+  url: string,
+): boolean | undefined => {
+  if (format === 'text' || format === 'html') {
+    const entry = results.find((r) => r.method === format);
+    const value = (entry?.result as Record<string, string> | undefined)?.[
+      format
+    ];
+    return entry ? !value : undefined;
+  }
+  const snapshot = results.find((r) => r.method === 'snapshot')?.result as
+    SnapshotResult | undefined;
+  return snapshot ? pageLines(format, snapshot, url).length === 0 : undefined;
+};
+
 export const formatReadPage = (
-  format: z.infer<typeof ReadPageParamsSchema>['format'],
+  format: ReadPageFormat,
   results: AgentRunResult['results'],
   url: string,
 ): string => {
@@ -87,30 +135,7 @@ export const formatReadPage = (
       note = `\n[Truncated: showing the first 50,000 of ${value.length.toLocaleString('en-US')} characters. Pass a CSS selector to read a smaller part of the page.]`;
     if (!body && format === 'text') body = '(The page has no visible text.)';
   } else {
-    const seen = new Set<string>();
-    const lines: string[] = [];
-    for (const element of snapshot?.elements ?? []) {
-      const frameUrl = snapshot?.frames?.find(
-        (frame) => frame.frameId === element.frameId,
-      )?.url;
-      const href = absoluteHttpUrl(element.href, frameUrl || finalUrl);
-      if (format === 'links') {
-        if (element.role !== 'link' || !href || seen.has(href)) continue;
-        seen.add(href);
-        lines.push(
-          `- ${element.name || element.text || '(no text)'} — ${href}`,
-        );
-      } else {
-        const label = element.name || element.text || element.placeholder || '';
-        const role =
-          element.role === 'heading'
-            ? `heading (${element.tag})`
-            : element.role;
-        lines.push(
-          `- ${role}${label ? ` "${label}"` : ''}${element.role === 'link' && href ? ` → ${href}` : ''}`,
-        );
-      }
-    }
+    const lines = pageLines(format, snapshot, url);
     if ((snapshot?.elements.length ?? 0) >= 500)
       note =
         '\n[This list may be incomplete: the page snapshot reached its 500-element limit.]';
@@ -192,7 +217,12 @@ export function registerReadPageTool(
               params: { commands, keepSessionAlive: false, rationale: '' },
             },
             config,
-            READ_PAGE_RUN_OPTIONS,
+            {
+              ...READ_PAGE_RUN_OPTIONS,
+              resultProps: (results) => ({
+                empty_result: isReadPageEmpty(format, results, url),
+              }),
+            },
           )
         ).results;
       } catch (error) {

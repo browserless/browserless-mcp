@@ -255,6 +255,28 @@ describe('browserless_search tool', () => {
     });
   }
 
+  it('marks genuine no results while leaving an outage unmarked', async () => {
+    const empty = { success: false, totalResults: 0, data: {} };
+    expect(await searchEvent({ ...empty, errorCode: 'no_results' })).to.include(
+      {
+        success: false,
+        empty_result: true,
+      },
+    );
+    expect(
+      await searchEvent({ ...empty, errorCode: 'upstream_unavailable' }),
+    ).not.to.have.property('empty_result');
+    expect(
+      await searchEvent({
+        success: true,
+        totalResults: 1,
+        data: {
+          web: [{ url: 'https://example.com', title: 'Example' }],
+        },
+      }),
+    ).to.have.property('empty_result', false);
+  });
+
   it('ignores errorCode on partial successful results', async () => {
     const props = await searchEvent({
       success: true,
