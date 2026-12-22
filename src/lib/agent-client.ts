@@ -2,8 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import WebSocket from 'ws';
 import { z } from 'zod';
+import { UserError } from 'fastmcp';
 import { createSkillState } from '../skills/index.js';
 import { hashToken, isMeaningfulBody } from './utils.js';
+import { ownerOf, ownerTag, tagId } from './owner.js';
 import {
   diagnosticPreview,
   diagnosticString,
@@ -1578,10 +1580,17 @@ export const getOrCreateSession = async (
   // conversation shares the MCP session id, so the guess collided them onto one page.
   const handle = attachSessionId
     ? `attach:${attachSessionId}`
-    : (echoedSessionId ?? `s:${randomUUID()}`);
+    : (echoedSessionId ?? `s:${tagId(randomUUID())}`);
   const key = sessionCacheKey(handle, token, userId);
-  noteMcpSession(mcpSessionId);
   const existing = sessions.get(key);
+  const requestedOwner =
+    echoedSessionId && ownerOf(echoedSessionId.replace(/^s:/, ''));
+  if (ownerTag && requestedOwner && requestedOwner !== ownerTag && !existing) {
+    throw new UserError(
+      'The requested browser session is unavailable on this server. Start a new browser session.',
+    );
+  }
+  noteMcpSession(mcpSessionId);
   const binding = retainedBindings.get(key);
   assertSessionPolicy(existing?.compliant ?? binding?.compliant, compliant);
   if (existing)

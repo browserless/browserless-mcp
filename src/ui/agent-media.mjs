@@ -17,7 +17,7 @@ export function mountAgentMedia(root, rawPayload, view, app, initialHost) {
       const parsed = new URL(url);
       if (
         parsed.origin !== origin.origin ||
-        !/^\/preview\/[A-Za-z0-9_-]{43}$/.test(parsed.pathname)
+        !/^\/preview\/(?:d\d{1,19}\.)?[A-Za-z0-9_-]{43}$/.test(parsed.pathname)
       )
         throw new Error('Invalid preview URL.');
     }

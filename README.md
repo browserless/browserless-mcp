@@ -253,6 +253,8 @@ Then point your MCP client at `http://localhost:8080/mcp` using the same header/
 
 </details>
 
+HTTP deployments can set `MCP_OWNER_ID` to a numeric instance ID to prefix session and artifact IDs for affinity routing. Set `MCP_PRIVATE_IP` to the IPv4 address advertised in the instance registry when Redis is configured. Both settings are optional and ignored in stdio mode.
+
 To export metrics and logs over OpenTelemetry, see [docs/operations.md](docs/operations.md).
 
 ## More

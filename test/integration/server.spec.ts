@@ -480,6 +480,7 @@ describe('MCP Server Integration', () => {
           TRANSPORT: 'httpStream',
           PORT: String(port),
           MCP_COMPLIANCE_MODE: String(compliant),
+          MCP_OWNER_ID: compliant ? '498123456' : '',
           MCP_IMAGE_DIGEST: `sha256:${'a'.repeat(64)}`,
           BROWSERLESS_API_URL: 'http://127.0.0.1:9',
           OAUTH_ENABLED: 'false',
@@ -512,12 +513,17 @@ describe('MCP Server Integration', () => {
           digest: `sha256:${'a'.repeat(64)}`,
           surface: compliant ? 'connector' : 'full',
         });
-        await client.connect(
-          new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+        const transport = new StreamableHTTPClientTransport(
+          new URL(`${base}/mcp`),
+          {
             requestInit: {
               headers: { Authorization: `Bearer ${'a'.repeat(24)}` },
             },
-          }),
+          },
+        );
+        await client.connect(transport);
+        expect(transport.sessionId).to.match(
+          compliant ? /^d498123456\.[0-9a-f-]{36}$/ : /^[0-9a-f-]{36}$/,
         );
         const caps = client.getServerCapabilities();
         if (compliant) {
@@ -1419,6 +1425,32 @@ describe('MCP Server Integration', () => {
         await rm(record.path, { force: true });
       }
       await server.stop();
+    }
+  });
+
+  it('routes a staged upload back to its HTTP session', async () => {
+    const command = {
+      method: 'uploadFile',
+      params: { files: [{ path: 'fixture.txt' }] },
+    };
+    for (const sessionId of ['d42.abc', undefined]) {
+      try {
+        await normalizeUploadCommand(
+          command,
+          'httpStream',
+          'https://example.com',
+          'fixture',
+          undefined,
+          sessionId,
+        );
+        expect.fail('expected HTTP staging instructions');
+      } catch (error) {
+        const message = (error as Error).message;
+        expect(message).to.include('https://example.com/upload');
+        if (sessionId)
+          expect(message).to.include(`-H "Mcp-Session-Id: ${sessionId}"`);
+        else expect(message).not.to.include('Mcp-Session-Id:');
+      }
     }
   });
 

@@ -176,6 +176,14 @@ if (mcpProxyEntry) {
     JSON.parse(
       readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
     ).overrides['mcp-proxy'];
+  patch({
+    name: 'session ID generator',
+    dist: dirname(mcpProxyEntry),
+    files: /\.(mjs|js)$/,
+    from: 'sessionIdGenerator: stateless ? void 0 : randomUUID',
+    to: 'sessionIdGenerator: stateless ? void 0 : (globalThis.__browserlessMcpSessionId ?? randomUUID)',
+    required: requireSecurityPatches,
+  });
   // Keep the SDK-compatible transport pin. Session identifiers are untrusted:
   // neither SSE nor Streamable HTTP may resolve an Object.prototype member.
   // As with the other transport patches, consumer versions are best-effort;
