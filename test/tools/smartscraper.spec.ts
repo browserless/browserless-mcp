@@ -114,6 +114,18 @@ describe('browserless_smartscraper tool', () => {
     ['no content', ['markdown'], { markdown: null, content: null }, true],
     ['hidden text', ['screenshot'], {}, true],
     ['page text', ['markdown'], {}, false],
+    [
+      'empty raw text with hidden HTML',
+      ['rawText'],
+      { markdown: null, rawText: '' },
+      true,
+    ],
+    [
+      'empty raw text with requested HTML',
+      ['rawText', 'html'],
+      { markdown: null, rawText: '' },
+      false,
+    ],
     ['image', ['screenshot'], { screenshot: 'aW1hZ2U=' }, false],
     [
       'links',

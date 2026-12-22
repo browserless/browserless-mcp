@@ -285,6 +285,9 @@ const skipPrimary = (formats: SmartScraperParams['formats']) =>
   formats.some((f) => f === 'json' || f === 'summary' || f === 'screenshot') &&
   !formats.some((f) => f === 'markdown' || f === 'html' || f === 'rawText');
 
+const primaryContent = (response: z.infer<typeof SmartScraperResponseSchema>) =>
+  (response.markdown || response.rawText) ?? (response.content || undefined);
+
 async function prepareScreenshotView(
   owner: string,
   screenshot: string,
@@ -384,8 +387,10 @@ export function registerSmartScraperTool(
         result.links?.length ||
         result.actions?.javascriptReturns?.length ||
         result.actions?.scrapes?.length ||
-        (!skipPrimary(params.formats ?? ['markdown']) &&
-          (result.markdown || result.rawText || result.content))
+        (params.formats?.includes('html') &&
+          typeof result.content === 'string' &&
+          result.content) ||
+        (!skipPrimary(params.formats ?? ['markdown']) && primaryContent(result))
       ),
       profile_used: !!params.profile,
       only_main_content: params.onlyMainContent ?? false,
@@ -464,19 +469,12 @@ export function registerSmartScraperTool(
           text: `## Warning\nNo result returned by the API for: ${missingFormats.join(', ')}.`,
         });
       }
-      // Primary text content: prefer markdown > rawText > string content > object content > diagnostic
-      let textContent: string;
-      if (response.markdown) {
-        textContent = response.markdown;
-      } else if (typeof response.rawText === 'string') {
-        textContent = response.rawText;
-      } else if (typeof response.content === 'string' && response.content) {
-        textContent = response.content;
-      } else if (response.content && typeof response.content === 'object') {
-        textContent = JSON.stringify(response.content, null, 2);
-      } else {
-        textContent = `[No page content returned by the API. Strategy: ${response.strategy}, Status: ${response.statusCode}]`;
-      }
+      const primary = primaryContent(response);
+      const textContent =
+        typeof primary === 'object'
+          ? JSON.stringify(primary, null, 2)
+          : (primary ??
+            `[No page content returned by the API. Strategy: ${response.strategy}, Status: ${response.statusCode}]`);
       if (!skipPrimary(params.formats)) {
         blocks.push({ type: 'text' as const, text: textContent });
       }
