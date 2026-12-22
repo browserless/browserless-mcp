@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.58.0](https://github.com/browserless/browserless-mcp/compare/v1.57.0...v1.58.0) (2026-12-22)
+
+
+### Features
+
+* adapt agent guidance to target capabilities ([#682](https://github.com/browserless/browserless-mcp/issues/682)) ([2074b02](https://github.com/browserless/browserless-mcp/commit/2074b0225d821fbfce870e44df29018edc0d2cd4))
+
+
+### Bug Fixes
+
+* allow Microsoft MCP OAuth redirects ([#698](https://github.com/browserless/browserless-mcp/issues/698)) ([a396865](https://github.com/browserless/browserless-mcp/commit/a396865eed8656f27eae2b971191a210ad694d1b))
+* allow Notion MCP OAuth callbacks ([#699](https://github.com/browserless/browserless-mcp/issues/699)) ([f461aaf](https://github.com/browserless/browserless-mcp/commit/f461aaf523e7fc3872c641e2411601f75524518f))
+* allow PostHog MCP Store OAuth callbacks ([#700](https://github.com/browserless/browserless-mcp/issues/700)) ([e403959](https://github.com/browserless/browserless-mcp/commit/e403959910b44a82b00c7288f85c9b625688d28f))
+* describe what onlyMainContent removes ([#691](https://github.com/browserless/browserless-mcp/issues/691)) ([e7ba670](https://github.com/browserless/browserless-mcp/commit/e7ba670239efd876fcc52b02a7b901aff9c06e3d))
+* give smart scraper 120 seconds by default ([#718](https://github.com/browserless/browserless-mcp/issues/718)) ([e3771e4](https://github.com/browserless/browserless-mcp/commit/e3771e4269ac34289c9d37176c674712b046181b))
+* improve API timeout, retry, and skill lookup recovery ([#697](https://github.com/browserless/browserless-mcp/issues/697)) ([579178d](https://github.com/browserless/browserless-mcp/commit/579178d0d87f1708b42ed656ed65e5e8c31145f6))
+* mark browserless_skill as a separate tool and reject it as an agent command ([#694](https://github.com/browserless/browserless-mcp/issues/694)) ([5ff2cb8](https://github.com/browserless/browserless-mcp/commit/5ff2cb86ce8adffdb3f257103d38a9ad3a09074b))
+* pin the MCP SDK so consumer installs keep session replay working ([#695](https://github.com/browserless/browserless-mcp/issues/695)) ([f098eb8](https://github.com/browserless/browserless-mcp/commit/f098eb895a8a11c47f489770e495ba0818c3fb7a))
+* render direct live viewer when host omits MCP Apps capability ([#701](https://github.com/browserless/browserless-mcp/issues/701)) ([c0bdf4a](https://github.com/browserless/browserless-mcp/commit/c0bdf4aed7e63d164b626daeb74e687d713a5652))
+* show a fallback when the Lighthouse widget gets a text-only result ([#702](https://github.com/browserless/browserless-mcp/issues/702)) ([5349203](https://github.com/browserless/browserless-mcp/commit/5349203ff2d3c5d30f59de35cc15391df4fb1a0a))
+
 ## [1.57.0](https://github.com/browserless/browserless-mcp/compare/v1.56.2...v1.57.0) (2026-12-16)
 
 
