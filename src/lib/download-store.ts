@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { hashToken } from './utils.js';
@@ -111,6 +112,7 @@ export const storeDownload = async (
     throw new Error('Invalid download filename.');
   }
   const dir = downloadsDir();
+  const privateDir = !process.env.BROWSERLESS_DOWNLOAD_DIR;
   const id = randomBytes(16).toString('hex');
   const safe = basename(filename) || 'download';
   // Prefix with the id so files that share a name don't collide.
@@ -118,8 +120,20 @@ export const storeDownload = async (
   const pending = { sessionId, cancelled: false };
   pendingWrites.add(pending);
   try {
-    await mkdir(dir, { recursive: true });
-    await writeFile(path, data);
+    await mkdir(dir, { recursive: true, mode: privateDir ? 0o700 : undefined });
+    if (privateDir && process.platform !== 'win32') {
+      // Apply the mode to existing directories without following a symlink.
+      const directory = await open(
+        dir,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        await directory.chmod(0o700);
+      } finally {
+        await directory.close();
+      }
+    }
+    await writeFile(path, data, privateDir ? { mode: 0o600 } : undefined);
     if (pending.cancelled) {
       throw new Error('MCP session ended before the download was saved.');
     }
