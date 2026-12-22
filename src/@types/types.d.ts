@@ -148,6 +148,8 @@ export interface RetryOptions {
   getDelayMs?: (error: Error, attempt: number) => number | undefined;
   /** Optional AbortSignal to cancel pending retry sleep immediately. */
   signal?: AbortSignal;
+  /** Return false to give up instead of waiting this long for a retry. */
+  shouldWait?: (delayMs: number) => boolean;
 }
 
 /* ------------------------------------------------------------------ */

@@ -98,7 +98,7 @@ interface ApiFetchOptions<T> {
   timeout: number;
   /**
    * Share `timeout` across retries: each attempt gets only the time left, and
-   * no retry starts once half of it is gone.
+   * a retry is skipped when it would start with less than half of it left.
    */
   sharedTimeout?: boolean;
   /** If set, a 404 response throws ProfileNotFoundError. */
@@ -293,7 +293,7 @@ function apiFetch<T>(
       opts.signal?.throwIfAborted();
       const timeout =
         opts.sharedTimeout && deadline !== undefined
-          ? Math.max(deadline - Date.now(), Math.min(opts.timeout, 1000))
+          ? Math.max(deadline - Date.now(), 1)
           : opts.timeout;
       deadline ??= Date.now() + opts.timeout;
       if (opts.sharedTimeout) query.set('timeout', String(timeout));
@@ -355,12 +355,13 @@ function apiFetch<T>(
         }
         return undefined;
       },
+      shouldWait: (delayMs) =>
+        !opts.sharedTimeout ||
+        (deadline ?? 0) - Date.now() - delayMs >= opts.timeout / 2,
       shouldRetry: (error) =>
         !opts.signal?.aborted &&
         // Deadline timeouts are never retried, even by custom predicates.
         !(error as { apiTimedOut?: boolean }).apiTimedOut &&
-        (!opts.sharedTimeout ||
-          (deadline ?? 0) - Date.now() > opts.timeout / 2) &&
         (opts.shouldRetry ?? defaultShouldRetry)(error),
     },
   );

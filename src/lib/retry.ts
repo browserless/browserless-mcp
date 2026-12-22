@@ -26,7 +26,14 @@ export async function retryWithBackoff<T>(
   fn: () => Promise<T>,
   options: RetryOptions,
 ): Promise<T> {
-  const { maxRetries, baseDelayMs, shouldRetry, getDelayMs, signal } = options;
+  const {
+    maxRetries,
+    baseDelayMs,
+    shouldRetry,
+    shouldWait,
+    getDelayMs,
+    signal,
+  } = options;
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -46,6 +53,7 @@ export async function retryWithBackoff<T>(
         customDelay > 0
           ? customDelay
           : baseDelayMs * Math.pow(2, attempt) * (0.5 + Math.random() * 0.5);
+      if (shouldWait && !shouldWait(delay)) break;
       await sleepWithSignal(delay, signal);
     }
   }

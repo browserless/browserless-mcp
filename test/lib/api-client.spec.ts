@@ -393,11 +393,17 @@ describe('createApiClient', () => {
       expect(timeouts).to.deep.equal(['120000', '45000']);
     });
 
-    for (const { name, failAfterMs, calls } of [
+    for (const { name, failAfterMs, retryAfter, calls } of [
       { name: 'retries a quick server error', failAfterMs: 10, calls: 2 },
       {
         name: 'does not retry once half the timeout has been spent',
-        failAfterMs: 600,
+        failAfterMs: 6000,
+        calls: 1,
+      },
+      {
+        name: 'does not retry when Retry-After would use up the timeout',
+        failAfterMs: 50,
+        retryAfter: '10',
         calls: 1,
       },
     ]) {
@@ -410,21 +416,29 @@ describe('createApiClient', () => {
             () =>
               new Promise((resolve) =>
                 setTimeout(
-                  () => resolve(new Response('', { status: 503 })),
+                  () =>
+                    resolve(
+                      new Response('', {
+                        status: 503,
+                        headers: retryAfter
+                          ? { 'Retry-After': retryAfter }
+                          : {},
+                      }),
+                    ),
                   failAfterMs,
                 ),
               ),
           );
           const client = createApiClient({ ...mockConfig, maxRetries: 1 });
           const settled = client
-            .smartScrape({ url: 'https://example.com', timeout: 1000 })
+            .smartScrape({ url: 'https://example.com', timeout: 10000 })
             .then(
               () => undefined,
               (error: unknown) => error,
             );
-          await clock.tickAsync(10000);
+          await clock.tickAsync(30000);
 
-          expect(await settled).to.be.instanceOf(Error);
+          expect(await settled).to.have.property('apiStatus', 503);
           expect(fetchStub.callCount).to.equal(calls);
         } finally {
           clock.restore();
