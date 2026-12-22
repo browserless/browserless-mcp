@@ -248,6 +248,8 @@ TRANSPORT=httpStream PORT=8940 MCP_BASE_URL=http://127.0.0.1:8940 \
   npx -y @browserless.io/mcp@1.58.0
 ```
 
+The server listens on every network interface, not only loopback, so anyone who can reach port 8940 and holds a valid token can use it. Run it on a trusted network or block the port with a host firewall. For local-only use, the Docker example below publishes the port on `127.0.0.1` only.
+
 **HTTP with Docker.** Clone this repo and build the image:
 
 ```bash
@@ -292,7 +294,7 @@ If the server can't read the capabilities endpoint, for example because Browserl
 | `BROWSERLESS_TIMEOUT`       | No                | `30000`                                              | Request timeout in milliseconds. When unset, `browserless_smartscraper` uses `120000`; set your MCP client's own request timeout above that, since many stop at 60 seconds                                                                                                |
 | `BROWSERLESS_MAX_RETRIES`   | No                | `3`                                                  | Max retry attempts for failed requests                                                                                                                                                                                                                                    |
 | `BROWSERLESS_CACHE_TTL`     | No                | `60000`                                              | Cache TTL in milliseconds (0 to disable)                                                                                                                                                                                                                                  |
-| `BROWSERLESS_DOWNLOAD_DIR`  | No                | `browserless-mcp-downloads` in the OS temp directory | Where the server stores downloads, PDFs and other files it saves                                                                                                                                                                                                          |
+| `BROWSERLESS_DOWNLOAD_DIR`  | No                | `browserless-mcp-downloads` in the OS temp directory | Where the server saves downloaded files, and PDFs over stdio. Over HTTP, PDF and media links are served from `browserless-mcp-previews` in the OS temp directory, which this setting doesn't move.                                                                        |
 | `BROWSERLESS_UPLOAD_DIRS`   | No                | —                                                    | Extra directories, separated by the OS path delimiter (`:` or `;`), that stdio clients may upload local files from. The download directory is always allowed                                                                                                              |
 | `MCP_COMPLIANCE_MODE`       | No                | unset (full surface)                                 | Serve the reduced, directory-compliant surface. Fails closed: any set value except `false`/`0`/`no`/`off` enables it                                                                                                                                                      |
 
