@@ -11,7 +11,7 @@ import fs, {
 import { syncBuiltinESMExports } from 'node:module';
 import sinon from 'sinon';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
   clearSession,
@@ -46,7 +46,6 @@ describe('download-store', () => {
   it('stores PDFs privately in fresh and existing default folders, without changing custom sharing', async function () {
     if (process.platform === 'win32') this.skip();
     const root = process.env.BROWSERLESS_DOWNLOAD_DIR!;
-    const originalTmp = process.env.TMPDIR;
     const originalUmask = process.umask(0o022);
     const dir = join(root, 'browserless-mcp-downloads');
     const save = () =>
@@ -57,7 +56,8 @@ describe('download-store', () => {
         ownerA,
       );
     try {
-      process.env.TMPDIR = root;
+      sinon.stub(os, 'tmpdir').returns(root);
+      syncBuiltinESMExports();
       delete process.env.BROWSERLESS_DOWNLOAD_DIR;
       const fresh = await save();
       expect((await stat(dir)).mode & 0o777).to.equal(0o700);
@@ -76,8 +76,6 @@ describe('download-store', () => {
       expect((await stat(custom.path)).mode & 0o777).to.equal(0o644);
     } finally {
       process.umask(originalUmask);
-      if (originalTmp === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = originalTmp;
       await rm(root, { recursive: true, force: true });
     }
   });
