@@ -52,7 +52,7 @@ const NAVIGATION_RESULT_METHODS = new Set([
   'waitForNavigation',
 ]);
 
-const FATAL_SESSION_CODES = new Set(['BROWSER_CRASHED']);
+const FATAL_SESSION_CODES = new Set(['BROWSER_CRASHED', 'SESSION_LOST']);
 
 const NAVIGATION_FAIL_PATTERNS = [
   /net::ERR_/i,

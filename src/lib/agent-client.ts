@@ -399,6 +399,7 @@ export class ProfileNotFoundError extends UpgradeError {
  * replacement, so the caller learns its page state was lost before acting.
  */
 export class SessionLostError extends Error {
+  readonly code = 'SESSION_LOST';
   constructor(readonly lastUrl?: string) {
     super(
       'Browser session lost: the browser behind this sessionId closed and its page state ' +
@@ -542,6 +543,9 @@ const lostSessions = new Map<
 // Every key this process has opened. A server-minted handle (`s:`) missing here
 // belonged to an earlier process or another server, so its browser is gone too.
 const knownKeys = new Map<string, true>();
+export type LostBrowser = { lastUrl?: string };
+// Loss carried by an in-flight creation, so callers that join it report it too.
+const pendingLoss = new Map<string, LostBrowser>();
 const remember = <T>(map: Map<string, T>, key: string, value: T) => {
   map.delete(key);
   map.set(key, value);
@@ -553,7 +557,7 @@ const remember = <T>(map: Map<string, T>, key: string, value: T) => {
 };
 const markLost = (key: string, session: ActiveSession) =>
   remember(lostSessions, key, {
-    lastUrl: session.lastUrl ?? session.mediaPageUrl,
+    lastUrl: session.mediaPageUrl ?? session.lastUrl,
     reattachable: session.creationSessionId ? session : undefined,
   });
 // Delete by identity, not by a captured key: adoption re-keys a live session.
@@ -1556,7 +1560,9 @@ export const getOrCreateSession = async (
   humanlike?: boolean,
   record?: boolean,
   persona?: PersonaOptions,
-  onSession?: (reused: boolean, ageMs: number) => void,
+  // `lost` names the browser this call's session replaced; each caller that
+  // receives it must report the loss before running a command.
+  onSession?: (reused: boolean, ageMs: number, lost?: LostBrowser) => void,
   userId?: string,
   mcpTool = AGENT_TOOL_NAME,
 ): Promise<ActiveSession> => {
@@ -1744,6 +1750,7 @@ export const getOrCreateSession = async (
   // Another caller is already creating a session for this key — share it.
   const inFlight = pending.get(key);
   if (inFlight) {
+    const lost = pendingLoss.get(key);
     const session = await inFlight;
     assertSessionPolicy(session.compliant, compliant);
     assertSessionBinding(
@@ -1778,7 +1785,7 @@ export const getOrCreateSession = async (
         'Profile is fixed when a browser session opens. Close the session before changing it.',
       );
     }
-    onSession?.(true, Math.max(0, Date.now() - createdAt.get(session)!));
+    onSession?.(true, Math.max(0, Date.now() - createdAt.get(session)!), lost);
     return session;
   }
 
@@ -1795,7 +1802,7 @@ export const getOrCreateSession = async (
 
   // A server-minted handle this process never opened belonged to an earlier
   // process or another server, so its browser is gone as well.
-  let lostPredecessor: ActiveSession['lostPredecessor'] =
+  let lostPredecessor: LostBrowser | undefined =
     echoedSessionId?.startsWith('s:') && !knownKeys.has(key) ? {} : undefined;
   remember(knownKeys, key, true);
   const lost = lostSessions.get(key);
@@ -1815,11 +1822,15 @@ export const getOrCreateSession = async (
     if (session) {
       try {
         sessions.set(key, session);
+        // Keep the idle sweep off it while the re-attach is pending.
+        session.lastUsedAt = Date.now();
         await reattach(session);
         onSession?.(false, 0);
         return session;
       } catch {
         if (sessions.get(key) === session) sessions.delete(key);
+        // The caller's own browser id is the one that just failed.
+        if (attachSessionId) throw new SessionLostError(lost.lastUrl);
       }
     }
     lostPredecessor = { lastUrl: lost.lastUrl };
@@ -1888,7 +1899,6 @@ export const getOrCreateSession = async (
       repeatState: createRepeatState(),
       secretVisible: false,
       lastUsedAt: Date.now(),
-      lostPredecessor,
     };
     createdAt.set(session, Date.now());
 
@@ -1931,15 +1941,22 @@ export const getOrCreateSession = async (
   })();
 
   pending.set(key, creation);
+  if (lostPredecessor) pendingLoss.set(key, lostPredecessor);
   try {
     const session = await creation;
-    onSession?.(false, 0);
+    onSession?.(false, 0, lostPredecessor);
     return session;
+  } catch (err) {
+    // Nobody was told yet: the next attempt must still report the loss.
+    if (lostPredecessor)
+      remember(lostSessions, key, { lastUrl: lostPredecessor.lastUrl });
+    throw err;
   } finally {
     // Clear the placeholder whether connect succeeded or threw, so a failed
     // attempt doesn't block future retries.
     if (pending.get(key) === creation) {
       pending.delete(key);
+      pendingLoss.delete(key);
     }
   }
 };
@@ -1990,7 +2007,7 @@ export const send = async (
       // Only a creation session's browser outlives its socket; reconnecting
       // anything else would launch a blank browser and run the command there.
       if (!session.creationSessionId)
-        throw new SessionLostError(session.lastUrl ?? session.mediaPageUrl);
+        throw new SessionLostError(session.mediaPageUrl ?? session.lastUrl);
       await reattach(session);
       onSession?.(false, 0);
     }

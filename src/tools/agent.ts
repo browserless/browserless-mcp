@@ -39,6 +39,7 @@ import {
   HumanHandoffActiveError,
   preflightAgentCapabilities,
   SessionLostError,
+  type LostBrowser,
   type ActiveSession,
 } from '../lib/agent-client.js';
 import { agentCapabilities } from '../lib/agent-capabilities.js';
@@ -1034,7 +1035,7 @@ export class AgentRunError extends UserError {
 
   static fromSessionLost(error: SessionLostError): AgentRunError {
     const { category, recovery } = classifyAgentError({
-      err: { message: error.message },
+      err: error,
       cmd: { method: '', params: {} },
     });
     return new AgentRunError(
@@ -1705,11 +1706,21 @@ export const runAgentCommands = async (
         verdict_delivery: 'late' | 'in_session';
       }
     | undefined;
-  const onSession = (reused: boolean, ageMs: number) => {
+  let sessionLoss: LostBrowser | undefined;
+  const onSession = (reused: boolean, ageMs: number, lost?: LostBrowser) => {
     sessionReused = reused;
     sessionAgeMs = ageMs;
+    sessionLoss = lost;
   };
   let lastFailure: Record<string, unknown> | undefined;
+  const reportLost = (lost: SessionLostError): never => {
+    lastCategory = 'SESSION_LOST';
+    lastFailure = failureDetails(lost, {
+      category: 'SESSION_LOST',
+      source: 'transport',
+    });
+    throw AgentRunError.fromSessionLost(lost);
+  };
   let snapshotStats: Record<string, number | boolean> | undefined;
   const validationFailure = failureDetails(undefined, {
     category: 'INVALID_PARAMS',
@@ -1929,6 +1940,7 @@ export const runAgentCommands = async (
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
         throw new UserError(connErr.message);
+      if (connErr instanceof SessionLostError) reportLost(connErr);
       lastFailure = failureDetails(connErr, {
         source: connErr instanceof UpgradeError ? 'api' : 'unknown',
       });
@@ -1937,10 +1949,9 @@ export const runAgentCommands = async (
     }
     agentSessionHandle = opened.handle;
     sendAnalytics(true);
-    const lostNotice = opened.lostPredecessor
-      ? `${new SessionLostError(opened.lostPredecessor.lastUrl).message}\n\n`
+    const lostNotice = sessionLoss
+      ? `${new SessionLostError(sessionLoss.lastUrl).message}\n\n`
       : '';
-    opened.lostPredecessor = undefined;
     const text =
       lostNotice +
       (createProfile
@@ -2012,6 +2023,7 @@ export const runAgentCommands = async (
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
         throw new UserError(connErr.message);
+      if (connErr instanceof SessionLostError) reportLost(connErr);
       // No retry when the server gave a definitive 4xx — re-attempting
       // with the same (bad token / wrong profile / unsupported params)
       // will just produce the same response and waste time.
@@ -2036,21 +2048,14 @@ export const runAgentCommands = async (
       return runCommands(true, retryPersona);
     }
     if (!isRetry) openedThisCall = !sessionReused;
-    const lostPredecessor = agentSession.lostPredecessor;
-    agentSession.lostPredecessor = undefined;
+    const lostPredecessor = sessionLoss;
     // A retry replays the whole batch, so only a browser from an earlier call
     // had state this call depended on.
     if (lostPredecessor && !(isRetry && openedThisCall)) {
       // A one-shot call would leave this replacement holding a browser slot.
       if (!keepAlive && !createProfile && !attachSessionId)
         await closeSessionByHandle(agentSession.handle, token, userId);
-      const lost = new SessionLostError(lostPredecessor.lastUrl);
-      lastCategory = 'SESSION_LOST';
-      lastFailure = failureDetails(lost, {
-        category: 'SESSION_LOST',
-        source: 'transport',
-      });
-      throw AgentRunError.fromSessionLost(lost);
+      reportLost(new SessionLostError(lostPredecessor.lastUrl));
     }
     // A retry may preserve downloaded files, but not references into its old browser.
     for (const download of completedDownloads) delete download.pdfDocumentId;

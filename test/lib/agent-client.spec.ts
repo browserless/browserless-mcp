@@ -28,9 +28,15 @@ import {
   releaseHumanHandoff,
   HumanHandoffActiveError,
   SessionLostError,
+  type LostBrowser,
   UpgradeError,
 } from '../../src/lib/agent-client.js';
-import type { PersonaOptions, ProxyOptions } from '../../src/@types/types.js';
+import type {
+  ActiveSession,
+  PersonaOptions,
+  ProxyOptions,
+} from '../../src/@types/types.js';
+import type { CreateProfileParams } from '../../src/tools/schemas.js';
 import {
   makeAcceptingServer,
   makeRejectingServer,
@@ -713,40 +719,143 @@ describe('agent-client reconnection telemetry', () => {
     }
   });
 
+  // Opens `key` under `handle`, returning the browser and the loss reported to this caller.
+  const openReporting = async (
+    key: string,
+    url: string,
+    handle: string,
+    createProfile?: CreateProfileParams,
+    attachSessionId?: string,
+  ) => {
+    let lost: LostBrowser | undefined;
+    const session = await getOrCreateSession(
+      key,
+      url,
+      'tok',
+      undefined,
+      undefined,
+      createProfile,
+      attachSessionId,
+      false,
+      undefined,
+      handle,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (_reused, _ageMs, reported) => {
+        lost = reported;
+      },
+    );
+    return { session, lost };
+  };
+  const loseBrowser = async (session: ActiveSession) => {
+    const closed = new Promise<void>((resolve) =>
+      session.ws.once('close', () => resolve()),
+    );
+    session.ws.terminate();
+    await closed;
+  };
+
   it('flags a browser relaunched under a lost handle with the last page', async () => {
     const server = await makeRespondingServer(() => ({}));
     try {
       const open = () =>
-        getOrCreateSession(
-          'lost-relaunch',
-          server.url,
-          'tok',
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          false,
-          undefined,
-          'lost-relaunch-handle',
-        );
-      const first = await open();
+        openReporting('lost-relaunch', server.url, 'lost-relaunch-handle');
+      const { session: first } = await open();
       first.lastUrl = 'https://shop.example/cart';
-      const closed = new Promise<void>((resolve) =>
-        first.ws.once('close', () => resolve()),
-      );
-      first.ws.terminate();
-      await closed;
+      // A navigation after the last snapshot is the newer page.
+      first.mediaPageUrl = 'https://shop.example/checkout';
+      await loseBrowser(first);
 
       const second = await open();
-      expect(second).to.not.equal(first);
-      expect(second.lostPredecessor).to.deep.equal({
-        lastUrl: 'https://shop.example/cart',
+      expect(second.session).to.not.equal(first);
+      expect(second.lost).to.deep.equal({
+        lastUrl: 'https://shop.example/checkout',
       });
       // Reported once: the same browser is not flagged again.
-      second.lostPredecessor = undefined;
-      expect((await open()).lostPredecessor).to.equal(undefined);
+      expect((await open()).lost).to.equal(undefined);
     } finally {
       await server.close();
+    }
+  });
+
+  it('keeps reporting the loss when the replacement fails to launch', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const down = await makeRejectingServer(503, 'unavailable');
+    try {
+      const { session: first } = await openReporting(
+        'lost-launch-fails',
+        server.url,
+        'lost-launch-fails-handle',
+      );
+      first.lastUrl = 'https://shop.example/cart';
+      await loseBrowser(first);
+      await assert.rejects(
+        openReporting(
+          'lost-launch-fails',
+          down.url,
+          'lost-launch-fails-handle',
+        ),
+      );
+      const { lost } = await openReporting(
+        'lost-launch-fails',
+        server.url,
+        'lost-launch-fails-handle',
+      );
+      expect(lost).to.deep.equal({ lastUrl: 'https://shop.example/cart' });
+    } finally {
+      await server.close();
+      await down.close();
+    }
+  });
+
+  it('reports the loss to every caller that shares the replacement launch', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    try {
+      const open = () =>
+        openReporting('lost-shared', server.url, 'lost-shared-handle');
+      const { session: first } = await open();
+      first.lastUrl = 'https://shop.example/cart';
+      await loseBrowser(first);
+      const [a, b] = await Promise.all([open(), open()]);
+      expect(a.session).to.equal(b.session);
+      expect(a.lost).to.deep.equal({ lastUrl: 'https://shop.example/cart' });
+      expect(b.lost).to.deep.equal({ lastUrl: 'https://shop.example/cart' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reports a lost attached browser instead of attaching to its id again', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const gone = await makeRejectingServer(404, 'session not found');
+    try {
+      const open = () =>
+        openReporting(
+          'attached-lost',
+          server.url,
+          'ignored',
+          undefined,
+          'attached-lost-id',
+        );
+      const { session: first } = await open();
+      first.lastUrl = 'https://login.example/';
+      (first as { attachApiUrl?: string }).attachApiUrl = gone.url;
+      await loseBrowser(first);
+      await assert.rejects(
+        open(),
+        (err: unknown) =>
+          err instanceof SessionLostError &&
+          err.lastUrl === 'https://login.example/',
+      );
+      expect(gone.hits()).to.equal(1);
+      expect(server.hits()).to.equal(1);
+    } finally {
+      await server.close();
+      await gone.close();
     }
   });
 
@@ -754,18 +863,7 @@ describe('agent-client reconnection telemetry', () => {
     const server = await makeRespondingServer(() => ({}));
     try {
       const open = () =>
-        getOrCreateSession(
-          'closed-relaunch',
-          server.url,
-          'tok',
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          false,
-          undefined,
-          'closed-relaunch-handle',
-        );
+        openReporting('closed-relaunch', server.url, 'closed-relaunch-handle');
       await open();
       closeSession(
         'closed-relaunch',
@@ -776,7 +874,7 @@ describe('agent-client reconnection telemetry', () => {
         undefined,
         'closed-relaunch-handle',
       );
-      expect((await open()).lostPredecessor).to.equal(undefined);
+      expect((await open()).lost).to.equal(undefined);
     } finally {
       await server.close();
     }
@@ -785,19 +883,12 @@ describe('agent-client reconnection telemetry', () => {
   it('flags a server-minted handle this process never opened', async () => {
     const server = await makeRespondingServer(() => ({}));
     try {
-      const session = await getOrCreateSession(
+      const { lost } = await openReporting(
         'unknown-minted',
         server.url,
-        'tok',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        false,
-        undefined,
         's:00000000-0000-0000-0000-00000000dead',
       );
-      expect(session.lostPredecessor).to.deep.equal({});
+      expect(lost).to.deep.equal({});
     } finally {
       await server.close();
     }
@@ -856,20 +947,11 @@ describe('agent-client reconnection telemetry', () => {
           ),
       );
     const open = () =>
-      getOrCreateSession(
-        'creation-lost',
-        server.url,
-        'tok',
-        undefined,
-        undefined,
-        { name: 'lost-profile' },
-        undefined,
-        false,
-        undefined,
-        'creation-lost-handle',
-      );
+      openReporting('creation-lost', server.url, 'creation-lost-handle', {
+        name: 'lost-profile',
+      });
     try {
-      const first = await open();
+      const { session: first } = await open();
       first.lastUrl = 'https://login.example/';
       // The creation browser is gone: its worker no longer knows the id.
       (first as { attachApiUrl?: string }).attachApiUrl = gone.url;
@@ -881,8 +963,8 @@ describe('agent-client reconnection telemetry', () => {
 
       const second = await open();
       expect(gone.hits()).to.equal(1);
-      expect(second).to.not.equal(first);
-      expect(second.lostPredecessor).to.deep.equal({
+      expect(second.session).to.not.equal(first);
+      expect(second.lost).to.deep.equal({
         lastUrl: 'https://login.example/',
       });
     } finally {
@@ -4060,7 +4142,6 @@ describe('agent-client createProfile with os and humanlike', () => {
         expect(response.result).to.deep.equal({ ok: true });
         // Both paths re-attach to the surviving creation browser.
         expect(session).to.equal(first);
-        expect(session.lostPredecessor).to.equal(undefined);
         expect(fetchStub.callCount).to.equal(1);
         for (const call of fetchStub.getCalls()) {
           expect(

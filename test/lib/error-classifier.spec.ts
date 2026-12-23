@@ -6,6 +6,7 @@ import {
   toAnalyticsCategory,
 } from '../../src/lib/error-classifier.js';
 import type { ErrorCategory } from '../../src/@types/types.js';
+import { SessionLostError } from '../../src/lib/agent-client.js';
 
 interface Row {
   name: string;
@@ -209,6 +210,13 @@ describe('classifyAgentError', () => {
     expect(wait.category).to.equal(click.category);
     expect(wait.recovery).to.not.equal(click.recovery);
     expect(wait.recovery).to.match(/wait expired/i);
+  });
+
+  it('keeps a lost session lost when its last page URL holds a status', () => {
+    const lost = new SessionLostError('https://shop.example/orders/404');
+    expect(
+      classifyAgentError({ err: lost, cmd: cmd('click') }).category,
+    ).to.equal('SESSION_LOST');
   });
 
   it('prefers explicit status over message regex', () => {

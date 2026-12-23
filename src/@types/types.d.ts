@@ -276,9 +276,6 @@ export interface ActiveSession {
   repeatState: Map<string, number>;
   secretVisible: boolean;
   lastUsedAt: number;
-  // Set when this browser replaced one that was lost under the same handle;
-  // the agent reports SESSION_LOST once instead of running on it unannounced.
-  lostPredecessor?: { lastUrl?: string };
   lastUrl?: string;
   // Last verified active-page URL for captures; independent of snapshot diffs.
   mediaPageUrl?: string;
