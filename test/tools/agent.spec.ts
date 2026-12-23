@@ -6406,6 +6406,52 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
+  it('keeps an attached browser re-attachable after it crashes mid-batch', async () => {
+    const srv = await makeRespondingServer((method) =>
+      method === 'getCookies'
+        ? new AgentErrorFrame({ code: 'BROWSER_CRASHED', message: 'crashed' })
+        : {
+            url: 'https://example.com/',
+            title: 'Example',
+            elements: [],
+            time: 1,
+          },
+    );
+    const context = {
+      ...mockContext,
+      sessionId: 'attached-crash',
+      session: { attachSessionId: 'attached-crash-browser' },
+    };
+    const execute = getAgentExecute(srv.url);
+    let error: unknown;
+    try {
+      await execute(
+        { commands: [{ method: 'snapshot' }, { method: 'getCookies' }] },
+        context,
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    expect(String(error))
+      .to.include('re-attach to this browser')
+      .and.include(
+        'snapshot completed and getCookies failed and may have taken effect',
+      );
+    expect(srv.hits()).to.equal(1);
+    await srv.close();
+
+    // The kept record turns the next call into a re-attach, not a fresh attach.
+    let again: unknown;
+    try {
+      await execute({ method: 'snapshot' }, context);
+    } catch (caught) {
+      again = caught;
+    }
+    expect(String(again)).to.include(
+      'could not re-attach to the attached browser',
+    );
+  });
+
   it('preserves a live session persona when recovering from a browser crash', async () => {
     let snapshots = 0;
     const srv = await makeRespondingServer((method) => {

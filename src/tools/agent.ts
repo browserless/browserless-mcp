@@ -173,6 +173,8 @@ const describeInterrupted = (
   (mayHaveRun
     ? `${failed} failed and may have taken effect; check the page before repeating it.`
     : `${failed} did not run.`);
+const REATTACH_RECOVERY =
+  'Call again with the same sessionId to re-attach to this browser, then snapshot before repeating the failed step.';
 const CAPTURE_BLOCKED_SUGGESTION = /^CaptureBlocked:/;
 const SECRET_SAFE_METHODS = new Set([
   'click',
@@ -2468,7 +2470,7 @@ export const runAgentCommands = async (
             recovery:
               agentSession.creationSessionId &&
               classified.category === 'SESSION_LOST'
-                ? 'Call again with the same sessionId to re-attach to this browser, then snapshot before repeating the failed step.'
+                ? REATTACH_RECOVERY
                 : classified.recovery,
           }),
           { kind: 'transport', detail: message },
@@ -2517,7 +2519,9 @@ export const runAgentCommands = async (
             allowedDomains,
             userId,
             agentSession,
-            isRetry || vaultWriteSent || !replayable(results.length),
+            // A creation browser outlives its socket; keep its record to re-attach.
+            !agentSession.creationSessionId &&
+              (isRetry || vaultWriteSent || !replayable(results.length)),
           );
           if (!isRetry && !vaultWriteSent && replayable(results.length)) {
             interruptedBatch = describeInterrupted(results, cmd.method);
@@ -2621,17 +2625,23 @@ export const runAgentCommands = async (
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
           prefix,
           message: fatal
-            ? err.message + lastPageNote(agentSession)
+            ? err.message +
+              lastPageNote(agentSession) +
+              (results.length
+                ? `\n${describeInterrupted(results, cmd.method)}`
+                : '')
             : err.message,
           suggestion: usableDownloadRecovery ? undefined : suggestion,
           recovery: usableDownloadRecovery
             ? 'Use the captured download below instead of retrying navigation.'
             : (captureBlockedSuggestion ??
-              (basicTarget &&
-              classified.category === 'SELECTOR_MISS' &&
-              cmd.method !== 'waitForSelector'
-                ? 'Take a fresh snapshot and choose a selector from the current page.'
-                : classified.recovery)),
+              (fatal && agentSession.creationSessionId
+                ? REATTACH_RECOVERY
+                : basicTarget &&
+                    classified.category === 'SELECTOR_MISS' &&
+                    cmd.method !== 'waitForSelector'
+                  ? 'Take a fresh snapshot and choose a selector from the current page.'
+                  : classified.recovery)),
           snapshotText: errorPage?.text,
         });
 
