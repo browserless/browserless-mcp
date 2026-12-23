@@ -576,6 +576,19 @@ const LiveURLCommandSchema = z.object({
   method: z.literal('liveURL'),
   params: z
     .object({
+      targetId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Tab to stream, from getTabs; defaults to the active tab. Streaming another tab does not switch to it',
+        ),
+      mode: z
+        .enum(['follow', 'tab'])
+        .optional()
+        .describe(
+          "'tab' stays on one tab (default when targetId is set); 'follow' jumps to new tabs",
+        ),
       timeout: z
         .number()
         .optional()
@@ -591,6 +604,8 @@ const LiveURLCommandSchema = z.object({
         .describe(
           'Default true (interactive), matching the agent endpoint. Keep true whenever the person must type or click in the page, for example to sign in, pass MFA or solve a captcha. Set false for a view-only link.',
         ),
+      showBrowserInterface: z.boolean().optional(),
+      showTimer: z.boolean().optional(),
       quality: z
         .number()
         .int()
