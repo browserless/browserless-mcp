@@ -2406,7 +2406,10 @@ export const runAgentCommands = async (
           throw new UserError(sendErr.message);
         const errMessage =
           sendErr instanceof Error ? sendErr.message : String(sendErr);
-        const willRetry = !isRetry && !vaultWriteSent;
+        // Replaying a browser an earlier call opened would repeat commands that
+        // already took effect on it.
+        const willRetry =
+          !isRetry && !vaultWriteSent && (openedThisCall || !results.length);
         const classified = classifyAgentError({
           err: { message: errMessage },
           cmd,
@@ -2423,7 +2426,10 @@ export const runAgentCommands = async (
           allowedDomains,
           userId,
           agentSession,
-          !willRetry && classified.category === 'SESSION_LOST',
+          // A creation browser outlives its socket; keep its record to re-attach.
+          !willRetry &&
+            classified.category === 'SESSION_LOST' &&
+            !agentSession.creationSessionId,
         );
         if (willRetry) {
           log.warn(
@@ -2438,14 +2444,21 @@ export const runAgentCommands = async (
         }
         lastCategory = classified.category;
         lastFailure = commandFailure(sendErr, classified.category);
+        const message = results.length
+          ? `${errMessage}\n${describeInterrupted(results, cmd.method, !(sendErr instanceof SessionLostError))}`
+          : errMessage;
         throw new AgentRunError(
           formatErrorMessage({
             category: classified.category,
             prefix: `${cmd.method} failed: `,
-            message: errMessage,
-            recovery: classified.recovery,
+            message,
+            recovery:
+              agentSession.creationSessionId &&
+              classified.category === 'SESSION_LOST'
+                ? 'Call again with the same sessionId to re-attach to this browser, then snapshot before repeating the failed step.'
+                : classified.recovery,
           }),
-          { kind: 'transport', detail: errMessage },
+          { kind: 'transport', detail: message },
         );
       }
 
@@ -2491,9 +2504,13 @@ export const runAgentCommands = async (
             allowedDomains,
             userId,
             agentSession,
-            isRetry || vaultWriteSent,
+            isRetry || vaultWriteSent || !(openedThisCall || !results.length),
           );
-          if (!isRetry && !vaultWriteSent) {
+          if (
+            !isRetry &&
+            !vaultWriteSent &&
+            (openedThisCall || !results.length)
+          ) {
             interruptedBatch = describeInterrupted(results, cmd.method);
             return runCommands(true, agentSession.persona ?? retryPersona);
           }

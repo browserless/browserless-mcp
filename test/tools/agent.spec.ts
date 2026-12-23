@@ -6310,6 +6310,56 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
+  it('does not replay a reused browser batch after its socket drops mid-batch', async () => {
+    const calls: string[] = [];
+    const srv = await makeRespondingServer((method, _params, ws) => {
+      calls.push(method);
+      if (method === 'getCookies') ws.terminate();
+      return method === 'snapshot'
+        ? {
+            url: 'https://example.com/',
+            title: 'Example',
+            elements: [],
+            time: 1,
+          }
+        : {};
+    });
+    try {
+      const execute = getAgentExecute(srv.url);
+      const opened = (await execute(
+        { method: 'snapshot', keepSessionAlive: true },
+        ctx('no-replay-open'),
+      )) as { content: Array<{ text?: string }> };
+      const sessionId = /sessionId: (\S+)/.exec(
+        opened.content.map((item) => item.text ?? '').join('\n'),
+      )?.[1];
+      calls.length = 0;
+      let error: unknown;
+      try {
+        await execute(
+          {
+            commands: [{ method: 'snapshot' }, { method: 'getCookies' }],
+            sessionId,
+            keepSessionAlive: true,
+          },
+          ctx('no-replay-batch'),
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(String(error))
+        .to.include('Category: SESSION_LOST')
+        .and.include('snapshot completed and getCookies failed');
+      expect(calls, 'nothing replayed').to.deep.equal([
+        'snapshot',
+        'getCookies',
+      ]);
+      expect(srv.hits(), 'no replacement browser').to.equal(1);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('preserves a live session persona when recovering from a browser crash', async () => {
     let snapshots = 0;
     const srv = await makeRespondingServer((method) => {
@@ -7628,16 +7678,9 @@ describe('saved-login reminders through browserless_agent', () => {
         expect(
           (error as Error).message.includes(SAVED_LOGIN_REMINDER),
         ).to.equal(survivesWithPage);
-        expect(srv.hits()).to.equal(
-          [
-            'fatal',
-            'transport',
-            'retry survives',
-            'retry fails navigation',
-          ].includes(failure)
-            ? 2
-            : 1,
-        );
+        // The browser came from an earlier call and goto completed on it, so
+        // nothing is replayed on a replacement.
+        expect(srv.hits()).to.equal(1);
         if (!['fatal', 'transport'].includes(failure)) {
           expect(
             text(
