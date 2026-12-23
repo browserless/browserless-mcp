@@ -23,11 +23,12 @@ describe('connector event properties', () => {
   it('keeps only the documented fields and the website hostname', () => {
     const allowed = {
       tool: 'browserless_read_page',
-      success: true,
+      success: false,
       duration_ms: 3,
       analytics_version: 2,
       error_category: 'http_error',
       status_code: 403,
+      error_code: 'FORBIDDEN',
       error_reason: 'forbidden',
       error_source: 'api',
       client_name: 'app',
@@ -62,7 +63,6 @@ describe('connector event properties', () => {
         'session_reused',
         'session_age_ms',
         'error_message',
-        'error_code',
         'error_status_code',
         'error_status_origin',
         'failed_method',

@@ -174,12 +174,11 @@ export function registerSearchTool(
       return response;
     },
     analyticsProps: (params, result) => {
-      const errorCode = Object.hasOwn(
-        errorCodeCategories,
-        result.errorCode ?? '',
-      )
-        ? result.errorCode
-        : undefined;
+      const errorCode =
+        typeof result.errorCode === 'string' &&
+        Object.hasOwn(errorCodeCategories, result.errorCode)
+          ? result.errorCode
+          : undefined;
       const details = errorCode
         ? {
             ...failureDetails(undefined, {

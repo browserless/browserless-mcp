@@ -4,8 +4,11 @@ import type { PerformanceParams } from '../@types/types.js';
 
 export const PERFORMANCE_AUDIT_TTL_MS = 15 * 60 * 1000;
 const unavailable = () =>
-  new UserError(
-    'This performance audit is unavailable or expired. Run a new audit.',
+  Object.assign(
+    new UserError(
+      'This performance audit is unavailable or expired. Run a new audit.',
+    ),
+    { code: 'NOT_FOUND' },
   );
 type Audit = {
   owner: string;

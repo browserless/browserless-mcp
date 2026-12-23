@@ -16,6 +16,7 @@ export const CONNECTOR_EVENT_FIELDS: readonly string[] = Object.freeze([
   'analytics_version',
   'error_category',
   'status_code',
+  'error_code',
   'error_reason',
   'error_source',
   'client_name',

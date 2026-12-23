@@ -268,19 +268,21 @@ describe('browserless_search tool', () => {
     expect(props).not.to.have.property('error_code');
   });
 
-  it('ignores an errorCode outside the documented set', async () => {
-    const props = await searchEvent({
-      success: false,
-      totalResults: 0,
-      data: {},
-      errorCode: 'private-opaque-code',
+  for (const errorCode of ['private-opaque-code', ['upstream_unavailable']]) {
+    it(`ignores an undocumented or non-string errorCode: ${JSON.stringify(errorCode)}`, async () => {
+      const props = await searchEvent({
+        success: false,
+        totalResults: 0,
+        data: {},
+        errorCode,
+      });
+      expect(props).to.include({
+        error_reason: 'unknown',
+        error_message: 'Unclassified search failure.',
+        error_code: 'UNKNOWN',
+      });
     });
-    expect(props).to.include({
-      error_reason: 'unknown',
-      error_message: 'Unclassified search failure.',
-      error_code: 'UNKNOWN',
-    });
-  });
+  }
 
   it('returns web search results', async () => {
     fetchStub.resolves(
