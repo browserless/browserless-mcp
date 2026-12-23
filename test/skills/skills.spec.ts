@@ -156,6 +156,18 @@ describe('skills/registry', () => {
     expect(out).to.match(/--- END SKILL ---$/);
   });
 
+  it('directs cross-origin iframe text reads to screenshots', () => {
+    for (const compliant of [false, true]) {
+      const screenshots = renderSkill('screenshots', compliant);
+      expect(screenshots).not.to.include('never OCR');
+      expect(screenshots).to.include('Text only inside cross-origin iframe');
+      expect(screenshots).to.include('that is your answer');
+    }
+    const shadowDom = renderSkill('shadow-dom', false);
+    expect(shadowDom).to.include('shadow root or same-origin iframe');
+    expect(shadowDom).to.include('Cross-origin iframes return nothing here');
+  });
+
   it('renderSkills joins multiple', () => {
     const out = renderSkills(['shadow-dom', 'modals'], false);
     expect(out).to.include('SKILL: shadow-dom');
