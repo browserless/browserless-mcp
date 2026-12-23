@@ -94,13 +94,15 @@ async function withServer(
         res.end(
           JSON.stringify({ data: { mcpConnectorAnalytics: options.consent } }),
         );
-      } else if (new URL(req.url!, 'http://localhost').pathname === '/search') {
-        res.end(
-          JSON.stringify({ success: false, errorCode: 'upstream_unavailable' }),
-        );
       } else {
+        const path = new URL(req.url!, 'http://localhost').pathname;
         res.end(
-          JSON.stringify(options.api?.[req.url?.split('?')[0] ?? ''] ?? {}),
+          JSON.stringify(
+            options.api?.[path] ??
+              (path === '/search'
+                ? { success: false, errorCode: 'upstream_unavailable' }
+                : {}),
+          ),
         );
       }
     } catch (error) {
