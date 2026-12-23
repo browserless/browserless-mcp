@@ -4749,6 +4749,58 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  it('re-attaches a crashed creation browser opened without a sessionId', async () => {
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .resolves(new Response(JSON.stringify({ id: 'created-profile' })));
+    let crashed = false;
+    const srv = await makeRespondingServer((method) => {
+      if (method === 'getCookies' && !crashed) {
+        crashed = true;
+        return new AgentErrorFrame({
+          code: 'BROWSER_CRASHED',
+          message: 'crashed',
+        });
+      }
+      return {};
+    });
+    try {
+      const execute = getAgentExecute(srv.url);
+      const createProfile = { name: 'crash-profile' };
+      let error: unknown;
+      try {
+        await execute(
+          {
+            commands: [{ method: 'text' }, { method: 'getCookies' }],
+            createProfile,
+          },
+          mockContext,
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      const handle = /Call again with sessionId (s:\S+) to re-attach/.exec(
+        String(error),
+      )?.[1];
+      expect(handle, String(error)).to.be.a('string');
+      const profilePosts = () =>
+        fetchStub
+          .getCalls()
+          .filter((call) => String(call.args[0]).includes('/profile')).length;
+      const posts = profilePosts();
+
+      await execute(
+        { method: 'text', sessionId: handle, createProfile },
+        mockContext,
+      );
+      // Re-attached over a new socket, not a second profile-creation browser.
+      expect(srv.hits()).to.equal(2);
+      expect(profilePosts()).to.equal(posts);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('returns completed results when the browser closes during the download poll', async () => {
     const srv = await makeRespondingServer((method, _params, ws) => {
       if (method === 'getDownloads') ws.terminate();

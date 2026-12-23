@@ -173,8 +173,8 @@ const describeInterrupted = (
   (mayHaveRun
     ? `${failed} failed and may have taken effect; check the page before repeating it.`
     : `${failed} did not run.`);
-const REATTACH_RECOVERY =
-  'Call again with the same sessionId to re-attach to this browser, then snapshot before repeating the failed step.';
+const reattachRecovery = (sessionId: string) =>
+  `Call again with sessionId ${sessionId} to re-attach to this browser, then snapshot before repeating the failed step.`;
 const CAPTURE_BLOCKED_SUGGESTION = /^CaptureBlocked:/;
 const SECRET_SAFE_METHODS = new Set([
   'click',
@@ -2470,7 +2470,7 @@ export const runAgentCommands = async (
             recovery:
               agentSession.creationSessionId &&
               classified.category === 'SESSION_LOST'
-                ? REATTACH_RECOVERY
+                ? reattachRecovery(echoedSessionId ?? agentSession.handle)
                 : classified.recovery,
           }),
           { kind: 'transport', detail: message },
@@ -2636,7 +2636,7 @@ export const runAgentCommands = async (
             ? 'Use the captured download below instead of retrying navigation.'
             : (captureBlockedSuggestion ??
               (fatal && agentSession.creationSessionId
-                ? REATTACH_RECOVERY
+                ? reattachRecovery(echoedSessionId ?? agentSession.handle)
                 : basicTarget &&
                     classified.category === 'SELECTOR_MISS' &&
                     cmd.method !== 'waitForSelector'

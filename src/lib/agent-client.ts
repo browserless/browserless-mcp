@@ -2247,13 +2247,16 @@ export const destroySession = (
   // This call is reporting the loss itself, so the next one must not again.
   lossReported = false,
 ): void => {
-  const handle = attachSessionId
-    ? `attach:${attachSessionId}`
-    : sessionHandle(
-        mcpSessionId,
-        token,
-        normalizeSessionHandle(echoedSessionId),
-      );
+  // A first call without a sessionId keyed its browser under a generated handle.
+  const handle =
+    expectedSession?.handle ??
+    (attachSessionId
+      ? `attach:${attachSessionId}`
+      : sessionHandle(
+          mcpSessionId,
+          token,
+          normalizeSessionHandle(echoedSessionId),
+        ));
   const key = sessionCacheKey(handle, token, userId);
   const session = sessions.get(key);
   if (
