@@ -6000,6 +6000,53 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     }
   });
 
+  it('closes the replacement opened to report a lost browser on a one-shot call', async () => {
+    const srv = await makeRespondingServer(() => ({
+      url: 'https://example.com/',
+      title: 'Example',
+      elements: [],
+      time: 1,
+    }));
+    try {
+      const execute = getAgentExecute(srv.url);
+      const opened = (await execute(
+        { method: 'snapshot', keepSessionAlive: true },
+        ctx('lost-one-shot-open'),
+      )) as { content: Array<{ text?: string }> };
+      const sessionId = /sessionId: (\S+)/.exec(
+        opened.content.map((item) => item.text ?? '').join('\n'),
+      )?.[1];
+      const session = getActiveSessionByHandle(
+        sessionId!,
+        srv.url,
+        'test-token',
+      );
+      const closed = new Promise<void>((resolve) =>
+        session.ws.once('close', () => resolve()),
+      );
+      session.ws.terminate();
+      await closed;
+
+      let error: unknown;
+      try {
+        await execute(
+          { method: 'snapshot', sessionId, keepSessionAlive: false },
+          ctx('lost-one-shot-follow-up'),
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(String(error)).to.include('Category: SESSION_LOST');
+      expect(srv.hits()).to.equal(2);
+      for (let i = 0; srv.closedConnections() < 2 && i < 100; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(srv.closedConnections(), 'replacement closed').to.equal(2);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('preserves a live session persona when recovering from a browser crash', async () => {
     let snapshots = 0;
     const srv = await makeRespondingServer((method) => {

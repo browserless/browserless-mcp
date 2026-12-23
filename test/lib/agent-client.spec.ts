@@ -803,6 +803,43 @@ describe('agent-client reconnection telemetry', () => {
     }
   });
 
+  it('refuses to re-attach a lost creation browser under a different integration scope', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    sinon.stub(globalThis, 'fetch').callsFake(
+      async () =>
+        new Response(JSON.stringify({ id: 'creation-scoped' }), {
+          status: 200,
+        }),
+    );
+    const open = (allowedDomains: string[]) =>
+      getOrCreateSession(
+        'creation-scope',
+        server.url,
+        'tok',
+        undefined,
+        undefined,
+        { name: 'scoped-profile' },
+        undefined,
+        false,
+        undefined,
+        'creation-scope-handle',
+        'integration-1',
+        allowedDomains,
+      );
+    try {
+      const first = await open(['a.example']);
+      const closed = new Promise<void>((resolve) =>
+        first.ws.once('close', () => resolve()),
+      );
+      first.ws.terminate();
+      await closed;
+      await assert.rejects(open(['b.example']), PersonaConflictError);
+      expect(server.hits()).to.equal(1);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('reports a lost creation browser when re-attaching fails', async () => {
     const server = await makeRespondingServer(() => ({}));
     const gone = await makeRejectingServer(404, 'session not found');

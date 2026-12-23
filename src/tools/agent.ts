@@ -30,6 +30,7 @@ import {
   getOrCreateSession,
   send,
   closeSession,
+  closeSessionByHandle,
   destroySession,
   detectRepetition,
   isRetryableUpgradeError,
@@ -2040,6 +2041,9 @@ export const runAgentCommands = async (
     // A retry replays the whole batch, so only a browser from an earlier call
     // had state this call depended on.
     if (lostPredecessor && !(isRetry && openedThisCall)) {
+      // A one-shot call would leave this replacement holding a browser slot.
+      if (!keepAlive && !createProfile && !attachSessionId)
+        await closeSessionByHandle(agentSession.handle, token, userId);
       const lost = new SessionLostError(lostPredecessor.lastUrl);
       lastCategory = 'SESSION_LOST';
       lastFailure = failureDetails(lost, {

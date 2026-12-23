@@ -1803,6 +1803,13 @@ export const getOrCreateSession = async (
     lostSessions.delete(key);
     const session = lost.reattachable;
     if (session) {
+      assertSessionBinding(
+        session,
+        integrationId,
+        allowedDomains,
+        attachSessionId,
+        createProfile,
+      );
       try {
         sessions.set(key, session);
         await reattach(session);
