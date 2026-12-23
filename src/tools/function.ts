@@ -108,7 +108,7 @@ export const formatFunctionContent = (
           `exceeding the ${MAX_TEXT_RESPONSE_CHARS}-char (~${capTokens}-token) limit. ` +
           `Either filter/summarize inside your function, pass toDisk: true to save large text/JSON outside model context, or — for binary outputs such as ` +
           `image/jpeg, image/png, audio/mpeg or application/pdf — return the bytes directly ` +
-          `(for example return await page.screenshot({ type: "jpeg" })) instead of wrapping ` +
+          `(for example return await page.screenshot({ type: "png" })) instead of wrapping ` +
           `them in an object or a base64 string, so they come back as a proper content block.`,
       ),
       { code: 'RESPONSE_TOO_LARGE' },
@@ -138,7 +138,7 @@ export function registerFunctionTool(
       'Saving follows the returned delivery instructions and requires a verified client path. ' +
       '\n\nFor inline analysis:\n' +
       'What the function returns decides the response:\n' +
-      '  - Bytes (a Uint8Array), e.g. `return await page.screenshot({ type: "jpeg" })` or ' +
+      '  - Bytes (a Uint8Array), e.g. `return await page.screenshot({ type: "png" })` or ' +
       '`return await page.pdf()`: the file type is detected from the bytes. PNG/JPEG/WebP → ' +
       'vision content block (~1.5K tokens); MP3/WAV → audio content block; PDFs are attached ' +
       'with an HTTP link that works for one hour or a stdio file path that lasts up to 15 minutes, ' +
@@ -147,6 +147,9 @@ export function registerFunctionTool(
       '  - A string → text\n' +
       '  - Any other object or array → JSON text. A `{ data, type }` wrapper is NOT unwrapped, ' +
       'so wrapped bytes come back as a huge JSON text that fails the limit below\n' +
+      '\n' +
+      'For a JPEG screenshot pass `quality: 90` or higher: below 90 Chrome writes a JPEG ' +
+      'layout that some chat clients display covered in coloured stripes.\n' +
       '\n' +
       'Return the Uint8Array as-is: `Buffer` is not available inside the function, and a ' +
       'base64 string comes back as text, not an image.\n' +
