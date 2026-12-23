@@ -243,8 +243,13 @@ export function registerPerformanceTool(
               mcpBaseUrl: config.mcpBaseUrl,
               token,
               artifactDelivery,
-              // Lighthouse audits a public page; no saved login is possible.
-              link: fileLinkFor(config, viewOwner, false),
+              // The report holds page screenshots; a profile or a custom
+              // config (extraHeaders can carry a cookie) may be signed in.
+              link: fileLinkFor(
+                config,
+                viewOwner,
+                !!params.profile || params.config !== undefined,
+              ),
             })) +
             '\nFiles expire after 15 minutes or when the MCP session ends; save a copy if needed. ' +
             'Follow the delivery instructions above to download to disk first. ' +

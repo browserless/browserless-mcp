@@ -79,18 +79,30 @@ describe('Saved files after the MCP session ends', () => {
     });
   }
 
-  for (const tool of ['function', 'export'] as const) {
-    it(`${tool}: a saved login gets no link`, async () => {
+  for (const [tool, extra] of [
+    ['function', { profile: 'saved-login' }],
+    ['export', { profile: 'saved-login' }],
+    ['performance', { profile: 'saved-login' }],
+    [
+      'performance',
+      { config: { settings: { extraHeaders: { Cookie: 'a' } } } },
+    ],
+  ] as const) {
+    it(`${tool}: ${Object.keys(extra)[0]} gets no link`, async () => {
       const { client } = await fixture.connect('fixture-session-link', false);
-      fixture.reply('text/plain', Buffer.from('private output'));
+      fixture.reply(
+        tool === 'performance' ? 'application/json' : 'text/plain',
+        tool === 'performance' ? lighthouse : Buffer.from('private output'),
+      );
       const result = await client.callTool({
         name: `browserless_${tool}`,
         arguments: {
           ...(tool === 'function'
-            ? { code: 'export default async () => "x"' }
-            : { url: 'https://example.com' }),
-          toDisk: true,
-          profile: 'saved-login',
+            ? { code: 'export default async () => "x"', toDisk: true }
+            : tool === 'export'
+              ? { url: 'https://example.com', toDisk: true }
+              : { url: 'https://example.com' }),
+          ...extra,
         },
       });
       const text = JSON.stringify(result.content);

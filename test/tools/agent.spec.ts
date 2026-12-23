@@ -1569,6 +1569,30 @@ describe('describeReadyDownload file links', () => {
     expect(await fsReadFile(stored.path)).to.deep.equal(body);
   });
 
+  it('never serves page-scriptable types inline from the link', async () => {
+    for (const [mimeType, served] of [
+      ['text/html; charset=utf-8', 'application/octet-stream'],
+      ['image/svg+xml', 'application/octet-stream'],
+      ['application/xml', 'application/octet-stream'],
+      ['image/PNG', 'image/png'],
+      ['application/json', 'application/json'],
+    ]) {
+      const record = await storeDownload(
+        'file.bin',
+        mimeType,
+        Buffer.from('<script>1</script>'),
+        downloadOwner('link-token'),
+        'link-session',
+      );
+      const text = await describeReadyDownload(record, {
+        ...opts,
+        link: fileLinkFor(config, 'owner', false),
+      });
+      const capability = text.match(/\/mcp\/files\/(\S+)/)![1];
+      expect(fileLinks.get(capability)!.mimeType, mimeType).to.equal(served);
+    }
+  });
+
   it('keeps the single-use link without link settings or a public address', async () => {
     const record = await storeDownload(
       'report.json',

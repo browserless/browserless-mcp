@@ -101,6 +101,23 @@ export async function storePdf(
     : { kind: 'store-full', line: pdfStoreFull };
 }
 
+// Types a browser shows inline without running page script. Anything else
+// (HTML, SVG, XML) would run on this server's origin, so it is downloaded.
+const INLINE_SAFE_TYPES = new Set([
+  'application/pdf',
+  'application/json',
+  'application/zip',
+  'text/plain',
+  'text/csv',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'audio/mpeg',
+  'audio/wav',
+  'video/webm',
+]);
+
 /**
  * Store a file for a one-hour link that does not depend on the MCP session,
  * so clients that end the session after each call can still fetch it.
@@ -114,8 +131,12 @@ export async function fileLinkLine(
   if (!mediaOrigin(config)) return undefined;
   // The link store only accepts names that are safe as a path segment.
   const filename = file.filename.replace(/[^A-Za-z0-9._-]+/g, '_');
+  const mimeType = file.mimeType.split(';')[0].trim().toLowerCase();
   const stored = await fileLinks.put(owner, {
-    ...file,
+    body: file.body,
+    mimeType: INLINE_SAFE_TYPES.has(mimeType)
+      ? mimeType
+      : 'application/octet-stream',
     filename: /^\.*$/.test(filename) ? 'download' : filename,
   });
   return stored
