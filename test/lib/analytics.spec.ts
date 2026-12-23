@@ -3,6 +3,7 @@ import sinon from 'sinon';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { devNull } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
@@ -100,6 +101,8 @@ describe('AnalyticsHelper', () => {
     sinon.stub(process, 'env').value({
       AWS_CONTAINER_CREDENTIALS_FULL_URI: endpoint,
       AWS_EC2_METADATA_DISABLED: 'true',
+      AWS_CONFIG_FILE: devNull,
+      AWS_SHARED_CREDENTIALS_FILE: devNull,
     });
     const controller = new AbortController();
     const timeout = sinon.stub(AbortSignal, 'timeout');
