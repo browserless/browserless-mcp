@@ -1,6 +1,7 @@
 import { parseCsv } from './lib/utils.js';
 import type { McpConfig } from './@types/types.js';
 import { downloadsDir } from './lib/download-store.js';
+import { isValidOAuthRedirectPattern } from './lib/oauth-redirect-uri.js';
 import { delimiter, resolve } from 'node:path';
 
 export const DEFAULT_API_URL = 'https://production-sfo.browserless.io';
@@ -70,7 +71,13 @@ export function smartScrapeTimeout(
   return requested ?? config.smartScrapeTimeout ?? config.requestTimeout;
 }
 
-export function getConfig(): McpConfig & { uploadDirs: string[] } {
+export function getConfig(): McpConfig & {
+  uploadDirs: string[];
+  oauthRedirectPatternDiagnostics: {
+    effectivePatterns: string[];
+    invalidEntries: number[];
+  };
+} {
   const oauthRegisterRateLimitPerHour = Number(
     process.env.OAUTH_REGISTER_RATE_LIMIT_PER_HOUR ?? '300',
   );
@@ -83,6 +90,22 @@ export function getConfig(): McpConfig & { uploadDirs: string[] } {
     );
   }
   const complianceMode = parseComplianceMode(process.env.MCP_COMPLIANCE_MODE);
+  const oauthAllowedRedirectUriPatterns = [
+    ...DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS,
+  ];
+  const effectivePatterns = [...DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS];
+  const invalidEntries: number[] = [];
+  // Log positions among non-empty CSV entries, never the operator values.
+  parseCsv(process.env.OAUTH_ADDITIONAL_REDIRECT_URI_PATTERNS).forEach(
+    (pattern, index) => {
+      if (isValidOAuthRedirectPattern(pattern)) {
+        oauthAllowedRedirectUriPatterns.push(pattern);
+        effectivePatterns.push(`<additional entry #${index + 1}>`);
+      } else {
+        invalidEntries.push(index + 1);
+      }
+    },
+  );
   return {
     browserlessToken: process.env.BROWSERLESS_TOKEN,
     browserlessApiUrl: process.env.BROWSERLESS_API_URL ?? DEFAULT_API_URL,
@@ -122,9 +145,7 @@ export function getConfig(): McpConfig & { uploadDirs: string[] } {
     mcpBaseUrl: process.env.MCP_BASE_URL ?? 'https://mcp.browserless.io',
     publicBrowserlessUrl: process.env.BROWSERLESS_PUBLIC_URL || undefined,
     redisUrl: process.env.REDIS_URL || undefined,
-    oauthAllowedRedirectUriPatterns: [
-      ...DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS,
-      ...parseCsv(process.env.OAUTH_ADDITIONAL_REDIRECT_URI_PATTERNS),
-    ],
+    oauthAllowedRedirectUriPatterns,
+    oauthRedirectPatternDiagnostics: { effectivePatterns, invalidEntries },
   };
 }
