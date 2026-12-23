@@ -4574,6 +4574,26 @@ describe('browserless_agent one-shot sessions', () => {
     });
   }
 
+  it('returns completed results when the browser closes during the download poll', async () => {
+    const srv = await makeRespondingServer((method, _params, ws) => {
+      if (method === 'getDownloads') ws.terminate();
+      return {};
+    });
+    try {
+      const result = await getAgentExecute(srv.url)(
+        { method: 'text' },
+        mockContext,
+      );
+      const text = JSON.stringify(result);
+      expect(text).to.include(
+        'The browser closed before its downloads were collected; they are lost.',
+      );
+      expect(text).not.to.include('Retry getDownloads');
+    } finally {
+      await srv.close();
+    }
+  });
+
   for (const keepSessionAlive of [undefined, false, true]) {
     it(`preserves recovery after a failed download drain with keepSessionAlive=${keepSessionAlive}`, async () => {
       let failDrain = true;
@@ -6088,7 +6108,10 @@ describe('browserless_agent retry-guard (runCommands)', () => {
       }
       expect(String(error))
         .to.include('Category: SESSION_LOST')
-        .and.include('Last page: https://example.com/');
+        .and.include('Last page: https://example.com/')
+        .and.include(
+          'Before it was lost, snapshot failed and may have taken effect',
+        );
 
       expect(
         srv.hits(),

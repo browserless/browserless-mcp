@@ -399,11 +399,17 @@ export class ProfileNotFoundError extends UpgradeError {
  * replacement, so the caller learns its page state was lost before acting.
  */
 export class SessionLostError extends Error {
-  readonly code = 'SESSION_LOST';
-  constructor(readonly lastUrl?: string) {
+  constructor(
+    readonly lastUrl?: string,
+    // An attached browser belongs to its caller; this server cannot open another.
+    readonly attached = false,
+  ) {
     super(
-      'Browser session lost: the browser behind this sessionId closed and its page state ' +
-        '(cookies, logins, form input, open tabs) is gone. No command was run on a replacement browser.' +
+      (attached
+        ? 'Browser session lost: could not re-attach to the attached browser, so its page state ' +
+          'is unavailable. A new browser needs a new attach target.'
+        : 'Browser session lost: the browser behind this sessionId closed and its page state ' +
+          '(cookies, logins, form input, open tabs) is gone. No command was run on a replacement browser.') +
         (lastUrl ? ` Last page: ${lastUrl}` : ''),
     );
     this.name = 'SessionLostError';
@@ -545,7 +551,8 @@ const lostSessions = new Map<
 const knownKeys = new Map<string, true>();
 export type LostBrowser = { lastUrl?: string };
 // Loss carried by an in-flight creation, so callers that join it report it too.
-const pendingLoss = new Map<string, LostBrowser>();
+// `browser` is filled once known: a pending re-attach may still succeed.
+const pendingLoss = new Map<string, { browser?: LostBrowser }>();
 const remember = <T>(map: Map<string, T>, key: string, value: T) => {
   map.delete(key);
   map.set(key, value);
@@ -1750,8 +1757,12 @@ export const getOrCreateSession = async (
   // Another caller is already creating a session for this key — share it.
   const inFlight = pending.get(key);
   if (inFlight) {
-    const lost = pendingLoss.get(key);
-    const session = await inFlight;
+    const loss = pendingLoss.get(key);
+    const session = await inFlight.catch((err: unknown) => {
+      // Report rather than retry: a retry could replace another caller's launch.
+      if (loss?.browser) throw new SessionLostError(loss.browser.lastUrl);
+      throw err;
+    });
     assertSessionPolicy(session.compliant, compliant);
     assertSessionBinding(
       session,
@@ -1785,7 +1796,11 @@ export const getOrCreateSession = async (
         'Profile is fixed when a browser session opens. Close the session before changing it.',
       );
     }
-    onSession?.(true, Math.max(0, Date.now() - createdAt.get(session)!), lost);
+    onSession?.(
+      true,
+      Math.max(0, Date.now() - createdAt.get(session)!),
+      loss?.browser,
+    );
     return session;
   }
 
@@ -1802,41 +1817,41 @@ export const getOrCreateSession = async (
 
   // A server-minted handle this process never opened belonged to an earlier
   // process or another server, so its browser is gone as well.
-  let lostPredecessor: LostBrowser | undefined =
-    echoedSessionId?.startsWith('s:') && !knownKeys.has(key) ? {} : undefined;
+  const loss: { browser?: LostBrowser } = {
+    browser:
+      echoedSessionId?.startsWith('s:') && !knownKeys.has(key) ? {} : undefined,
+  };
   remember(knownKeys, key, true);
   const lost = lostSessions.get(key);
-  if (lost) {
-    const session = lost.reattachable;
-    // Checked before forgetting the record, so a refused call cannot turn the
-    // next matching call into a silent replacement.
-    if (session)
-      assertSessionBinding(
-        session,
-        integrationId,
-        allowedDomains,
-        attachSessionId,
-        createProfile,
-      );
-    lostSessions.delete(key);
-    if (session) {
+  const reattachable = lost?.reattachable;
+  // Checked before forgetting the record, so a refused call cannot turn the
+  // next matching call into a silent replacement.
+  if (reattachable)
+    assertSessionBinding(
+      reattachable,
+      integrationId,
+      allowedDomains,
+      attachSessionId,
+      createProfile,
+    );
+  lostSessions.delete(key);
+
+  // Registered in `pending` with any re-attach, so concurrent callers share one attempt.
+  const creation = (async (): Promise<ActiveSession> => {
+    if (reattachable) {
       try {
-        sessions.set(key, session);
+        sessions.set(key, reattachable);
         // Keep the idle sweep off it while the re-attach is pending.
-        session.lastUsedAt = Date.now();
-        await reattach(session);
-        onSession?.(false, 0);
-        return session;
+        reattachable.lastUsedAt = Date.now();
+        await reattach(reattachable);
+        return reattachable;
       } catch {
-        if (sessions.get(key) === session) sessions.delete(key);
+        if (sessions.get(key) === reattachable) sessions.delete(key);
         // The caller's own browser id is the one that just failed.
-        if (attachSessionId) throw new SessionLostError(lost.lastUrl);
+        if (attachSessionId) throw new SessionLostError(lost?.lastUrl, true);
       }
     }
-    lostPredecessor = { lastUrl: lost.lastUrl };
-  }
-
-  const creation = (async (): Promise<ActiveSession> => {
+    if (lost) loss.browser = { lastUrl: lost.lastUrl };
     // Three modes for the session to attach to:
     //  - attachSessionId: a session the caller already created (autologin
     //    runner did POST /profile itself) — attach by id, no POST here.
@@ -1941,15 +1956,15 @@ export const getOrCreateSession = async (
   })();
 
   pending.set(key, creation);
-  if (lostPredecessor) pendingLoss.set(key, lostPredecessor);
+  pendingLoss.set(key, loss);
   try {
     const session = await creation;
-    onSession?.(false, 0, lostPredecessor);
+    onSession?.(false, 0, loss.browser);
     return session;
   } catch (err) {
     // Nobody was told yet: the next attempt must still report the loss.
-    if (lostPredecessor)
-      remember(lostSessions, key, { lastUrl: lostPredecessor.lastUrl });
+    if (loss.browser)
+      remember(lostSessions, key, { lastUrl: loss.browser.lastUrl });
     throw err;
   } finally {
     // Clear the placeholder whether connect succeeded or threw, so a failed

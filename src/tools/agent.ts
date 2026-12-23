@@ -150,6 +150,20 @@ const snapshotStatsOf = (
   response_chars: response.length,
 });
 const FATAL_CODES = new Set(['BROWSER_CRASHED']);
+// Names what a lost browser ran, so the caller does not blindly redo a step
+// that already took effect.
+const describeInterrupted = (
+  completed: Array<{ method: string }>,
+  failed: string,
+  mayHaveRun = true,
+) =>
+  'Before it was lost, ' +
+  (completed.length
+    ? `${completed.map((c) => c.method).join(', ')} completed and `
+    : '') +
+  (mayHaveRun
+    ? `${failed} failed and may have taken effect; check the page before repeating it.`
+    : `${failed} did not run.`);
 const CAPTURE_BLOCKED_SUGGESTION = /^CaptureBlocked:/;
 const SECRET_SAFE_METHODS = new Set([
   'click',
@@ -1033,19 +1047,27 @@ export class AgentRunError extends UserError {
     return this.reason.classifyDetail ?? this.reason.detail;
   }
 
-  static fromSessionLost(error: SessionLostError): AgentRunError {
+  static fromSessionLost(
+    error: SessionLostError,
+    interrupted?: string,
+  ): AgentRunError {
     const { category, recovery } = classifyAgentError({
       err: error,
       cmd: { method: '', params: {} },
     });
+    const message = interrupted
+      ? `${error.message} ${interrupted}`
+      : error.message;
     return new AgentRunError(
       formatErrorMessage({
         category,
         prefix: '',
-        message: error.message,
-        recovery,
+        message,
+        recovery: error.attached
+          ? 'Open a new attached browser to continue.'
+          : recovery,
       }),
-      { kind: 'transport', detail: error.message },
+      { kind: 'transport', detail: message },
     );
   }
 
@@ -1713,13 +1735,15 @@ export const runAgentCommands = async (
     sessionLoss = lost;
   };
   let lastFailure: Record<string, unknown> | undefined;
-  const reportLost = (lost: SessionLostError): never => {
+  // What the lost browser ran in this call, so a retry's loss report can say so.
+  let interruptedBatch: string | undefined;
+  const lostRunError = (lost: SessionLostError): AgentRunError => {
     lastCategory = 'SESSION_LOST';
     lastFailure = failureDetails(lost, {
       category: 'SESSION_LOST',
       source: 'transport',
     });
-    throw AgentRunError.fromSessionLost(lost);
+    return AgentRunError.fromSessionLost(lost, interruptedBatch);
   };
   let snapshotStats: Record<string, number | boolean> | undefined;
   const validationFailure = failureDetails(undefined, {
@@ -1940,7 +1964,11 @@ export const runAgentCommands = async (
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
         throw new UserError(connErr.message);
-      if (connErr instanceof SessionLostError) reportLost(connErr);
+      if (connErr instanceof SessionLostError) {
+        const error = lostRunError(connErr);
+        sendAnalytics(false, connErr);
+        throw error;
+      }
       lastFailure = failureDetails(connErr, {
         source: connErr instanceof UpgradeError ? 'api' : 'unknown',
       });
@@ -2023,7 +2051,7 @@ export const runAgentCommands = async (
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
         throw new UserError(connErr.message);
-      if (connErr instanceof SessionLostError) reportLost(connErr);
+      if (connErr instanceof SessionLostError) throw lostRunError(connErr);
       // No retry when the server gave a definitive 4xx — re-attempting
       // with the same (bad token / wrong profile / unsupported params)
       // will just produce the same response and waste time.
@@ -2055,7 +2083,7 @@ export const runAgentCommands = async (
       // A one-shot call would leave this replacement holding a browser slot.
       if (!keepAlive && !createProfile && !attachSessionId)
         await closeSessionByHandle(agentSession.handle, token, userId);
-      reportLost(new SessionLostError(lostPredecessor.lastUrl));
+      throw lostRunError(new SessionLostError(lostPredecessor.lastUrl));
     }
     // A retry may preserve downloaded files, but not references into its old browser.
     for (const download of completedDownloads) delete download.pdfDocumentId;
@@ -2309,6 +2337,11 @@ export const runAgentCommands = async (
           log.warn(
             `agent: ${cmd.method} failed (first attempt, retrying once): ${escapeDiagnosticString(errMessage)}`,
           );
+          interruptedBatch = describeInterrupted(
+            results,
+            cmd.method,
+            !(sendErr instanceof SessionLostError),
+          );
           return runCommands(true, agentSession.persona ?? retryPersona);
         }
         const classified = classifyAgentError({
@@ -2371,6 +2404,7 @@ export const runAgentCommands = async (
             agentSession,
           );
           if (!isRetry && !vaultWriteSent) {
+            interruptedBatch = describeInterrupted(results, cmd.method);
             return runCommands(true, agentSession.persona ?? retryPersona);
           }
         }
@@ -2770,6 +2804,7 @@ export const runAgentCommands = async (
     // getDownloads. One-shot calls must not close over an unsuccessful drain.
     let autoDownloads: DownloadEntry[] = [];
     let downloadCollectionFailed = false;
+    let downloadsLost = false;
     if (
       options.extras &&
       !closedDuringBatch &&
@@ -2796,12 +2831,15 @@ export const runAgentCommands = async (
         if (retainedId) expirePdfResults(retainedId);
       } catch (pollErr) {
         // IDs and cursors pointed into the browser that just went away.
-        if (pollErr instanceof SessionLostError) {
+        if (
+          pollErr instanceof SessionLostError ||
+          agentSession.ws.readyState !== agentSession.ws.OPEN
+        ) {
           for (const download of completedDownloads)
             delete download.pdfDocumentId;
           expirePdfResults();
-        }
-        if (!keepAlive && !createProfile && !attachSessionId) {
+          downloadsLost = true;
+        } else if (!keepAlive && !createProfile && !attachSessionId) {
           throw new UserError(
             (deferredCommands.length
               ? 'The goto download started, but download collection failed. '
@@ -2814,9 +2852,10 @@ export const runAgentCommands = async (
               '\n\n' +
               sessionLine(agentSession, compliant),
           );
+        } else {
+          // Reusable sessions can surface downloads on a later call.
+          downloadCollectionFailed = true;
         }
-        // Reusable sessions can surface downloads on a later call.
-        downloadCollectionFailed = true;
       }
     }
     // Completed files are drained by each poll, so preserve earlier batch
@@ -2889,19 +2928,24 @@ export const runAgentCommands = async (
         : '',
       siteNotice,
       repeatWarning,
-      deferredCommands.length
-        ? `Deferred commands: ${deferredCommands.join(', ')}. ` +
-          'A navigation started a download, so the tab still shows the previous page. ' +
-          'The session remains open; do not repeat the navigation. ' +
-          (downloads.some((download) => download.pdfDocumentId)
-            ? 'Read it with the readPdf documentId shown under Downloads, then run any remaining commands and close the session.'
-            : downloads.some((download) => download.inProgress)
-              ? 'The download is still in progress: call getDownloads with this sessionId until it completes, then use the readPdf documentId shown under Downloads.'
-              : downloadCollectionFailed
-                ? 'Download collection failed: call getDownloads with this sessionId, then use the readPdf documentId shown under Downloads.'
-                : 'No readable PDF was captured (not a PDF, too large, or capture was blocked), so readPdf cannot read it. ' +
-                  'Do not poll or download it again; report this, then close the session.')
-        : '',
+      downloadsLost
+        ? 'The browser closed before its downloads were collected; they are lost.' +
+          (deferredCommands.length
+            ? ` Deferred commands did not run: ${deferredCommands.join(', ')}.`
+            : '')
+        : deferredCommands.length
+          ? `Deferred commands: ${deferredCommands.join(', ')}. ` +
+            'A navigation started a download, so the tab still shows the previous page. ' +
+            'The session remains open; do not repeat the navigation. ' +
+            (downloads.some((download) => download.pdfDocumentId)
+              ? 'Read it with the readPdf documentId shown under Downloads, then run any remaining commands and close the session.'
+              : downloads.some((download) => download.inProgress)
+                ? 'The download is still in progress: call getDownloads with this sessionId until it completes, then use the readPdf documentId shown under Downloads.'
+                : downloadCollectionFailed
+                  ? 'Download collection failed: call getDownloads with this sessionId, then use the readPdf documentId shown under Downloads.'
+                  : 'No readable PDF was captured (not a PDF, too large, or capture was blocked), so readPdf cannot read it. ' +
+                    'Do not poll or download it again; report this, then close the session.')
+          : '',
       downloadsPending &&
       !deferredCommands.length &&
       !keepAlive &&

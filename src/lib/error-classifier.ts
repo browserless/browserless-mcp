@@ -52,7 +52,7 @@ const NAVIGATION_RESULT_METHODS = new Set([
   'waitForNavigation',
 ]);
 
-const FATAL_SESSION_CODES = new Set(['BROWSER_CRASHED', 'SESSION_LOST']);
+const FATAL_SESSION_CODES = new Set(['BROWSER_CRASHED']);
 
 const NAVIGATION_FAIL_PATTERNS = [
   /net::ERR_/i,
@@ -68,7 +68,6 @@ const WS_LOSS_PATTERNS = [
   /WebSocket closed/i,
   /WebSocket connection failed/i,
   /Agent WebSocket connection failed/i,
-  /^Browser session lost:/,
 ];
 
 const TIMEOUT_PATTERNS = [/timed out/i, /\btimeout\b/i];
@@ -131,6 +130,11 @@ export const classifyAgentError = (input: ClassifyInput): ClassifiedError => {
   }
 
   if (code && FATAL_SESSION_CODES.has(code)) {
+    return { category: 'SESSION_LOST', code, recovery: RECOVERY.SESSION_LOST };
+  }
+
+  // Its message can end with a last-page URL that holds a status number.
+  if (/^Browser session lost:/.test(message)) {
     return { category: 'SESSION_LOST', code, recovery: RECOVERY.SESSION_LOST };
   }
 

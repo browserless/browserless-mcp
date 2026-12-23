@@ -829,6 +829,78 @@ describe('agent-client reconnection telemetry', () => {
     }
   });
 
+  it('reports the loss to a caller that joined a failed replacement launch', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const down = await makeRejectingServer(503, 'unavailable');
+    try {
+      const { session: first } = await openReporting(
+        'lost-joined-fails',
+        server.url,
+        'lost-joined-fails-handle',
+      );
+      first.lastUrl = 'https://shop.example/cart';
+      await loseBrowser(first);
+      const open = () =>
+        openReporting(
+          'lost-joined-fails',
+          down.url,
+          'lost-joined-fails-handle',
+        );
+      const [creator, joiner] = await Promise.allSettled([open(), open()]);
+      expect(creator.status).to.equal('rejected');
+      expect((creator as PromiseRejectedResult).reason).to.be.instanceOf(
+        UpgradeError,
+      );
+      expect((joiner as PromiseRejectedResult).reason).to.be.instanceOf(
+        SessionLostError,
+      );
+      // The creator was not told, so its next attempt still is.
+      const { lost } = await openReporting(
+        'lost-joined-fails',
+        server.url,
+        'lost-joined-fails-handle',
+      );
+      expect(lost).to.deep.equal({ lastUrl: 'https://shop.example/cart' });
+    } finally {
+      await server.close();
+      await down.close();
+    }
+  });
+
+  it('shares one failed re-attach and one replacement between concurrent callers', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const gone = await makeRejectingServer(404, 'session not found');
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .callsFake(
+        async () =>
+          new Response(
+            JSON.stringify({ id: `creation-${fetchStub.callCount}` }),
+            { status: 200 },
+          ),
+      );
+    const open = () =>
+      openReporting('creation-shared', server.url, 'creation-shared-handle', {
+        name: 'shared-profile',
+      });
+    try {
+      const { session: first } = await open();
+      first.lastUrl = 'https://login.example/';
+      (first as { attachApiUrl?: string }).attachApiUrl = gone.url;
+      await loseBrowser(first);
+      const [a, b] = await Promise.all([open(), open()]);
+      expect(a.session).to.equal(b.session);
+      expect(a.session).to.not.equal(first);
+      expect(gone.hits()).to.equal(1);
+      expect(fetchStub.callCount).to.equal(2);
+      expect(a.lost).to.deep.equal({ lastUrl: 'https://login.example/' });
+      expect(b.lost).to.deep.equal({ lastUrl: 'https://login.example/' });
+    } finally {
+      await server.close();
+      await gone.close();
+    }
+  });
+
   it('reports a lost attached browser instead of attaching to its id again', async () => {
     const server = await makeRespondingServer(() => ({}));
     const gone = await makeRejectingServer(404, 'session not found');
@@ -849,6 +921,7 @@ describe('agent-client reconnection telemetry', () => {
         open(),
         (err: unknown) =>
           err instanceof SessionLostError &&
+          err.attached &&
           err.lastUrl === 'https://login.example/',
       );
       expect(gone.hits()).to.equal(1);

@@ -213,9 +213,10 @@ describe('classifyAgentError', () => {
   });
 
   it('keeps a lost session lost when its last page URL holds a status', () => {
-    const lost = new SessionLostError('https://shop.example/orders/404');
+    // Send failures pass the message alone.
+    const { message } = new SessionLostError('https://shop.example/orders/404');
     expect(
-      classifyAgentError({ err: lost, cmd: cmd('click') }).category,
+      classifyAgentError({ err: { message }, cmd: cmd('click') }).category,
     ).to.equal('SESSION_LOST');
   });
 
