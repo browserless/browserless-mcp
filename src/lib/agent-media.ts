@@ -91,25 +91,68 @@ export async function storePdf(
     };
   }
   if (!mediaOrigin(config)) return { kind: 'no-address' };
-  const stored = await fileLinks.put(owner.viewOwner, {
+  const line = await fileLinkLine(config, owner.viewOwner, {
     mimeType: 'application/pdf',
     filename,
     body,
   });
-  if (!stored) return { kind: 'store-full', line: pdfStoreFull };
-  return {
-    kind: 'link',
-    line: `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`,
-  };
+  return line
+    ? { kind: 'link', line }
+    : { kind: 'store-full', line: pdfStoreFull };
+}
+
+// Types a browser shows inline without running page script. Anything else
+// (HTML, SVG, XML) would run on this server's origin, so it is downloaded.
+const INLINE_SAFE_TYPES = new Set([
+  'application/pdf',
+  'application/json',
+  'application/zip',
+  'text/plain',
+  'text/csv',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'audio/mpeg',
+  'audio/wav',
+  'video/webm',
+]);
+
+/**
+ * Store a file for a one-hour link that does not depend on the MCP session,
+ * so clients that end the session after each call can still fetch it.
+ * Undefined when the server has no public address or the store is full.
+ */
+export const FILE_LINK_PREFIX = 'Open or save it here';
+
+export async function fileLinkLine(
+  config: Pick<McpConfig, 'transport' | 'mcpBaseUrl' | 'complianceMode'>,
+  owner: string,
+  file: { mimeType: string; filename: string; body: Buffer },
+): Promise<string | undefined> {
+  if (!mediaOrigin(config)) return undefined;
+  // The link store only accepts names that are safe as a path segment.
+  const filename = file.filename.replace(/[^A-Za-z0-9._-]+/g, '_');
+  const mimeType = file.mimeType.split(';')[0].trim().toLowerCase();
+  const stored = await fileLinks.put(owner, {
+    body: file.body,
+    mimeType: INLINE_SAFE_TYPES.has(mimeType)
+      ? mimeType
+      : 'application/octet-stream',
+    filename: /^\.*$/.test(filename) ? 'download' : filename,
+  });
+  return stored
+    ? `${FILE_LINK_PREFIX} (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`
+    : undefined;
 }
 
 export async function inlinePdfLine(
   config: PdfLinkConfig,
   owner: FileOwner,
-  pdf: { filename: string; data: string; profile?: string },
+  pdf: { filename: string; data: string; signedIn?: boolean },
 ): Promise<string> {
-  if (pdf.profile)
-    return 'This PDF is only attached to this reply. It was made with a saved login, so no link was created.';
+  if (pdf.signedIn)
+    return 'This PDF is only attached to this reply. It may show signed-in content, so no link was created.';
   try {
     const body = Buffer.from(pdf.data, 'base64');
     if (body.length > FILE_TRANSFER_MAX_BYTES)

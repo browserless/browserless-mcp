@@ -78,7 +78,7 @@ describe('MCP Server Integration', () => {
         transportType: 'httpStream',
         httpStream: { port, host: '127.0.0.1' },
       });
-      const recipe = describeReadyDownload(record, {
+      const recipe = await describeReadyDownload(record, {
         transport: 'httpStream',
         mcpBaseUrl: `http://127.0.0.1:${port}`,
       });

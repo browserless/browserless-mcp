@@ -123,6 +123,7 @@ export async function startHumanHandoff(
   const key = [...sessions].find(([, active]) => active === session)?.[0];
   if (!key) throw new Error('The existing browser session is unavailable.');
   humanHandoffs.set(session, generation);
+  session.signedIn = true;
   const handoff: HumanHandoff = {
     key,
     session,
@@ -496,6 +497,21 @@ const retainedBindings = new Map<
   { profile?: string; compliant: boolean }
 >();
 
+/** Flag every agent browser of this caller; a live URL names a browser, not a session. */
+export const markCallerSessionsSignedIn = (
+  apiUrl: string,
+  token: string,
+  userId?: string,
+): void => {
+  for (const session of sessions.values())
+    if (
+      session.apiUrl === apiUrl &&
+      session.token === token &&
+      session.userId === userId
+    )
+      session.signedIn = true;
+};
+
 /** Resolve only the already-open handled browser; never reconnect or adopt. */
 export const getActiveSessionByHandle = (
   handle: string,
@@ -550,6 +566,9 @@ const lostSessions = new Map<
 // belonged to an earlier process or another server, so its browser is gone too.
 const knownKeys = new Map<string, true>();
 export type LostBrowser = { lastUrl?: string };
+// Bumped by each explicit close, so a recovery that fails after one does not
+// bring back the record that close cleared.
+const closeGenerations = new Map<string, number>();
 // Loss carried by an in-flight creation, so callers that join it report it too.
 // `browser` is filled once known: a pending re-attach may still succeed.
 const pendingLoss = new Map<string, { browser?: LostBrowser }>();
@@ -1835,6 +1854,7 @@ export const getOrCreateSession = async (
       createProfile,
     );
   lostSessions.delete(key);
+  const closeGeneration = closeGenerations.get(key);
 
   // Registered in `pending` with any re-attach, so concurrent callers share one attempt.
   const creation = (async (): Promise<ActiveSession> => {
@@ -1913,6 +1933,13 @@ export const getOrCreateSession = async (
       skillState: createSkillState(),
       repeatState: createRepeatState(),
       secretVisible: false,
+      signedIn: !!(
+        effectiveProfile ||
+        createProfile ||
+        handle.startsWith('attach:') ||
+        integrationId ||
+        source === 'autologin'
+      ),
       lastUsedAt: Date.now(),
     };
     createdAt.set(session, Date.now());
@@ -1967,7 +1994,8 @@ export const getOrCreateSession = async (
     // same binding, or is still told of the loss.
     const record =
       lost ?? (loss.browser ? { lastUrl: loss.browser.lastUrl } : undefined);
-    if (record) remember(lostSessions, key, record);
+    if (record && closeGenerations.get(key) === closeGeneration)
+      remember(lostSessions, key, record);
     throw err;
   } finally {
     // Clear the placeholder whether connect succeeded or threw, so a failed
@@ -2139,6 +2167,7 @@ const closeSessionByKey = (
     retainedProxies.delete(key);
     retainedBindings.delete(key);
     lostSessions.delete(key);
+    remember(closeGenerations, key, (closeGenerations.get(key) ?? 0) + 1);
   };
   if (handoff?.close) {
     return (handoff.closing ??= handoff

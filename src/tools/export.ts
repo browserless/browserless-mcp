@@ -6,7 +6,7 @@ import { profileField } from './schemas.js';
 import { isCompliant, COMPLIANT_EXPORT_DESCRIPTION } from './compliance.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { downloadExtension } from '../lib/download-store.js';
-import { formatDownloads } from './agent.js';
+import { fileLinkFor, formatDownloads } from './agent.js';
 import type {
   ExportParams,
   GenericApiResult,
@@ -172,7 +172,7 @@ export function registerExportTool(
     format: async (
       response,
       params,
-      { token, sessionId, artifactDelivery },
+      { token, sessionId, artifactDelivery, viewOwner },
     ) => {
       if (!response.ok) {
         throw new UserError(
@@ -210,6 +210,7 @@ export function registerExportTool(
             token,
             sessionId,
             artifactDelivery,
+            link: fileLinkFor(config, viewOwner, !!params.profile),
           },
         );
       }

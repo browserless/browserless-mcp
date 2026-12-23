@@ -385,7 +385,7 @@ describe('browserless_function tool', () => {
     it('saves matching bytes over stdio and does not save a saved-profile PDF', async () => {
       const privateResult = await call({}, { profile: 'signed-in' });
       expect(privateResult.text).to.match(
-        /made with a saved login, so no link was created\.$/,
+        /may show signed-in content, so no link was created\.$/,
       );
       expect(await readdir(downloads)).to.deep.equal([]);
       const publicResult = await call({});

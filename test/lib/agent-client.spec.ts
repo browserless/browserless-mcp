@@ -14,6 +14,7 @@ import {
   detectRepetition,
   getActiveSessionByHandle,
   getOrCreateSession,
+  markCallerSessionsSignedIn,
   getSessionKey,
   isRetryableUpgradeError,
   PersonaConflictError,
@@ -897,6 +898,42 @@ describe('agent-client reconnection telemetry', () => {
       expect(fetchStub.callCount).to.equal(2);
       expect(a.lost).to.deep.equal({ lastUrl: 'https://login.example/' });
       expect(b.lost).to.deep.equal({ lastUrl: 'https://login.example/' });
+    } finally {
+      await server.close();
+      await gone.close();
+    }
+  });
+
+  it('does not bring back a lost record cleared by a close during recovery', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const gone = await makeRejectingServer(404, 'session not found');
+    try {
+      const open = () =>
+        openReporting(
+          'attached-closed',
+          server.url,
+          'ignored',
+          undefined,
+          'attached-closed-id',
+        );
+      const { session: first } = await open();
+      (first as { attachApiUrl?: string }).attachApiUrl = gone.url;
+      await loseBrowser(first);
+      const recovering = open();
+      await closeSession(
+        'attached-closed',
+        'tok',
+        undefined,
+        undefined,
+        undefined,
+        'attached-closed-id',
+      );
+      await assert.rejects(recovering, SessionLostError);
+      // The close wins: the next call attaches afresh, not via the old record.
+      const next = await open();
+      expect(next.session).to.not.equal(first);
+      expect(next.lost).to.equal(undefined);
+      expect(gone.hits()).to.equal(1);
     } finally {
       await server.close();
       await gone.close();
@@ -4582,4 +4619,80 @@ describe('agent-client createProfile attach routing', () => {
       expect(creationAttachBase(connect, apiUrl)).to.equal(expected);
     });
   }
+});
+
+describe('agent-client sign-in flag', () => {
+  const open = (
+    url: string,
+    args: {
+      profile?: string;
+      attach?: string;
+      source?: string;
+      integrationId?: string;
+    } = {},
+  ) =>
+    getOrCreateSession(
+      'signed-in-flag',
+      url,
+      'flag-token',
+      undefined,
+      args.profile,
+      undefined,
+      args.attach,
+      false,
+      args.source,
+      args.attach ? `attach:${args.attach}` : undefined,
+      args.integrationId,
+    );
+
+  it('marks only browsers that may hold a sign-in', async () => {
+    const server = await makeAcceptingServer();
+    try {
+      expect((await open(server.url)).signedIn).to.equal(false);
+      expect(
+        (await open(server.url, { source: 'mcp_client' })).signedIn,
+      ).to.equal(false);
+      for (const args of [
+        { profile: 'saved-login' },
+        { attach: 'existing-browser' },
+        { source: 'autologin' },
+        { integrationId: 'vault' },
+      ])
+        expect((await open(server.url, args)).signedIn, JSON.stringify(args)).to
+          .be.true;
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("flags only the caller's browsers when a live URL is handed out", async () => {
+    const server = await makeAcceptingServer();
+    try {
+      const mine = await open(server.url);
+      const other = await getOrCreateSession(
+        'signed-in-flag-other',
+        server.url,
+        'other-token',
+      );
+      markCallerSessionsSignedIn(server.url, 'flag-token');
+      expect(mine.signedIn).to.equal(true);
+      expect(other.signedIn).to.equal(false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps the flag after a human handoff is released', async () => {
+    const server = await makeRespondingServer(() => ({ ok: true }));
+    const session = await open(server.url);
+    try {
+      expect(session.signedIn).to.equal(false);
+      await startHumanHandoff(session, { timeout: 60_000 }, 'flag');
+      releaseHumanHandoff(session, 'flag');
+      expect(session.signedIn).to.equal(true);
+    } finally {
+      releaseHumanHandoff(session);
+      await server.close();
+    }
+  });
 });
