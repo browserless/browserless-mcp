@@ -32,7 +32,7 @@ Just trigger the download in the agent — navigate to the file URL, or click a 
 
 **Remote legacy delivery:** the artifact includes authenticated HTTP save instructions. Follow them only where the client permits local authentication. The URL itself never authorizes access.
 
-Both authenticated hosted routes authenticate the owner and share single-use consumption. The handle can be reused with `uploadFile` before consumption. Retrieval, the 15-minute deadline or session cleanup invalidates it, whichever comes first. A failure after consumption does not authorize re-running browser actions or generating the artifact again automatically.
+The native and legacy routes authenticate the owner and share single-use consumption. The handle can be reused with `uploadFile` before consumption. Retrieval, the 15-minute deadline or session cleanup invalidates it, whichever comes first. A failure after consumption does not authorize re-running browser actions or generating the artifact again automatically.
 
 ## Uploading
 
