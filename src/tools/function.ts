@@ -141,7 +141,7 @@ export function registerFunctionTool(
       '  - Bytes (a Uint8Array), e.g. `return await page.screenshot({ type: "jpeg" })` or ' +
       '`return await page.pdf()`: the file type is detected from the bytes. PNG/JPEG/WebP → ' +
       'vision content block (~1.5K tokens); MP3/WAV → audio content block; PDFs are attached ' +
-      'with a link that works for one hour (a saved file path when the server runs on your own machine), ' +
+      'with an HTTP link that works for one hour or a stdio file path that lasts up to 15 minutes, ' +
       'unless you use a saved `profile`. Other files are attached without a link. ' +
       'To turn a public page into a PDF, use browserless_pdf.\n' +
       '  - A string → text\n' +

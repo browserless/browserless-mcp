@@ -329,7 +329,7 @@ export function registerSmartScraperTool(
       'Optional wait, scroll and HTML-capture actions run before capture. ' +
       'Handles JavaScript-heavy pages and anti-bot measures automatically. ' +
       'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, action captures, page metadata, saved attachments, and links. ' +
-      'With toDisk=false, a requested PDF is attached. Unless you use a saved profile, a link that works for one hour appears at the top of the first source text block after any screenshot. ' +
+      'With toDisk=false, a requested PDF is attached. Unless you use a saved profile, an HTTP link that works for one hour or a stdio file path that lasts up to 15 minutes appears at the top of the first source text block after any screenshot. ' +
       'Requesting only "screenshot" omits page text: it returns the image and page metadata, or page metadata and a download reference when attachments are saved (toDisk). ' +
       (mediaOrigin(config)
         ? 'When the client renders MCP Apps widgets, an inline screenshot is followed by a viewRef; call browserless_show with it so the screenshot appears in the conversation (some clients fold tool output away). ' +
