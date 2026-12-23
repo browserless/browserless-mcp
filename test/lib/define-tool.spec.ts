@@ -66,6 +66,7 @@ const mockContext = {
   session: undefined,
   sessionId: undefined,
   client: { version: undefined },
+  supportsFormElicitation: false,
 };
 
 type Def = Parameters<typeof defineTool<{ url?: string }, unknown>>[3];

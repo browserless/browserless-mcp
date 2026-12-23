@@ -1,5 +1,11 @@
 import { FastMCP, UserError } from 'fastmcp';
-import type { Content, ContentResult, ToolParameters } from 'fastmcp';
+import type {
+  Content,
+  ContentResult,
+  Context,
+  FastMCPSessionAuth,
+  ToolParameters,
+} from 'fastmcp';
 import {
   getUiCapability,
   RESOURCE_MIME_TYPE,
@@ -119,6 +125,8 @@ export interface ToolRunContext<P> {
   viewOwner: string;
   /** Cancellation of the current MCP tool request. */
   signal?: AbortSignal;
+  /** Available only when the initialized client supports form elicitation. */
+  elicit?: Context<Record<string, unknown>>['elicit'];
   /**
    * Pre-created browser session id to attach to (from the `x-browserless-session-id`
    * header). When set, the agent tool attaches to it instead of opening its own.
@@ -279,7 +287,19 @@ export function defineTool<P, R>(
     ...(def._meta ? { _meta: def._meta } : {}),
     execute: async (
       args,
-      { reportProgress, session, sessionId, log, client: mcpClient, signal },
+      {
+        reportProgress,
+        session,
+        sessionId,
+        log,
+        client: mcpClient,
+        signal,
+        elicit,
+        supportsFormElicitation,
+      }: Context<FastMCPSessionAuth> & {
+        /** Supplied by scripts/patch-fastmcp.mjs. */
+        supportsFormElicitation?: boolean;
+      },
     ) => {
       // Inbound activity refreshes the idle clock so the reaper never closes a
       // live session between tool calls (see session-reaper.ts).
@@ -433,6 +453,14 @@ export function defineTool<P, R>(
         );
         def.validateUrl?.(params);
         validating = false;
+        if (
+          def.name === FEEDBACK_TOOL_NAME &&
+          supportsFormElicitation === undefined
+        ) {
+          throw new UserError(
+            'Feedback was not sent because client confirmation support could not be determined.',
+          );
+        }
 
         await reportProgress({ progress: 0, total: 100 });
 
@@ -467,6 +495,7 @@ export function defineTool<P, R>(
             uiEnabled,
             viewOwner,
             signal,
+            elicit: supportsFormElicitation ? elicit : undefined,
             attachSessionId: s?.attachSessionId,
             userId: s?.userId,
             userRole: s?.userRole,

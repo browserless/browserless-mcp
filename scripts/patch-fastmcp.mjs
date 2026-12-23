@@ -96,6 +96,15 @@ patch({
   to: 'this.#capabilities.tools = globalThis.__browserlessMcpStaticTools ? {} : { listChanged: true };',
 });
 
+// Tool calls over stdio can run before FastMCP lists the connected session.
+patch({
+  name: 'tool call form elicitation capability',
+  dist: dirname(fastmcpEntry),
+  files: /\.(cjs|js)$/,
+  from: 'elicit: this.#createElicit(extra.requestId),',
+  to: 'elicit: this.#createElicit(extra.requestId),\n              supportsFormElicitation: Boolean(this.#server.getClientCapabilities()?.elicitation?.form),',
+});
+
 patch({
   name: 'session auth accessor',
   dist: dirname(fastmcpEntry),
@@ -131,8 +140,8 @@ patch({
   dist: dirname(fastmcpEntry),
   files: toolListFiles,
   required: false,
-  from: '        let args = void 0;',
-  to: '        const argumentError = await tool.checkRawArguments?.(request.params.arguments ?? {}, this.#auth);\n        if (argumentError) return { content: [{ type: "text", text: argumentError }], isError: true };\n        let args = void 0;',
+  from: '        let args = request.params.arguments ?? {};',
+  to: '        const argumentError = await tool.checkRawArguments?.(request.params.arguments ?? {}, this.#auth);\n        if (argumentError) return { content: [{ type: "text", text: argumentError }], isError: true };\n        let args = request.params.arguments ?? {};',
 });
 
 // FastMCP does not expose mcp-proxy's option to disable the legacy transport.

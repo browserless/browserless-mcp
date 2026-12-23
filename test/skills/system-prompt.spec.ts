@@ -9,6 +9,31 @@ import {
   serverInstructions,
 } from '../../src/skills/system-prompt.js';
 
+it('documents liveURL tab selection and handoff in both prompt variants', () => {
+  for (const prompt of [AGENT_SYSTEM_PROMPT, COMPLIANT_AGENT_SYSTEM_PROMPT]) {
+    const bullet = prompt
+      .split('\n')
+      .find((line) => line.startsWith('- **liveURL**'));
+    for (const text of [
+      '{ targetId?, mode?, timeout?, instructions? }',
+      'streams the active tab',
+      'pass targetId from getTabs to stream another without switching',
+      'five minutes',
+      'remaining browser time',
+      'what to do and when to click Done',
+      'generic instructions',
+      'an empty string disables the card and Done button',
+      'does not extend the browser deadline',
+    ]) {
+      expect(bullet).to.include(text);
+    }
+    expect(prompt).to.include('tab stays on one tab (default with targetId)');
+    expect(prompt).to.include(
+      'follow follows new tabs (default without targetId)',
+    );
+  }
+});
+
 describe('profile import discovery', () => {
   it('provides bounded full-only initialization instructions', () => {
     const text = serverInstructions(false)!;
