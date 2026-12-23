@@ -6,7 +6,7 @@ import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
 import { profileField } from './schemas.js';
 import { ResponseCache } from '../lib/cache.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
-import { formatDownloads } from './agent.js';
+import { fileLinkFor, formatDownloads } from './agent.js';
 import { untrustedContent } from '../lib/agent-format.js';
 import {
   inlinePdfLine,
@@ -90,7 +90,7 @@ export const SmartScraperParamsSchema = z
       .optional()
       .default(['markdown'])
       .describe(
-        'Output formats to include: "markdown", "html", "rawText", "screenshot", "pdf", "links", "json", "summary". PDFs are saved outside the conversation and returned as a local path (stdio) or a single-use download URL (HTTP). rawText is DOM text with script, style, and noscript elements removed and whitespace collapsed, or extracted text for PDF targets. Defaults to ["markdown"]. "json" returns data extracted by an AI model per jsonOptions; "summary" returns a short AI-written summary. Both read the page\'s markdown, don\'t force a browser, and add AI extraction units on top of the scrape, priced on model tokens: 1 unit per 6,400 input tokens plus 1 unit per 800 output tokens, rounded up per request. Most requests add 1-6 units; long pages, or "json" and "summary" together (each reads the page), can add 10 or more. The result\'s Units line shows the exact charge when the API reports it.',
+        'Output formats to include: "markdown", "html", "rawText", "screenshot", "pdf", "links", "json", "summary". PDFs are saved outside the conversation and returned as a local path (stdio) or a download link (HTTP). rawText is DOM text with script, style, and noscript elements removed and whitespace collapsed, or extracted text for PDF targets. Defaults to ["markdown"]. "json" returns data extracted by an AI model per jsonOptions; "summary" returns a short AI-written summary. Both read the page\'s markdown, don\'t force a browser, and add AI extraction units on top of the scrape, priced on model tokens: 1 unit per 6,400 input tokens plus 1 unit per 800 output tokens, rounded up per request. Most requests add 1-6 units; long pages, or "json" and "summary" together (each reads the page), can add 10 or more. The result\'s Units line shows the exact charge when the API reports it.',
       ),
     jsonOptions: z
       .object({
@@ -594,6 +594,7 @@ export function registerSmartScraperTool(
               token,
               sessionId,
               artifactDelivery,
+              link: fileLinkFor(config, viewOwner, !!params.profile),
             },
           )),
         );

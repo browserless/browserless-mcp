@@ -4237,3 +4237,62 @@ describe('agent-client createProfile attach routing', () => {
     });
   }
 });
+
+describe('agent-client sign-in flag', () => {
+  const open = (
+    url: string,
+    args: {
+      profile?: string;
+      attach?: string;
+      source?: string;
+      integrationId?: string;
+    } = {},
+  ) =>
+    getOrCreateSession(
+      'signed-in-flag',
+      url,
+      'flag-token',
+      undefined,
+      args.profile,
+      undefined,
+      args.attach,
+      false,
+      args.source,
+      args.attach ? `attach:${args.attach}` : undefined,
+      args.integrationId,
+    );
+
+  it('marks only browsers that may hold a sign-in', async () => {
+    const server = await makeAcceptingServer();
+    try {
+      expect((await open(server.url)).signedIn).to.equal(false);
+      expect(
+        (await open(server.url, { source: 'mcp_client' })).signedIn,
+      ).to.equal(false);
+      for (const args of [
+        { profile: 'saved-login' },
+        { attach: 'existing-browser' },
+        { source: 'autologin' },
+        { integrationId: 'vault' },
+      ])
+        expect((await open(server.url, args)).signedIn, JSON.stringify(args)).to
+          .be.true;
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps the flag after a human handoff is released', async () => {
+    const server = await makeRespondingServer(() => ({ ok: true }));
+    const session = await open(server.url);
+    try {
+      expect(session.signedIn).to.equal(false);
+      await startHumanHandoff(session, { timeout: 60_000 }, 'flag');
+      releaseHumanHandoff(session, 'flag');
+      expect(session.signedIn).to.equal(true);
+    } finally {
+      releaseHumanHandoff(session);
+      await server.close();
+    }
+  });
+});

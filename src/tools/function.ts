@@ -6,7 +6,7 @@ import { profileField } from './schemas.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { downloadExtension } from '../lib/download-store.js';
 import { inlinePdfLine } from '../lib/agent-media.js';
-import { formatDownloads } from './agent.js';
+import { fileLinkFor, formatDownloads } from './agent.js';
 import type {
   FunctionParams,
   GenericApiResult,
@@ -222,6 +222,7 @@ export function registerFunctionTool(
             token,
             sessionId,
             artifactDelivery,
+            link: fileLinkFor(config, viewOwner, !!params.profile),
           },
         );
       }

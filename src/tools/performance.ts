@@ -19,7 +19,7 @@ import {
 } from './compliance.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { downloadOwner, storeDownload } from '../lib/download-store.js';
-import { describeReadyDownload } from './agent.js';
+import { describeReadyDownload, fileLinkFor } from './agent.js';
 import {
   PERFORMANCE_URI,
   LighthouseCategorySchema,
@@ -161,7 +161,7 @@ export function registerPerformanceTool(
     format: async (
       response,
       params,
-      { token, sessionId, uiEnabled, artifactDelivery },
+      { token, sessionId, uiEnabled, artifactDelivery, viewOwner },
     ) => {
       const blocks: Content[] = [];
       const data = response.data ?? {};
@@ -238,12 +238,14 @@ export function registerPerformanceTool(
           type: 'text' as const,
           text:
             'Full Lighthouse report saved outside the conversation:\n' +
-            describeReadyDownload(record, {
+            (await describeReadyDownload(record, {
               transport: config.transport,
               mcpBaseUrl: config.mcpBaseUrl,
               token,
               artifactDelivery,
-            }) +
+              // Lighthouse audits a public page; no saved login is possible.
+              link: fileLinkFor(config, viewOwner, false),
+            })) +
             '\nFiles expire after 15 minutes or when the MCP session ends; save a copy if needed. ' +
             'Follow the delivery instructions above to download to disk first. ' +
             'Inspect only the fields needed for your task with jq, for example:\n' +

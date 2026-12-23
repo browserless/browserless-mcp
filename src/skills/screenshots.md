@@ -42,7 +42,7 @@ now, add **`toDisk: true`**:
 ```
 
 You will **not** see the image. The response gives a reusable handle — a local
-path (stdio) or a single-use GET URL (HTTP) — exactly like a download. Hand the
+path (stdio) or a download link (HTTP) — exactly like a download. Hand the
 path/URL to the user.
 <!-- compliant-omit -->
 

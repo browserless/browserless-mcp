@@ -1289,7 +1289,8 @@ describe('browserless_smartscraper tool', () => {
         ...mockConfig,
         transport,
         cacheTtlMs: 10000,
-        mcpBaseUrl: 'https://mcp.example.com',
+        // No public https address, so saved files fall back to /download.
+        mcpBaseUrl: 'http://mcp.example.com',
       };
       const spy = sinon.spy(server, 'addTool');
       registerSmartScraperTool(server, config);

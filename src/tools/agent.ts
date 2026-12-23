@@ -1,7 +1,7 @@
 import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
@@ -9,7 +9,11 @@ import {
   diagnosticString,
   escapeDiagnosticString,
 } from '../lib/diagnostic-string.js';
-import { mediaOrigin, prepareAgentMedia } from '../lib/agent-media.js';
+import {
+  fileLinkLine,
+  mediaOrigin,
+  prepareAgentMedia,
+} from '../lib/agent-media.js';
 import {
   assertAllowedUploadPath,
   InvalidUploadPathError,
@@ -540,15 +544,27 @@ type FormatOpts = {
   compliant?: boolean;
   artifactDelivery?: ArtifactDelivery;
   onUsableDownload?: () => void;
+  // Set only when the file may get a link that works without the API token.
+  link?: FileLink;
 };
 
+export type FileLink = { owner: string; complianceMode?: boolean };
+
+/** Link settings for files that cannot come from a signed-in browser. */
+export const fileLinkFor = (
+  config: Pick<McpConfig, 'complianceMode'>,
+  owner: string,
+  signedIn: boolean,
+): FileLink | undefined =>
+  signedIn ? undefined : { owner, complianceMode: config.complianceMode };
+
 // stdio: file is already on the local disk → return its path (reuse as
-// uploadFile { path }). http: return a single-use GET URL + handle; base64
-// never enters context, and fetching consumes the file.
-export const describeReadyDownload = (
+// uploadFile { path }). http: a one-hour link when allowed, else a single-use
+// GET URL tied to the MCP session; base64 never enters context.
+export const describeReadyDownload = async (
   record: StoredDownload,
   opts: FormatOpts,
-): string => {
+): Promise<string> => {
   if (opts.transport === 'stdio') {
     return (
       `${record.path} (${record.mimeType}, ${record.size} bytes) — ` +
@@ -570,6 +586,26 @@ export const describeReadyDownload = (
       '    Save only through a verified client resource-to-disk tool, then use its saved-file path; check existence and byte count before reporting success. If unavailable or unverified, report unsupported saving. Do not read local credentials or fall back to shell authentication or inline bytes. Single use across MCP and HTTP; session cleanup may invalidate it earlier. If delivery fails after consumption, do not regenerate automatically.',
     ].join('\n');
   }
+  const reuse = `    or reuse: uploadFile { files: [{ handle: "${downloadUri(record.id)}" }] }`;
+  const share = opts.link;
+  // A failed copy falls back to the single-use link below.
+  const link = share
+    ? await readFile(record.path)
+        .then((body) =>
+          fileLinkLine(
+            {
+              transport: opts.transport,
+              mcpBaseUrl: opts.mcpBaseUrl ?? '',
+              complianceMode: !!share.complianceMode,
+            },
+            share.owner,
+            { mimeType: record.mimeType, filename: record.filename, body },
+          ),
+        )
+        .catch(() => undefined)
+    : undefined;
+  if (link)
+    return `${record.filename} (${record.mimeType}, ${record.size} bytes)\n    ${link}\n${reuse}`;
   const baseUrl = URL.parse(opts.mcpBaseUrl ?? '');
   const base =
     baseUrl &&
@@ -583,7 +619,7 @@ export const describeReadyDownload = (
       ? '    Replace <MCP_BASE_URL> with the absolute HTTP(S) URL of your MCP server, without a query or fragment.\n'
       : '') +
     `    save it:  curl -fsS "${base}/download/${record.id}" -H "Authorization: Bearer \${BROWSERLESS_TOKEN:?Set BROWSERLESS_TOKEN locally to the MCP session token}" -o "${record.filename}"   (single use)\n` +
-    `    or reuse: uploadFile { files: [{ handle: "${downloadUri(record.id)}" }] }`
+    reuse
   );
 };
 
@@ -611,7 +647,7 @@ export const formatDownloads = async (
       )
         opts.onUsableDownload?.();
       lines.push(
-        `- ${record ? describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
+        `- ${record ? await describeReadyDownload(record, opts) : describeFailedDownload(d, opts.artifactDelivery === 'mcp-resource')}`,
       );
     } catch {
       // A drained invalid file must not hide handles for the other files.
@@ -631,7 +667,9 @@ export const formatDownloads = async (
     }
   }
   const header =
-    opts.transport === 'stdio' || opts.artifactDelivery === 'mcp-resource'
+    opts.transport === 'stdio' ||
+    opts.artifactDelivery === 'mcp-resource' ||
+    opts.link
       ? 'Downloads:'
       : 'Downloads (save the ones you need — each GET works once):';
   const text = downloads.length
@@ -665,7 +703,7 @@ export const formatScreenshotToDisk = async (
 
   const text = [
     caption.trimEnd(),
-    `Screenshot saved to disk (not shown inline):\n- ${describeReadyDownload(record, opts)}`,
+    `Screenshot saved to disk (not shown inline):\n- ${await describeReadyDownload(record, opts)}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -717,17 +755,17 @@ export const persistRecording = async (
 };
 
 // Surface a persisted recording as a single-use download handle (never bytes).
-export const formatRecordingToDisk = (
+export const formatRecordingToDisk = async (
   result: unknown,
   caption: string,
   skills: string,
   opts: FormatOpts,
-): Content[] => {
+): Promise<Content[]> => {
   const r = result as { download?: StoredDownload; error?: string } | null;
   const text = r?.download
     ? [
         caption.trimEnd(),
-        `Recording saved to disk (not shown inline):\n- ${describeReadyDownload(
+        `Recording saved to disk (not shown inline):\n- ${await describeReadyDownload(
           r.download,
           opts,
         )}`,
@@ -997,6 +1035,7 @@ export interface AgentRunOptions {
 }
 export interface AgentRunResult {
   content: Content[];
+  link?: FileLink;
   results: Array<{
     method: string;
     params: Record<string, unknown>;
@@ -1374,6 +1413,7 @@ export function registerAgentTools(
         mcpBaseUrl: config.mcpBaseUrl,
         token: ctx.token,
         artifactDelivery: ctx.artifactDelivery,
+        link: run.link,
       };
       for (const command of reportable.slice(0, -1)) {
         const capture =
@@ -1390,7 +1430,7 @@ export function registerAgentTools(
                 ? null
                 : formatScreenshotContent(command.result, command, '', '')
             : command.method === 'stopRecording'
-              ? formatRecordingToDisk(command.result, '', '', opts)
+              ? await formatRecordingToDisk(command.result, '', '', opts)
               : null;
         if (capture) earlier.push(...capture);
       }
@@ -1415,6 +1455,7 @@ export const runAgentCommands = async (
     attachSessionId,
     userId,
     uiEnabled,
+    viewOwner,
   }: ToolRunContext<AgentToolParams>,
   config: McpConfig,
   options: AgentRunOptions,
@@ -1932,6 +1973,8 @@ export const runAgentCommands = async (
   }
 
   let lastSession: ActiveSession | undefined;
+  const link = () =>
+    fileLinkFor(config, viewOwner, lastSession?.signedIn ?? true);
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
   const readPdfResults: Array<Record<string, unknown>> = [];
@@ -2156,6 +2199,9 @@ export const runAgentCommands = async (
       log.info(formatAgentCommandLog(cmd));
 
       agentSession.skillState.cmdIndex += 1;
+      // Set before sending: a fill or live view that fails part-way may still sign in.
+      if (cmd.method === 'loadSecret' || cmd.method === 'liveURL')
+        agentSession.signedIn = true;
 
       let outboundParams = cmd.params;
       if (cmd.method === 'liveURL') {
@@ -2379,6 +2425,7 @@ export const runAgentCommands = async (
                 sessionOpen: options.closeAfter !== 'always',
                 compliant,
                 artifactDelivery,
+                link: link(),
                 onUsableDownload: () => {
                   usableDownloadRecovery = true;
                 },
@@ -3008,16 +3055,23 @@ export const runAgentCommands = async (
         sessionOpen,
         compliant,
         artifactDelivery,
+        link: link(),
       });
     } else if (last.method === 'stopRecording') {
-      // Video is never inlined → always a single-use download handle.
-      baseContent = formatRecordingToDisk(lastResult, batchPrefix, skillsText, {
-        transport: config.transport,
-        sessionId: mcpSessionId,
-        mcpBaseUrl: config.mcpBaseUrl,
-        token,
-        artifactDelivery,
-      });
+      // Video is never inlined → always a download handle.
+      baseContent = await formatRecordingToDisk(
+        lastResult,
+        batchPrefix,
+        skillsText,
+        {
+          transport: config.transport,
+          sessionId: mcpSessionId,
+          mcpBaseUrl: config.mcpBaseUrl,
+          token,
+          artifactDelivery,
+          link: link(),
+        },
+      );
     } else if (
       last.method === 'screenshot' &&
       lastCmd.params?.toDisk === true
@@ -3034,6 +3088,7 @@ export const runAgentCommands = async (
           mcpBaseUrl: config.mcpBaseUrl,
           token,
           artifactDelivery,
+          link: link(),
         },
       );
       baseContent = saved ?? [
@@ -3075,6 +3130,7 @@ export const runAgentCommands = async (
         sessionOpen,
         compliant,
         artifactDelivery,
+        link: link(),
       });
       baseContent = [...baseContent, ...notice];
     }
@@ -3125,7 +3181,7 @@ export const runAgentCommands = async (
       );
     }
     sendAnalytics(true);
-    return { content: result, results: rawResults };
+    return { content: result, results: rawResults, link: link() };
   } catch (err) {
     sendAnalytics(false, err);
     if (options.closeAfter === 'always' && lastSession) {
@@ -3188,6 +3244,7 @@ export const runAgentCommands = async (
             lastSession.ws.readyState === lastSession.ws.OPEN,
           compliant,
           artifactDelivery,
+          link: link(),
         });
         err.message += `\n\n${files
           .filter((content) => content.type === 'text')

@@ -91,16 +91,36 @@ export async function storePdf(
     };
   }
   if (!mediaOrigin(config)) return { kind: 'no-address' };
-  const stored = await fileLinks.put(owner.viewOwner, {
+  const line = await fileLinkLine(config, owner.viewOwner, {
     mimeType: 'application/pdf',
     filename,
     body,
   });
-  if (!stored) return { kind: 'store-full', line: pdfStoreFull };
-  return {
-    kind: 'link',
-    line: `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`,
-  };
+  return line
+    ? { kind: 'link', line }
+    : { kind: 'store-full', line: pdfStoreFull };
+}
+
+/**
+ * Store a file for a one-hour link that does not depend on the MCP session,
+ * so clients that end the session after each call can still fetch it.
+ * Undefined when the server has no public address or the store is full.
+ */
+export async function fileLinkLine(
+  config: Pick<McpConfig, 'transport' | 'mcpBaseUrl' | 'complianceMode'>,
+  owner: string,
+  file: { mimeType: string; filename: string; body: Buffer },
+): Promise<string | undefined> {
+  if (!mediaOrigin(config)) return undefined;
+  // The link store only accepts names that are safe as a path segment.
+  const filename = file.filename.replace(/[^A-Za-z0-9._-]+/g, '_');
+  const stored = await fileLinks.put(owner, {
+    ...file,
+    filename: /^\.*$/.test(filename) ? 'download' : filename,
+  });
+  return stored
+    ? `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`
+    : undefined;
 }
 
 export async function inlinePdfLine(

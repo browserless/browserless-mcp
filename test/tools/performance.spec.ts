@@ -361,7 +361,8 @@ describe('browserless_performance tool', () => {
     const config = {
       ...mockConfig,
       transport: 'httpStream' as const,
-      mcpBaseUrl: 'https://mcp.example.com',
+      // No public https address, so the report falls back to /download.
+      mcpBaseUrl: 'http://mcp.example.com',
     };
     const data = { audits: { privateDetails: 'full report' } };
     fetchStub.resolves(new Response(JSON.stringify({ data, type: 'json' })));

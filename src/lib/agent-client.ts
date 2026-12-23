@@ -123,6 +123,7 @@ export async function startHumanHandoff(
   const key = [...sessions].find(([, active]) => active === session)?.[0];
   if (!key) throw new Error('The existing browser session is unavailable.');
   humanHandoffs.set(session, generation);
+  session.signedIn = true;
   const handoff: HumanHandoff = {
     key,
     session,
@@ -1803,6 +1804,13 @@ export const getOrCreateSession = async (
       skillState: createSkillState(),
       repeatState: createRepeatState(),
       secretVisible: false,
+      signedIn: !!(
+        effectiveProfile ||
+        createProfile ||
+        handle.startsWith('attach:') ||
+        integrationId ||
+        source === 'autologin'
+      ),
       lastUsedAt: Date.now(),
     };
     createdAt.set(session, Date.now());

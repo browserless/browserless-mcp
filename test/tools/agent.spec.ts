@@ -10,6 +10,7 @@ import {
   formatConnectError,
   formatDownloads,
   describeReadyDownload,
+  fileLinkFor,
   formatErrorMessage,
   formatRecordingToDisk,
   formatScreenshotContent,
@@ -65,6 +66,7 @@ import {
   UpgradeError,
 } from '../../src/lib/agent-client.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
+import { fileLinks } from '../../src/lib/view-store.js';
 import type { SnapshotResult } from '../../src/@types/types.js';
 import type { McpConfig } from '../../src/@types/types.js';
 import {
@@ -1045,7 +1047,7 @@ describe('recording downloads', () => {
       'test-token',
       'session',
     )) as { download: Parameters<typeof formatRecordingToDisk>[0] };
-    const content = formatRecordingToDisk(result, '', '', {
+    const content = await formatRecordingToDisk(result, '', '', {
       transport: 'stdio',
     });
 
@@ -1492,8 +1494,8 @@ describe('describeReadyDownload', () => {
     'https://mcp.example.com/?',
     'https://mcp.example.com/#',
   ]) {
-    it(`requires a replacement base URL for ${JSON.stringify(mcpBaseUrl)}`, () => {
-      const text = describeReadyDownload(record, {
+    it(`requires a replacement base URL for ${JSON.stringify(mcpBaseUrl)}`, async () => {
+      const text = await describeReadyDownload(record, {
         transport: 'httpStream',
         mcpBaseUrl,
       });
@@ -1507,8 +1509,8 @@ describe('describeReadyDownload', () => {
     'https://mcp.example.com/',
     'http://localhost:8080',
   ]) {
-    it(`uses the absolute base ${mcpBaseUrl}`, () => {
-      const text = describeReadyDownload(record, {
+    it(`uses the absolute base ${mcpBaseUrl}`, async () => {
+      const text = await describeReadyDownload(record, {
         transport: 'httpStream',
         mcpBaseUrl,
       });
@@ -1518,6 +1520,76 @@ describe('describeReadyDownload', () => {
       expect(text).to.not.include('Replace <MCP_BASE_URL>');
     });
   }
+});
+
+describe('describeReadyDownload file links', () => {
+  const config = { complianceMode: false };
+  const opts = {
+    transport: 'httpStream' as const,
+    mcpBaseUrl: 'https://mcp.example.com',
+    token: 'link-token',
+    sessionId: 'link-session',
+  };
+  afterEach(async () => {
+    clearSession('link-session');
+    await fileLinks.clear();
+  });
+
+  it('gives no link settings for a signed-in browser', () => {
+    expect(fileLinkFor(config, 'owner', true)).to.equal(undefined);
+    expect(fileLinkFor(config, 'owner', false)).to.deep.equal({
+      owner: 'owner',
+      complianceMode: false,
+    });
+  });
+
+  it('links a file that outlives the MCP session, with a safe name', async () => {
+    const body = Buffer.from('zip bytes');
+    const record = await storeDownload(
+      'my export (1).zip',
+      'application/zip',
+      body,
+      downloadOwner('link-token'),
+      'link-session',
+    );
+    const text = await describeReadyDownload(record, {
+      ...opts,
+      link: fileLinkFor(config, 'owner', false),
+    });
+    const capability = text.match(
+      /the link works for 1 hour, until \S+\): https:\/\/mcp\.example\.com\/mcp\/files\/(\S+)/,
+    )?.[1];
+    expect(capability, text).to.be.a('string');
+    expect(text).to.include(`handle: "browserless-download://${record.id}"`);
+    expect(text).to.not.include('/download/');
+    expect(text).to.not.include('link-token');
+    clearSession('link-session');
+    const stored = fileLinks.get(capability!)!;
+    expect(stored.filename).to.equal('my_export_1_.zip');
+    expect(await fsReadFile(stored.path)).to.deep.equal(body);
+  });
+
+  it('keeps the single-use link without link settings or a public address', async () => {
+    const record = await storeDownload(
+      'report.json',
+      'application/json',
+      Buffer.from('{}'),
+      downloadOwner('link-token'),
+      'link-session',
+    );
+    for (const [mcpBaseUrl, link] of [
+      ['https://mcp.example.com', undefined],
+      ['http://mcp.example.com', fileLinkFor(config, 'owner', false)],
+    ] as const) {
+      const text = await describeReadyDownload(record, {
+        ...opts,
+        mcpBaseUrl,
+        link,
+      });
+      expect(text).to.include(`${mcpBaseUrl}/download/${record.id}`);
+      expect(text).to.not.include('/mcp/files/');
+    }
+  });
 });
 
 describe('formatDownloads (httpStream)', () => {

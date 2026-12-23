@@ -28,9 +28,11 @@ Just trigger the download in the agent — navigate to the file URL, or click a 
 
 **Remote native delivery (`delivery: mcp-resource`):** use the returned `resourceUri` only through a client/tool/runtime verified to save blobs to disk without including payloads in model requests. Basic MCP resource support is insufficient. If that path is absent or unverified, report unsupported saving without reading the resource. Check the saved file's existence and byte count through filesystem metadata only, then copy to the user's destination with the required permission approval. Claude Code's `blobSavedTo` source is under its sensitive `~/.claude` directory. If approval is denied or unavailable, or copying fails, stop and report the limitation. Never use `Read`, `cat`, an image viewer or other content inspection of that file or its copy to complete a save, even after a blocked copy. Do not access local credentials, ask for a token in chat, or fall back to shell authentication, inline bytes or a source URL.
 
+**Remote link delivery:** the artifact includes a link that works for one hour, needs no token, and keeps working after the MCP session ends. Download it to disk; do not paste the file's contents into the conversation. Files from a saved login or a signed-in browser never get this link.
+
 **Remote legacy delivery:** the artifact includes authenticated HTTP save instructions. Follow them only where the client permits local authentication. The URL itself never authorizes access.
 
-Both hosted routes authenticate the owner and share single-use consumption. The handle can be reused with `uploadFile` before consumption. Retrieval, the 15-minute deadline or session cleanup invalidates it, whichever comes first. A failure after consumption does not authorize re-running browser actions or generating the artifact again automatically.
+Both authenticated hosted routes authenticate the owner and share single-use consumption. The handle can be reused with `uploadFile` before consumption. Retrieval, the 15-minute deadline or session cleanup invalidates it, whichever comes first. A failure after consumption does not authorize re-running browser actions or generating the artifact again automatically.
 
 ## Uploading
 

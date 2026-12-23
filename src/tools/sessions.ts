@@ -593,8 +593,9 @@ export function registerSessionsTool(
             }),
           ),
         );
-        downloads = records
-          .flatMap((record) =>
+        // Replays can show signed-in pages, so they keep the single-use link.
+        const described = await Promise.all(
+          records.flatMap((record) =>
             record
               ? [
                   describeReadyDownload(
@@ -605,7 +606,9 @@ export function registerSessionsTool(
                   ),
                 ]
               : [],
-          )
+          ),
+        );
+        downloads = described
           .concat(
             records.some((record) => !record)
               ? [
