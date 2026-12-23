@@ -113,19 +113,74 @@ describe('owned replay view snapshots', () => {
     { maxEntries: 2 },
     { maxBytes: serializedBytes(fixture) * 2 },
   ]) {
-    it(`evicts only the caller's views under ${'maxEntries' in limits ? 'count' : 'byte'} pressure`, () => {
+    it(`makes room for a new caller under ${'maxEntries' in limits ? 'count' : 'byte'} pressure`, () => {
       store = new ViewStore({ now: () => now, ...limits });
       const first = store.prepare('a', fixture)!;
       const second = store.prepare('b', fixture)!;
-      expect(store.prepare('c', fixture)).to.equal(undefined);
-      expect(store.show(first.viewRef, 'a')).to.have.property('content');
-      expect(store.show(second.viewRef, 'b')).to.have.property('content');
-      const replacement = store.prepare('a', fixture)!;
+      const third = store.prepare('c', fixture)!;
+      assert.ok(third);
       expect(() => store.show(first.viewRef, 'a')).to.throw(VIEW_UNAVAILABLE);
       expect(store.show(second.viewRef, 'b')).to.have.property('content');
-      expect(store.show(replacement.viewRef, 'a')).to.have.property('content');
+      expect(() => store.show(third.viewRef, 'b')).to.throw(VIEW_UNAVAILABLE);
+      const replacement = store.prepare('b', fixture)!;
+      expect(() => store.show(second.viewRef, 'b')).to.throw(VIEW_UNAVAILABLE);
+      expect(store.show(third.viewRef, 'c')).to.have.property('content');
+      expect(store.show(replacement.viewRef, 'b')).to.have.property('content');
     });
   }
+
+  for (const limits of [
+    { maxEntries: 3 },
+    { maxBytes: serializedBytes(fixture) * 3 },
+  ]) {
+    it(`chooses the largest share before the globally oldest view under ${'maxEntries' in limits ? 'count' : 'byte'} pressure`, () => {
+      store = new ViewStore({ now: () => now, ...limits });
+      const light = store.prepare('light', fixture)!;
+      const oldest = store.prepare('heavy', fixture)!;
+      const newer = store.prepare('heavy', fixture)!;
+      const admitted = store.prepare('new', fixture)!;
+      assert.ok(admitted);
+      assert.throws(() => store.show(oldest.viewRef, 'heavy'), {
+        message: VIEW_UNAVAILABLE,
+      });
+      assert.ok(store.show(light.viewRef, 'light'));
+      assert.ok(store.show(newer.viewRef, 'heavy'));
+    });
+  }
+
+  it('weighs bytes separately from the number of views', () => {
+    const small = { ...fixture, padding: '' };
+    const heavy = {
+      ...fixture,
+      padding: 'x'.repeat(serializedBytes(small) * 2),
+    };
+    store = new ViewStore({
+      maxBytes: serializedBytes(small) * 2 + serializedBytes(heavy),
+    });
+    const first = store.prepare('light', small)!;
+    const second = store.prepare('light', small)!;
+    const oversizedShare = store.prepare('heavy', heavy)!;
+    assert.ok(store.prepare('new', small));
+    assert.ok(store.show(first.viewRef, 'light'));
+    assert.ok(store.show(second.viewRef, 'light'));
+    assert.throws(() => store.show(oversizedShare.viewRef, 'heavy'), {
+      message: VIEW_UNAVAILABLE,
+    });
+  });
+
+  it('leaves all views intact if the planned evictions would not free enough bytes', () => {
+    const large = { ...fixture, padding: 'x'.repeat(100) };
+    const size = serializedBytes(fixture);
+    store = new ViewStore({ maxBytes: size * 2 + 1 });
+    const own = store.prepare('a', fixture)!;
+    const foreign = store.prepare('b', fixture)!;
+    assert.equal(store.prepare('a', large), undefined);
+    assert.ok(store.show(own.viewRef, 'a'));
+    assert.ok(store.show(foreign.viewRef, 'b'));
+    assert.equal(store.prepare('c', large), undefined);
+    assert.ok(store.show(own.viewRef, 'a'));
+    assert.ok(store.show(foreign.viewRef, 'b'));
+  });
 
   it('rejects oversized views without disturbing existing ones', () => {
     const prepared = store.prepare('owner', fixture)!;
@@ -239,7 +294,7 @@ describe('owned replay view snapshots', () => {
     expect(store.prepare('b', fixture)).not.to.equal(undefined);
   });
 
-  it('never evicts another owner or the requested view to cache gzip', async () => {
+  it('never evicts a caller using less or the requested view to cache gzip', async () => {
     const artifact = {
       ...fixture,
       padding: randomBytes(100_000).toString('base64'),
@@ -260,6 +315,23 @@ describe('owned replay view snapshots', () => {
     );
     expect(store.show(foreign.viewRef, 'b')).to.have.property('content');
     expect(store.show(prepared.viewRef, 'a')).to.have.property('content');
+  });
+
+  it('caches gzip by making room from the largest share', async () => {
+    const large = { ...fixture, padding: 'x'.repeat(4096) };
+    store = new ViewStore({
+      maxBytes: serializedBytes(fixture) + serializedBytes(large),
+    });
+    const own = store.prepare('a', fixture)!;
+    const foreign = store.prepare('b', large)!;
+    const result = await store.read(own.viewRef, 'a', 'gzip');
+    const data = result._meta?.data;
+    assert.ok(typeof data === 'string');
+    const json = gunzipSync(Buffer.from(data, 'base64'));
+    assert.deepEqual(JSON.parse(json.toString()), fixture);
+    assert.throws(() => store.show(foreign.viewRef, 'b'), {
+      message: VIEW_UNAVAILABLE,
+    });
   });
 
   it('shares asynchronous compression and counts its cached bytes only once', async () => {

@@ -30,6 +30,8 @@ type Handoff = {
 };
 const views = new Map<string, Handoff>();
 const current = new WeakMap<ActiveSession, Handoff>();
+const hasViewCapacity = (owner: string) =>
+  [...views.values()].filter((view) => view.owner === owner).length < 16;
 
 export function handoffOrigins(
   config: Pick<McpConfig, 'browserlessApiUrl' | 'publicBrowserlessUrl'>,
@@ -120,7 +122,7 @@ export async function prepareHandoff(
   }
   for (const [ref, view] of views)
     if (view.expires <= Date.now() || view.closed) views.delete(ref);
-  if (views.size >= 16)
+  if (!hasViewCapacity(owner))
     throw new UserError(
       'Too many handoff views. Wait for an existing view to expire.',
     );
@@ -222,7 +224,7 @@ export async function prepareHandoff(
       minted.browserExpiresAt ?? Infinity,
     );
     if (expires <= Date.now()) throw new Error('Expired');
-    if (views.size >= 16) throw new Error('Handoff view limit reached.');
+    if (!hasViewCapacity(owner)) throw new Error('Handoff view limit reached.');
     const prepared: PreparedView = {
       viewRef: ref,
       kind: 'handoff',

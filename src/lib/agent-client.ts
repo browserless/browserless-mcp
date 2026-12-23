@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { UserError } from 'fastmcp';
 import WebSocket from 'ws';
 import { z } from 'zod';
 import { createSkillState } from '../skills/index.js';
@@ -70,15 +71,15 @@ type HumanHandoff = {
   closing?: Promise<void>;
 };
 const handoffHandles = new Map<string, HumanHandoff>();
+export const MAX_HANDOFFS_PER_CALLER = 4;
 const handoffKey = (
   handle: string,
   apiUrl: string,
   token: string,
   userId?: string,
 ) => JSON.stringify([handle, apiUrl, hashToken(token), userId]);
-// Keep terminal guards until completion or explicit close. Expiry permits idle
-// cleanup, never silent browser replacement; the 16-entry admission cap bounds
-// retained guards as well as active handoffs.
+// At capacity, the oldest expired guard can be forgotten. Open handoffs
+// are never replaced.
 export class HumanHandoffActiveError extends Error {
   constructor() {
     super(
@@ -112,23 +113,41 @@ export async function startHumanHandoff(
   ) => Promise<AgentResponse>,
 ) {
   if (humanHandoffs.has(session)) throw new HumanHandoffActiveError();
-  if (handoffHandles.size >= 16)
-    throw new Error(
-      'Too many unresolved human handoffs. Complete or explicitly close an existing session first.',
-    );
   if (hasInFlightCommand(session) || session.ws.readyState !== WebSocket.OPEN)
     throw new Error(
       'The existing browser is busy or disconnected. Retry the handoff after the current operation finishes.',
     );
   const key = [...sessions].find(([, active]) => active === session)?.[0];
   if (!key) throw new Error('The existing browser session is unavailable.');
+  const handoffs = [...handoffHandles.values()];
+  const owned = handoffs.filter(
+    ({ session: active }) =>
+      active.token === session.token &&
+      active.userId === session.userId &&
+      active.apiUrl === session.apiUrl,
+  );
+  const now = Date.now();
+  const atLimit =
+    owned.length >= MAX_HANDOFFS_PER_CALLER
+      ? owned
+      : handoffs.length >= MAX_SESSIONS
+        ? handoffs
+        : undefined;
+  if (atLimit) {
+    const expired = atLimit.find((entry) => entry.expires <= now);
+    if (!expired)
+      throw new UserError(
+        'Too many unresolved human handoffs. Complete or explicitly close an existing session first.',
+      );
+    releaseHumanHandoff(expired.session);
+  }
   humanHandoffs.set(session, generation);
   session.signedIn = true;
   const handoff: HumanHandoff = {
     key,
     session,
     expires:
-      Date.now() +
+      now +
       Math.min(
         typeof params.timeout === 'number' ? params.timeout : 300_000,
         900_000,

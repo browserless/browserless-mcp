@@ -200,9 +200,11 @@ retired widgets stop polling.
 Handoffs default to five minutes, capped by the backend's browser deadline and
 15-minute link limit. Creating, opening, or polling a handoff never extends the
 browser deadline. References are caller-bound and process-local, with at most
-16 stored views and 16 unresolved handoff guards. Expired or disconnected
-handoffs still block automation and browser replacement until explicitly closed
-with the original session handle; completion releases the guard. These guards
+four unresolved handoffs per caller and 500 across the process. At either limit,
+a new handoff replaces the oldest expired one within that limit, and is refused
+when none has expired. Open handoffs are never replaced. Expired or disconnected
+handoffs still block automation and browser replacement until they are replaced or
+explicitly closed with the original session handle; completion releases the guard. These guards
 do not keep expired browsers alive. Reads recheck backend authorization, and an
 old view cannot release a newer handoff. The five-tool connector is unchanged.
 Clients without MCP Apps can continue using the agent's existing `liveURL`
@@ -271,10 +273,11 @@ URLs in widget-only metadata. Anyone holding a preview URL can fetch that
 artifact until expiry; preview and Save requests are repeatable and do not
 consume the original single-use download.
 
-Views expire after 15 minutes and share the replay store's 16-view, 128 MiB
-budget. Each caller scope retains at most four views across widget kinds. New
-views evict that caller's oldest views; they never evict another caller's
-views. A gallery shows the first 12 valid captures, each at most 50 MiB; its
+Views expire after 15 minutes and share a 64-view, 128 MiB budget. Each caller
+scope retains at most four views across widget kinds. When the store is full,
+the caller using the most gives up its oldest view first. A view that would only
+fit by removing views from callers using less is not created, and the tool returns
+its usual text or image result. A gallery shows the first 12 valid captures, each at most 50 MiB; its
 summary reports when more captures were returned. Empty screenshots and
 screenshots larger than 50 MiB are left out, and the gallery shows the other
 valid captures. Empty recordings are also left out, and a recording larger than 50 MiB isn't

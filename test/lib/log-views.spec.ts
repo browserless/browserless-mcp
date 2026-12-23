@@ -211,17 +211,13 @@ describe('request log views', () => {
       };
       assert.equal(store.prepareLogs('alice', oversized), undefined);
       const first = store.prepareLogs('alice', { ...fixture, filters: {} })!;
-      assert.equal(
-        store.prepareLogs('bob', { ...fixture, filters: {} }),
-        undefined,
-      );
-      const second = store.prepareLogs('alice', {
+      const second = store.prepareLogs('bob', {
         entries: [],
         filters: {},
         nextCursor: null,
       })!;
       assert.throws(() => store.show(first.viewRef, 'alice'));
-      assert.ok(store.show(second.viewRef, 'alice'));
+      assert.ok(store.show(second.viewRef, 'bob'));
     } finally {
       await store.clear();
     }

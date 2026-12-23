@@ -171,10 +171,9 @@ describe('account view snapshots', () => {
     const store = new ViewStore({ maxEntries: 1 });
     try {
       const first = store.prepareSnapshot('alice', 'usage', 'Usage', usage())!;
-      assert.equal(
-        store.prepareSnapshot('bob', 'usage', 'Usage', usage()),
-        undefined,
-      );
+      const second = store.prepareSnapshot('bob', 'usage', 'Usage', usage())!;
+      assert.ok(store.show(second.viewRef, 'bob'));
+      assert.throws(() => store.show(first.viewRef, 'alice'));
       assert.equal(
         store.prepareSnapshot(
           'alice',
@@ -196,9 +195,7 @@ describe('account view snapshots', () => {
           .success,
         false,
       );
-      const second = store.prepareSnapshot('alice', 'usage', 'Usage', usage())!;
-      assert.throws(() => store.show(first.viewRef, 'alice'));
-      assert.ok(store.show(second.viewRef, 'alice'));
+      assert.ok(store.show(second.viewRef, 'bob'));
     } finally {
       await store.clear();
     }

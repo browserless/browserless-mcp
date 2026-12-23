@@ -160,22 +160,12 @@ describe('direct live viewer over MCP HTTP', () => {
       assert.equal(resource.mimeType, 'text/html;profile=mcp-app');
       assert.ok('text' in resource);
       widget = resource.text;
-      // Four unrelated owners fill the entire shared store, across its owner quota.
-      for (let index = 0; index < 16; index++)
-        assert.ok(
-          replayViews.prepareLogs(`other-${Math.floor(index / 4)}`, {
-            entries: [],
-            filters: {},
-            nextCursor: null,
-          }),
-        );
-      assert.equal(
-        replayViews.prepareLogs('new-owner', {
+      assert.ok(
+        replayViews.prepareLogs('other-owner', {
           entries: [],
           filters: {},
           nextCursor: null,
         }),
-        undefined,
       );
       const call = (action: string) =>
         ui.callTool({

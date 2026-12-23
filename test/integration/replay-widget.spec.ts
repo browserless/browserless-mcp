@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import sinon from 'sinon';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -282,22 +283,24 @@ describe('production replay tools over real MCP HTTP', () => {
         await rm(dir, { recursive: true, force: true });
       }
       // Both unsupported clients and failed view preparation retain legacy output.
-      replayViews.clear();
-      for (let index = 0; index < 16; index++)
-        replayViews.prepare(`another-owner-${Math.floor(index / 4)}`, fixture);
-      for (const client of [noUi, alice]) {
-        const legacy = await client.callTool({
-          name: 'browserless_sessions',
-          arguments: { action: 'replay', sessionId: fixture.sessionId },
-        });
-        expect(legacy.isError).not.to.equal(true);
-        expect(legacy).not.to.have.property('structuredContent');
-        expect(legacy.content).to.satisfy((blocks: Array<{ type: string }>) =>
-          blocks.some((block) => block.type === 'resource'),
-        );
-        expect(JSON.stringify(legacy.content)).to.include(
-          'never rebuild the player',
-        );
+      const prepare = sinon.stub(replayViews, 'prepare').returns(undefined);
+      try {
+        for (const client of [noUi, alice]) {
+          const legacy = await client.callTool({
+            name: 'browserless_sessions',
+            arguments: { action: 'replay', sessionId: fixture.sessionId },
+          });
+          expect(legacy.isError).not.to.equal(true);
+          expect(legacy).not.to.have.property('structuredContent');
+          expect(legacy.content).to.satisfy((blocks: Array<{ type: string }>) =>
+            blocks.some((block) => block.type === 'resource'),
+          );
+          expect(JSON.stringify(legacy.content)).to.include(
+            'never rebuild the player',
+          );
+        }
+      } finally {
+        prepare.restore();
       }
     } finally {
       await Promise.allSettled(clients.map((client) => client.close()));

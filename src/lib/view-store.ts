@@ -28,6 +28,7 @@ import {
 export { VIEW_UNAVAILABLE } from './view-schemas.js';
 export const VIEW_TTL_MS = 15 * 60 * 1000;
 const MAX_VIEWS_PER_OWNER = 4;
+const MAX_VIEWS = 64;
 const PAGE_BYTES = 72 * 1024; // 96 KiB base64, leaving room for the result envelope.
 const gzipAsync = promisify(gzip);
 type Encoding = 'identity' | 'gzip';
@@ -86,10 +87,17 @@ interface StoredView {
   ready?: boolean;
 }
 
+const viewBytes = (view: StoredView) =>
+  view.json.length +
+  (view.gzip?.length ?? 0) +
+  (view.media?.reduce((total, asset) => total + asset.bytes, 0) ?? 0);
+type Share = { count: number; bytes: number; refs: string[] };
+
 export class ViewStore {
   private views = new Map<string, StoredView>();
   private bytes = 0;
   private capabilities = new Map<string, string>();
+  private deletions = Promise.resolve();
 
   // ponytail: process-local snapshots; verify single-process routing or use shared storage before scaling.
   constructor(
@@ -108,22 +116,21 @@ export class ViewStore {
     const view = this.views.get(ref);
     if (!view) return;
     clearTimeout(view.timer);
-    this.bytes -= view.json.length + (view.gzip?.length ?? 0);
+    const bytes = viewBytes(view);
+    this.bytes -= bytes;
     this.views.delete(ref);
     if (view.media) {
       for (const asset of view.media)
         this.capabilities.delete(asset.capability);
-      const bytes = view.media.reduce((total, asset) => total + asset.bytes, 0);
-      // Hold the disk reservation until in-flight writes and deletion finish.
-      return (view.writes ?? Promise.resolve())
+      const deletion = (view.writes ?? Promise.resolve())
         .catch(() => {})
-        .then(async () => {
-          await rm(view.directory!, { recursive: true, force: true });
-          this.bytes -= bytes;
-        })
+        .then(() => rm(view.directory!, { recursive: true, force: true }))
         .catch(() => {
-          /* Keep failed-deletion bytes reserved until restart cleanup. */
+          // Keep failed-deletion media bytes reserved until restart cleanup.
+          this.bytes += bytes - view.json.length - (view.gzip?.length ?? 0);
         });
+      this.deletions = Promise.all([this.deletions, deletion]).then(() => {});
+      return deletion;
     }
     return undefined;
   }
@@ -210,6 +217,9 @@ export class ViewStore {
     this.bytes += needed;
     this.views.set(ref, view);
     view.writes = (async () => {
+      // Capture the current deletions before yielding; later ones may wait on this write.
+      await this.deletions;
+      if (this.views.get(ref) !== view) return;
       await prepareDirectory();
       await mkdir(directory, { mode: 0o700 });
       for (const [index, item] of inputs.entries())
@@ -250,20 +260,46 @@ export class ViewStore {
     }
     const maxBytes = this.options.maxBytes ?? 128 * 1024 * 1024;
     if (extra > maxBytes) return false;
-    const owned = [...this.views].filter(
-      ([ref, view]) => ref !== keep && view.owner === owner,
-    );
-    // New views share one owner quota across kinds. Gzip grows an existing view.
-    while (
-      this.bytes + extra > maxBytes ||
-      (!keep &&
-        (this.views.size >= (this.options.maxEntries ?? 16) ||
-          owned.length >= MAX_VIEWS_PER_OWNER))
-    ) {
-      const victim = owned.shift()?.[0];
-      if (!victim) return false;
-      this.drop(victim);
+    const maxEntries = this.options.maxEntries ?? MAX_VIEWS;
+    let bytes = this.bytes + extra;
+    let count = this.views.size + (keep ? 0 : 1);
+    const own: Share = { count: keep ? 0 : 1, bytes: extra, refs: [] };
+    // Requester wins ties, then owners in order of their oldest stored view.
+    const shares = new Map([[owner, own]]);
+    for (const [ref, view] of this.views) {
+      const share = shares.get(view.owner) ?? { count: 0, bytes: 0, refs: [] };
+      share.count++;
+      share.bytes += viewBytes(view);
+      if (ref !== keep) share.refs.push(ref);
+      shares.set(view.owner, share);
     }
+
+    const victims: string[] = [];
+    while (
+      bytes > maxBytes ||
+      (!keep && (count > maxEntries || own.count > MAX_VIEWS_PER_OWNER))
+    ) {
+      const unit = bytes > maxBytes ? 'bytes' : 'count';
+      let largest: Share | undefined;
+      if (!keep && own.count > MAX_VIEWS_PER_OWNER) largest = own;
+      else {
+        for (const share of shares.values())
+          if (
+            share.refs.length &&
+            (largest ? share[unit] > largest[unit] : share[unit] >= own[unit])
+          )
+            largest = share;
+      }
+      const ref = largest?.refs.shift();
+      if (!largest || !ref) return false;
+      const size = viewBytes(this.views.get(ref)!);
+      largest.count--;
+      largest.bytes -= size;
+      count--;
+      bytes -= size;
+      victims.push(ref);
+    }
+    for (const ref of victims) this.drop(ref);
     return true;
   }
 
@@ -546,9 +582,8 @@ export class ViewStore {
   }
 
   clear() {
-    return Promise.all(
-      [...this.views.keys()].map((ref) => this.drop(ref)),
-    ).then(() => {});
+    for (const ref of this.views.keys()) this.drop(ref);
+    return this.deletions;
   }
 }
 
