@@ -173,6 +173,7 @@ export function registerLogsTool(
     },
     analyticsProps: (params, result) => ({
       entry_count: result?.entries?.length ?? 0,
+      empty_result: !result?.entries?.length,
       had_cursor: Boolean(params.cursor),
       filter_count: Object.keys(params).filter((key) => key !== 'cursor')
         .length,

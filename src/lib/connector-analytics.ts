@@ -35,6 +35,7 @@ export const CONNECTOR_EVENT_FIELDS: readonly string[] = Object.freeze([
   'size',
   'total_results',
   'links_found',
+  'empty_result',
   'url',
 ]);
 
@@ -146,24 +147,20 @@ export class ConnectorAnalyticsHelper extends AnalyticsHelper {
   ): void {
     if (!this.isActive() || token.length < 20) return;
 
-    this.consent
-      .allowed(token)
-      .then(async (allowed) => {
-        if (allowed !== true) return;
-        const sent = await this.send('MCP Tool Request', djb2(token), {
-          token,
-          tool,
-          ...toConnectorEventProps(properties),
-        });
-        const now = this.now();
-        if (!sent && now >= this.nextDeliveryDiagnostic) {
-          this.nextDeliveryDiagnostic = now + 60_000;
-          console.error(
-            '[browserless-mcp] connector analytics delivery failed',
-          );
-        }
-      })
-      .catch(() => {});
+    this.deliver(async () => {
+      const allowed = await this.consent.allowed(token);
+      if (allowed !== true) return;
+      const sent = await this.send('MCP Tool Request', djb2(token), {
+        token,
+        tool,
+        ...toConnectorEventProps(properties),
+      });
+      const now = this.now();
+      if (!sent && now >= this.nextDeliveryDiagnostic) {
+        this.nextDeliveryDiagnostic = now + 60_000;
+        console.error('[browserless-mcp] connector analytics delivery failed');
+      }
+    });
   }
 
   public override fireSkill(

@@ -10,6 +10,36 @@ import {
 } from '../helpers/upgrade-server.js';
 
 describe('shared agent command engine', () => {
+  it('does not mark ordinary agent results as empty', async () => {
+    const ws = await makeRespondingServer(() => ({ text: '', time: 7 }));
+    const fire = sinon.stub();
+    try {
+      const config = {
+        ...getConfig(),
+        browserlessApiUrl: ws.url,
+        browserlessToken: 'test-token',
+        complianceMode: true,
+      };
+      await (agent as any).runAgentCommands(
+        {
+          client: createApiClient(config),
+          params: { commands: [{ method: 'text' }] },
+          log: { info() {}, warn() {}, error() {}, debug() {} },
+          token: 'test-token',
+          apiUrl: ws.url,
+          mcpSource: {},
+          analytics: { fireToolRequest: fire },
+        },
+        config,
+        agent.AGENT_RUN_OPTIONS,
+      );
+      expect(fire.callCount).to.equal(1);
+      expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
+    } finally {
+      await ws.close();
+    }
+  });
+
   it('exposes raw results and the one-shot close notice with default agent options', async () => {
     const ws = await makeRespondingServer(() => ({
       text: 'page text',

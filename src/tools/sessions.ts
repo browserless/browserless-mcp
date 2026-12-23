@@ -523,15 +523,19 @@ export function registerSessionsTool(
         }
       }
     },
-    analyticsProps: (params, result) => ({
-      action: params.action,
-      row_count:
+    analyticsProps: (params, result) => {
+      const rowCount =
         result?.active?.sessions?.length ??
         result?.persistent?.sessions?.length ??
         result?.replays?.data?.length ??
         result?.integrations?.length ??
-        0,
-    }),
+        0;
+      return {
+        action: params.action,
+        row_count: rowCount,
+        empty_result: params.action === 'replay' ? undefined : rowCount === 0,
+      };
+    },
     format: async (
       result,
       params,

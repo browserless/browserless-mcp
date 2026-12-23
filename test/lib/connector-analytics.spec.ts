@@ -47,6 +47,7 @@ describe('connector event properties', () => {
       size: 10,
       total_results: 2,
       links_found: 2,
+      empty_result: false,
     };
     const dropped = Object.fromEntries(
       [
@@ -69,6 +70,8 @@ describe('connector event properties', () => {
         'failed_command_index',
         'retryable',
         'unknown_new_prop',
+        'mcp_run_id',
+        'mcp_session_ref',
       ].map((key) => [key, 'CONNECTORSENTINELQUERY']),
     );
     expect(
@@ -113,6 +116,19 @@ describe('ConnectorConsent', () => {
   let query: sinon.SinonStub;
   let clock: number;
   let consent: ConnectorConsent;
+
+  it('bounds outstanding consent lookups along with queue sends', () => {
+    const lookup = sinon.stub().returns(new Promise(() => {}));
+    const helper = new ConnectorAnalyticsHelper(
+      true,
+      queue,
+      region,
+      new ConnectorConsent(config, lookup),
+    );
+    for (let i = 0; i <= 500; i++)
+      helper.fireToolRequest(`${token}-${i}`, 'test', {});
+    expect(lookup.callCount).to.equal(500);
+  });
 
   beforeEach(() => {
     query = sinon.stub();

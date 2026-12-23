@@ -15,12 +15,14 @@ import { fullHash } from './account-resolver.js';
 import { z, type ZodType } from 'zod';
 import { createApiClient, ProfileNotFoundError } from './api-client.js';
 import {
+  hashToken,
   redactSecrets,
   resolveMcpSource,
   type McpSourceProps,
 } from './utils.js';
 import { ResponseCache } from './cache.js';
 import { AnalyticsHelper } from './analytics.js';
+import { endRunCall, startRunCall } from './analytics-run.js';
 import { setAmplitudeToolContext } from './amplitude-analytics.js';
 import { categorizeThrown, categoryFromStatus } from './error-classifier.js';
 import {
@@ -348,6 +350,13 @@ export function defineTool<P, R>(
       setAmplitudeToolContext(s, token, prompt);
 
       const startedAt = Date.now();
+      const runCaller = fullHash(
+        JSON.stringify([
+          sessionPrincipal({ ...s, token, apiUrl }),
+          mcpSource.client_name,
+        ]),
+      );
+      const runId = startRunCall(runCaller, startedAt);
       let fired = false;
       // Held so a `format` that throws still reports the run's `ok`/`status_code`.
       let resultProps: Record<string, unknown> | undefined;
@@ -355,7 +364,12 @@ export function defineTool<P, R>(
 
       const enrich = (props: Record<string, unknown>) => {
         const success = normalizeSuccess(props);
-        const cleanProps = { ...props };
+        const cleanProps = { ...def.analyticsDefaults, ...props };
+        if (
+          typeof cleanProps.empty_result !== 'boolean' ||
+          (!success && cleanProps.error_reason !== 'no_results')
+        )
+          delete cleanProps.empty_result;
         if (success) {
           for (const field of failureFields) delete cleanProps[field];
           delete cleanProps.error_category;
@@ -367,11 +381,12 @@ export function defineTool<P, R>(
           }
         }
         return {
-          ...def.analyticsDefaults,
           ...cleanProps,
           success,
           duration_ms: Date.now() - startedAt,
           analytics_version: ANALYTICS_VERSION,
+          mcp_run_id: runId,
+          ...(sessionId ? { mcp_session_ref: hashToken(sessionId) } : {}),
           ...(success
             ? {}
             : {
@@ -388,7 +403,9 @@ export function defineTool<P, R>(
       // invocation reports once however it ends.
       const toolAnalytics: ToolAnalytics = {
         fireToolRequest: (t, tool, props) => {
+          if (fired) return;
           fired = true;
+          endRunCall(runCaller, runId);
           const enriched = enrich(props);
           // Mirror the once-per-invocation analytics fire into OTLP metrics,
           // tagging failures with their category for a breakdown of why tools fail.
@@ -544,6 +561,13 @@ export function defineTool<P, R>(
             : undefined;
 
         if (!fired) {
+          const failureProps = { ...resultProps };
+          // Search renders a declared no-results response as a tool error.
+          if (
+            resultProps?.success !== false ||
+            resultProps.error_reason !== 'no_results'
+          )
+            delete failureProps.empty_result;
           const details =
             !declared || status === undefined
               ? failureDetails(
@@ -563,7 +587,7 @@ export function defineTool<P, R>(
                 );
           emit({
             ...details,
-            ...resultProps,
+            ...failureProps,
             ...def.analyticsErrorProps?.(params),
             success: false,
             error_category:

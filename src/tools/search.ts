@@ -196,6 +196,7 @@ export function registerSearchTool(
         sources: (params.sources ?? ['web']).join(','),
         success: result.success,
         total_results: result.totalResults,
+        empty_result: result.totalResults === 0,
         ...(result.success
           ? {}
           : {

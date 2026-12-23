@@ -50,7 +50,10 @@ export function registerProfilesTool(
       log.debug(`Listed ${profiles.length} profile(s)`);
       return profiles;
     },
-    analyticsProps: (_params, result) => ({ profiles_found: result.length }),
+    analyticsProps: (_params, result) => ({
+      profiles_found: result.length,
+      empty_result: result.length === 0,
+    }),
     format: (profiles) => {
       if (profiles.length === 0) {
         return [

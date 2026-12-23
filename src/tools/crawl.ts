@@ -401,6 +401,12 @@ export function registerCrawlTool(
         total_pages: statusResponse.total,
         completed_pages: statusResponse.completed,
         failed_pages: statusResponse.failed,
+        empty_result:
+          statusResponse.completed > 0
+            ? false
+            : statusResponse.failed === 0
+              ? true
+              : undefined,
       });
 
       log.debug(`Crawl completed: id=${crawlId}, pages=${allPages.length}`);

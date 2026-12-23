@@ -147,6 +147,7 @@ export function registerMapTool(
       sitemap_mode: params.sitemap ?? 'include',
       success: result.success,
       links_found: result.links?.length ?? 0,
+      empty_result: !result.links?.length,
     }),
     format: (response, params) => {
       const blocks: Content[] = [];

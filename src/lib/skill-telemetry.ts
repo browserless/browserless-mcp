@@ -65,16 +65,17 @@ export const logSkillEvent = async (
   });
 };
 
-export const skillDeliveryFailed = (event: string): void => {
+export const skillDeliveryFailed = (event: string): boolean => {
   if (
     !['Skill Retrieval Completed', 'Skill Lookup', 'MCP Skill'].includes(event)
   )
-    return;
+    return false;
   const now = Date.now();
-  if (now < nextDiagnosticAt && nextDiagnosticAt - now <= 60_000) return;
+  if (now < nextDiagnosticAt && nextDiagnosticAt - now <= 60_000) return true;
   nextDiagnosticAt = now + 60_000;
   void logSkillEvent('skill.telemetry.delivery_failed', {
     originating_event: event,
     error_category: 'delivery_error',
   });
+  return true;
 };
