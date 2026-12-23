@@ -728,6 +728,7 @@ describe('agent-client reconnection telemetry', () => {
     attachSessionId?: string,
   ) => {
     let lost: LostBrowser | undefined;
+    let reused: boolean | undefined;
     const session = await getOrCreateSession(
       key,
       url,
@@ -745,11 +746,12 @@ describe('agent-client reconnection telemetry', () => {
       undefined,
       undefined,
       undefined,
-      (_reused, _ageMs, reported) => {
+      (wasReused, _ageMs, reported) => {
+        reused = wasReused;
         lost = reported;
       },
     );
-    return { session, lost };
+    return { session, lost, reused };
   };
   const loseBrowser = async (session: ActiveSession) => {
     const closed = new Promise<void>((resolve) =>
@@ -926,6 +928,13 @@ describe('agent-client reconnection telemetry', () => {
       );
       expect(gone.hits()).to.equal(1);
       expect(server.hits()).to.equal(1);
+      // The record survives, so the same browser re-attaches once reachable,
+      // as a browser an earlier call opened.
+      (first as { attachApiUrl?: string }).attachApiUrl = server.url;
+      const again = await open();
+      expect(again.session).to.equal(first);
+      expect(again.reused).to.equal(true);
+      expect(again.lost).to.equal(undefined);
     } finally {
       await server.close();
       await gone.close();

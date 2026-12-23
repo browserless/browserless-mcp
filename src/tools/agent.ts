@@ -2831,9 +2831,11 @@ export const runAgentCommands = async (
         if (retainedId) expirePdfResults(retainedId);
       } catch (pollErr) {
         // IDs and cursors pointed into the browser that just went away.
+        // A creation browser outlives its socket; a later call can re-attach.
         if (
           pollErr instanceof SessionLostError ||
-          agentSession.ws.readyState !== agentSession.ws.OPEN
+          (!agentSession.creationSessionId &&
+            agentSession.ws.readyState !== agentSession.ws.OPEN)
         ) {
           for (const download of completedDownloads)
             delete download.pdfDocumentId;

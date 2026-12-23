@@ -1959,12 +1959,15 @@ export const getOrCreateSession = async (
   pendingLoss.set(key, loss);
   try {
     const session = await creation;
-    onSession?.(false, 0, loss.browser);
+    // A re-attached browser was opened by an earlier call.
+    onSession?.(session === reattachable, 0, loss.browser);
     return session;
   } catch (err) {
-    // Nobody was told yet: the next attempt must still report the loss.
-    if (loss.browser)
-      remember(lostSessions, key, { lastUrl: loss.browser.lastUrl });
+    // Keep the whole record, so a later call can still re-attach under the
+    // same binding, or is still told of the loss.
+    const record =
+      lost ?? (loss.browser ? { lastUrl: loss.browser.lastUrl } : undefined);
+    if (record) remember(lostSessions, key, record);
     throw err;
   } finally {
     // Clear the placeholder whether connect succeeded or threw, so a failed
