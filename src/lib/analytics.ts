@@ -3,7 +3,9 @@ import {
   SendMessageBatchCommand,
   type SendMessageBatchRequestEntry,
 } from '@aws-sdk/client-sqs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { addAbortListener } from 'node:events';
 import { djb2 } from './utils.js';
 import { trackAmplitudeEvent } from './amplitude-analytics.js';
 import { exportLogRecord } from './otlp-log.js';
@@ -39,6 +41,7 @@ export class AnalyticsHelper {
   private queueUrl?: string;
   private initialized = false;
   private enabled: boolean;
+  private readonly sendDeadline = new AsyncLocalStorage<AbortSignal>();
   private waiting = 0;
   private dropped = 0;
   private givenUp = 0;
@@ -62,7 +65,32 @@ export class AnalyticsHelper {
     }
 
     this.queueUrl = queueUrl;
-    this.sqsClient = new SQSClient({ region });
+    const client = new SQSClient({ region });
+    const credentials = client.config.credentials;
+    let lookup: ReturnType<typeof credentials> | undefined;
+    // The SDK's HTTP abort does not cover credential resolution. Share one
+    // bounded result until the underlying provider settles, even after timeout.
+    client.config.credentials = new Proxy(credentials, {
+      apply: (provider, _, [options]) => {
+        const signal = this.sendDeadline.getStore();
+        if (!signal) return provider(options);
+        signal.throwIfAborted();
+        if (!lookup) {
+          const pending = provider(options);
+          lookup = new Promise((resolve, reject) => {
+            const listener = addAbortListener(signal, () =>
+              reject(signal.reason),
+            );
+            void pending.then(resolve, reject).finally(() => {
+              listener[Symbol.dispose]();
+              lookup = undefined;
+            });
+          });
+        }
+        return lookup;
+      },
+    });
+    this.sqsClient = client;
     this.initialized = true;
   }
 
@@ -134,6 +162,7 @@ export class AnalyticsHelper {
     };
 
     let retries = 3;
+    const client = this.sqsClient;
     while (retries-- > 0) {
       try {
         const command = new SendMessageBatchCommand({
@@ -141,9 +170,10 @@ export class AnalyticsHelper {
           Entries: [entry],
         });
 
-        const data = await this.sqsClient.send(command, {
-          abortSignal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-        });
+        const abortSignal = AbortSignal.timeout(SEND_TIMEOUT_MS);
+        const data = await this.sendDeadline.run(abortSignal, () =>
+          client.send(command, { abortSignal }),
+        );
         if (!data.Failed?.length) return true;
       } catch {
         // Retry the same event so its insert ID stays stable.

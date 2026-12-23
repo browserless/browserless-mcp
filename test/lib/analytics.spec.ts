@@ -1,5 +1,9 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { djb2 } from '../../src/lib/utils.js';
@@ -85,6 +89,52 @@ describe('AnalyticsHelper', () => {
     }
     expect(await sent).to.equal(false);
     expect(sqsSendStub.callCount).to.equal(3);
+  });
+
+  it('gives up when credential lookup ignores the deadline', async () => {
+    sqsSendStub.restore();
+    const server = createServer();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    sinon.stub(process, 'env').value({
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: endpoint,
+      AWS_EC2_METADATA_DISABLED: 'true',
+    });
+    const controller = new AbortController();
+    const timeout = sinon.stub(AbortSignal, 'timeout');
+    timeout.callsFake(() => new AbortController().signal);
+    timeout.onFirstCall().returns(controller.signal);
+    let requests = 0;
+    server.on('request', () => requests++);
+    const requested = once(server, 'request');
+    try {
+      const helper = new AnalyticsHelper(
+        true,
+        `${endpoint}/queue`,
+        'us-east-1',
+      );
+      const send = () => helper.send('MCP Tool Request', 123, { token: TOKEN });
+      const first = send();
+      await Promise.race([
+        requested,
+        delay(300).then(() => {
+          throw new Error('No credential request reached the loopback server');
+        }),
+      ]);
+      controller.abort();
+
+      expect(await Promise.race([first, delay(100, 'still waiting')])).to.equal(
+        false,
+      );
+      expect(
+        await Promise.race([send(), delay(100, 'still waiting')]),
+      ).to.equal(false);
+      expect(requests).to.equal(1);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('reports queue losses in rate-limited totals without event data', async () => {
