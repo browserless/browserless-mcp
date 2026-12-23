@@ -2035,13 +2035,12 @@ export const runAgentCommands = async (
       return runCommands(true, retryPersona);
     }
     if (!isRetry) openedThisCall = !sessionReused;
+    const lostPredecessor = agentSession.lostPredecessor;
+    agentSession.lostPredecessor = undefined;
     // A retry replays the whole batch, so only a browser from an earlier call
     // had state this call depended on.
-    if (agentSession.lostPredecessor && isRetry && openedThisCall)
-      agentSession.lostPredecessor = undefined;
-    if (agentSession.lostPredecessor) {
-      const lost = new SessionLostError(agentSession.lostPredecessor.lastUrl);
-      agentSession.lostPredecessor = undefined;
+    if (lostPredecessor && !(isRetry && openedThisCall)) {
+      const lost = new SessionLostError(lostPredecessor.lastUrl);
       lastCategory = 'SESSION_LOST';
       lastFailure = failureDetails(lost, {
         category: 'SESSION_LOST',
