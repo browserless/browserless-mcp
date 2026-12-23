@@ -21,6 +21,9 @@ import {
 const SEND_TIMEOUT_MS = 5_000;
 const MAX_WAITING_EVENTS = 500;
 
+type Credentials = Awaited<ReturnType<SQSClient['config']['credentials']>>;
+type CredentialResult = { credentials: Credentials } | { error: unknown };
+
 function sanitize(props: Record<string, unknown>): Record<string, unknown> {
   const out = { ...props };
   if (typeof out.url === 'string') {
@@ -42,6 +45,9 @@ export class AnalyticsHelper {
   private initialized = false;
   private enabled: boolean;
   private readonly sendDeadline = new AsyncLocalStorage<AbortSignal>();
+  private readonly credentialWaiters = new Set<
+    (result: CredentialResult) => void
+  >();
   private waiting = 0;
   private dropped = 0;
   private givenUp = 0;
@@ -67,27 +73,38 @@ export class AnalyticsHelper {
     this.queueUrl = queueUrl;
     const client = new SQSClient({ region });
     const credentials = client.config.credentials;
-    let lookup: ReturnType<typeof credentials> | undefined;
-    // The SDK's HTTP abort does not cover credential resolution. Share one
-    // bounded result until the underlying provider settles, even after timeout.
+    let lookupPending = false;
+    const finish = (result: CredentialResult) => {
+      lookupPending = false;
+      for (const waiter of this.credentialWaiters) waiter(result);
+    };
+    // The SDK's HTTP abort does not cover credential resolution. Attach one
+    // handler to the provider and remove each waiter at its own deadline.
     client.config.credentials = new Proxy(credentials, {
       apply: (provider, _, [options]) => {
         const signal = this.sendDeadline.getStore();
         if (!signal) return provider(options);
         signal.throwIfAborted();
-        if (!lookup) {
+        if (!lookupPending) {
           const pending = provider(options);
-          lookup = new Promise((resolve, reject) => {
-            const listener = addAbortListener(signal, () =>
-              reject(signal.reason),
-            );
-            void pending.then(resolve, reject).finally(() => {
-              listener[Symbol.dispose]();
-              lookup = undefined;
-            });
-          });
+          lookupPending = true;
+          void pending.then(
+            (credentials) => finish({ credentials }),
+            (error: unknown) => finish({ error }),
+          );
         }
-        return lookup;
+        return new Promise<Credentials>((resolve, reject) => {
+          const waiter = (result: CredentialResult) => {
+            listener[Symbol.dispose]();
+            this.credentialWaiters.delete(waiter);
+            if ('error' in result) reject(result.error);
+            else resolve(result.credentials);
+          };
+          const listener = addAbortListener(signal, () =>
+            waiter({ error: signal.reason }),
+          );
+          this.credentialWaiters.add(waiter);
+        });
       },
     });
     this.sqsClient = client;

@@ -92,52 +92,136 @@ describe('AnalyticsHelper', () => {
     expect(sqsSendStub.callCount).to.equal(3);
   });
 
-  it('gives up when credential lookup ignores the deadline', async () => {
+  async function withCredentialLookup(
+    run: (fixture: {
+      helper: AnalyticsHelper;
+      controllers: AbortController[];
+      requested: Promise<void>;
+      release: () => void;
+      requests: string[];
+    }) => Promise<void>,
+  ) {
     sqsSendStub.restore();
-    const server = createServer();
+    const requests: string[] = [];
+    let release!: () => void;
+    let started!: () => void;
+    const requested = new Promise<void>((resolve) => (started = resolve));
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/credentials') {
+        release = () =>
+          res.end(
+            JSON.stringify({
+              AccessKeyId: 'synthetic-access-key',
+              SecretAccessKey: 'synthetic-secret-key',
+              Token: 'synthetic-session-token',
+              Expiration: new Date(Date.now() + 3_600_000).toISOString(),
+            }),
+          );
+        started();
+      } else {
+        req.resume();
+        res.end('{"Successful":[],"Failed":[]}');
+      }
+    });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     sinon.stub(process, 'env').value({
-      AWS_CONTAINER_CREDENTIALS_FULL_URI: endpoint,
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: `${endpoint}/credentials`,
       AWS_EC2_METADATA_DISABLED: 'true',
       AWS_CONFIG_FILE: devNull,
+      AWS_ENDPOINT_URL_SQS: endpoint,
       AWS_SHARED_CREDENTIALS_FILE: devNull,
     });
-    const controller = new AbortController();
-    const timeout = sinon.stub(AbortSignal, 'timeout');
-    timeout.callsFake(() => new AbortController().signal);
-    timeout.onFirstCall().returns(controller.signal);
-    let requests = 0;
-    server.on('request', () => requests++);
-    const requested = once(server, 'request');
+    const controllers: AbortController[] = [];
+    sinon.stub(AbortSignal, 'timeout').callsFake(() => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return controller.signal;
+    });
     try {
       const helper = new AnalyticsHelper(
         true,
         `${endpoint}/queue`,
         'us-east-1',
       );
-      const send = () => helper.send('MCP Tool Request', 123, { token: TOKEN });
-      const first = send();
-      await Promise.race([
+      await run({
+        helper,
+        controllers,
         requested,
-        delay(300).then(() => {
-          throw new Error('No credential request reached the loopback server');
-        }),
-      ]);
-      controller.abort();
-
-      expect(await Promise.race([first, delay(100, 'still waiting')])).to.equal(
-        false,
-      );
-      expect(
-        await Promise.race([send(), delay(100, 'still waiting')]),
-      ).to.equal(false);
-      expect(requests).to.equal(1);
+        release: () => release(),
+        requests,
+      });
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  }
+
+  it('delivers a late joiner after the original credential waiter times out', async () => {
+    await withCredentialLookup(
+      async ({ helper, controllers, requested, release, requests }) => {
+        const first = helper.send('MCP Tool Request', 123, { token: TOKEN });
+        await requested;
+        const later = helper.send('MCP Tool Request', 456, { token: TOKEN });
+        await new Promise(setImmediate);
+        controllers[0].abort();
+        await new Promise(setImmediate);
+        release();
+        expect(await later).to.equal(true);
+        await first;
+        expect(
+          requests.filter((request) => request === 'GET /credentials'),
+        ).to.have.length(1);
+      },
+    );
+  });
+
+  it('removes expired waiters while the provider is still stalled', async () => {
+    await withCredentialLookup(
+      async ({ helper, controllers, requested, requests }) => {
+        const send = helper.send('MCP Tool Request', 123, { token: TOKEN });
+        await requested;
+        const waiters = helper['credentialWaiters'];
+        for (let attempt = 0; attempt < 3; attempt++) {
+          expect(waiters.size).to.equal(1);
+          controllers[attempt].abort();
+          expect(waiters.size).to.equal(0);
+          await new Promise(setImmediate);
+        }
+        expect(await send).to.equal(false);
+        expect(requests).to.deep.equal(['GET /credentials']);
+      },
+    );
+  });
+
+  it('gives up when credential lookup ignores the deadline', async () => {
+    await withCredentialLookup(
+      async ({ helper, controllers, requested, requests }) => {
+        const send = () =>
+          helper.send('MCP Tool Request', 123, { token: TOKEN });
+        const first = send();
+        await requested;
+        const second = send();
+        // Attempts interleave in two batches of three, with separate signals.
+        for (const index of [0, 2, 3]) {
+          await new Promise(setImmediate);
+          controllers[index].abort();
+        }
+        expect(await first).to.equal(false);
+        expect(
+          await Promise.race([second, delay(20, 'still waiting')]),
+        ).to.equal('still waiting');
+        for (const index of [1, 4, 5]) {
+          await new Promise(setImmediate);
+          controllers[index].abort();
+        }
+        expect(await second).to.equal(false);
+        expect(requests).to.deep.equal(['GET /credentials']);
+      },
+    );
   });
 
   it('reports queue losses in rate-limited totals without event data', async () => {
