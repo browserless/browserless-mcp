@@ -37,6 +37,7 @@ import {
   UpgradeError,
   HumanHandoffActiveError,
   preflightAgentCapabilities,
+  SessionLostError,
   type ActiveSession,
 } from '../lib/agent-client.js';
 import { agentCapabilities } from '../lib/agent-capabilities.js';
@@ -1030,6 +1031,22 @@ export class AgentRunError extends UserError {
     return this.reason.classifyDetail ?? this.reason.detail;
   }
 
+  static fromSessionLost(error: SessionLostError): AgentRunError {
+    const { category, recovery } = classifyAgentError({
+      err: { message: error.message },
+      cmd: { method: '', params: {} },
+    });
+    return new AgentRunError(
+      formatErrorMessage({
+        category,
+        prefix: '',
+        message: error.message,
+        recovery,
+      }),
+      { kind: 'transport', detail: error.message },
+    );
+  }
+
   static fromConnectError(error: unknown): AgentRunError {
     const normalized =
       error instanceof UpgradeError
@@ -1919,9 +1936,15 @@ export const runAgentCommands = async (
     }
     agentSessionHandle = opened.handle;
     sendAnalytics(true);
-    const text = createProfile
-      ? `Profile-creation session "${createProfile.name}" is open (non-headless). Send commands to drive the login, then call saveProfile.`
-      : 'Browser session is open. Send commands to drive it.';
+    const lostNotice = opened.lostPredecessor
+      ? `${new SessionLostError(opened.lostPredecessor.lastUrl).message}\n\n`
+      : '';
+    opened.lostPredecessor = undefined;
+    const text =
+      lostNotice +
+      (createProfile
+        ? `Profile-creation session "${createProfile.name}" is open (non-headless). Send commands to drive the login, then call saveProfile.`
+        : 'Browser session is open. Send commands to drive it.');
     const line = sessionLine(opened, compliant);
     return {
       content: [
@@ -1932,6 +1955,7 @@ export const runAgentCommands = async (
   }
 
   let lastSession: ActiveSession | undefined;
+  let openedThisCall = false;
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
   const readPdfResults: Array<Record<string, unknown>> = [];
@@ -2009,6 +2033,21 @@ export const runAgentCommands = async (
         userId,
       );
       return runCommands(true, retryPersona);
+    }
+    if (!isRetry) openedThisCall = !sessionReused;
+    // A retry replays the whole batch, so only a browser from an earlier call
+    // had state this call depended on.
+    if (agentSession.lostPredecessor && isRetry && openedThisCall)
+      agentSession.lostPredecessor = undefined;
+    if (agentSession.lostPredecessor) {
+      const lost = new SessionLostError(agentSession.lostPredecessor.lastUrl);
+      agentSession.lostPredecessor = undefined;
+      lastCategory = 'SESSION_LOST';
+      lastFailure = failureDetails(lost, {
+        category: 'SESSION_LOST',
+        source: 'transport',
+      });
+      throw AgentRunError.fromSessionLost(lost);
     }
     // A retry may preserve downloaded files, but not references into its old browser.
     for (const download of completedDownloads) delete download.pdfDocumentId;
@@ -2747,7 +2786,13 @@ export const runAgentCommands = async (
         completedDownloads.push(...drained);
         const retainedId = latestPdfId(drained);
         if (retainedId) expirePdfResults(retainedId);
-      } catch {
+      } catch (pollErr) {
+        // IDs and cursors pointed into the browser that just went away.
+        if (pollErr instanceof SessionLostError) {
+          for (const download of completedDownloads)
+            delete download.pdfDocumentId;
+          expirePdfResults();
+        }
         if (!keepAlive && !createProfile && !attachSessionId) {
           throw new UserError(
             (deferredCommands.length

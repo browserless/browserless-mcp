@@ -4,6 +4,7 @@ If the browserless_skill schema accepts \`site\`, call that separate tool with \
 Use only features described for the connected target. If the task needs sign-in and the agent guidance supports saved profiles, call browserless_profiles first and pass a matching profile's name as \`profile\`.
 When an inline widget is shown, let it present the data. Do not recreate its charts, gauges, or tables in chat. Keep your reply to a brief acknowledgement unless the user asks for analysis, comparison, or specific values. Without a widget, answer normally from the tool output.
 If the task needs sign-in, the agent supports saved profiles, and no profile matches the site, load the \`profile-import\` skill before offering an import on the user's own machine.
+If this MCP connection drops, reconnect and reuse your browserless_agent \`sessionId\`.
 Never send the user to the Browserless dashboard for something these tools can finish, and never print or echo an API token.`;
 
 export const serverInstructions = (compliant: boolean): string | undefined =>
@@ -162,7 +163,7 @@ After async triggers (search, submit), use \`wait*\` before snapshot; use \`wait
 ## Error Recovery
 Errors tagged \`Category: <NAME>\`:
 - **SELECTOR_MISS** — re-snapshot; retry \`< selector\` if not already deep-ref
-- **SESSION_LOST** — a fresh session was opened automatically; re-goto + snapshot (prior state gone)
+- **SESSION_LOST** — browser gone; same \`sessionId\` gets a new one: re-goto last page + snapshot
 - **UNAUTHORIZED** / **FORBIDDEN** — pick different path
 - **NOT_FOUND** — different URL
 - **SERVER_ERROR** — backoff, retry once
@@ -298,7 +299,7 @@ After async triggers (search, submit), use \`wait*\` before snapshot — \`waitF
 ## Error Recovery
 Errors tagged \`Category: <NAME>\`:
 - **SELECTOR_MISS** — re-snapshot; retry \`< selector\` if not already deep-ref
-- **SESSION_LOST** — a fresh session was opened automatically; re-goto + snapshot (prior state gone)
+- **SESSION_LOST** — browser gone; same \`sessionId\` gets a new one: re-goto last page + snapshot
 - **UNAUTHORIZED** / **FORBIDDEN** — pick a different path
 - **NOT_FOUND** — different URL
 - **SERVER_ERROR** — backoff, retry once
@@ -361,12 +362,15 @@ export const sessionContinuityNote = (
       `Treat the handle as conversation state, not a one-off: the moment you receive it, ` +
       `record it wherever you keep working notes for this task (memory, scratchpad, plan, ` +
       `todo list) so it survives context trimming or a summary. Re-read it from there rather ` +
-      `than scrolling back for it.\n` +
+      `than scrolling back for it. Keep the current URL and next step beside it.\n` +
+      `If the MCP connection drops (502, \`Session not found\`), reconnect and resend the ` +
+      `handle: the browser survives.\n` +
       `**Only ever send a handle the server gave you.** Never invent, guess, shorten, or ` +
       `derive one — a made-up value opens a different browser, and a guessable one can ` +
       `collide with another conversation. The handle stays the right value to send for the ` +
-      `whole task even if a call failed or the browser was reclaimed: re-sending it is how ` +
-      `you get back, so keep using it instead of starting over without it. The exception is ` +
+      `whole task even if a call failed or the browser was lost: re-sending it is how ` +
+      `you get back, so keep using it instead of starting over without it. A lost browser ` +
+      `answers \`SESSION_LOST\` once; the next call opens a new one. The exception is ` +
       `\`close\` or a one-shot response: that ends the browser deliberately. A one-shot reply's id is only for reporting the outcome; ` +
       `a later call with it for any other work starts a fresh, blank browser.`;
 

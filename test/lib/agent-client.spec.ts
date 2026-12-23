@@ -27,6 +27,7 @@ import {
   startHumanHandoff,
   releaseHumanHandoff,
   HumanHandoffActiveError,
+  SessionLostError,
   UpgradeError,
 } from '../../src/lib/agent-client.js';
 import type { PersonaOptions, ProxyOptions } from '../../src/@types/types.js';
@@ -645,7 +646,7 @@ describe('agent-client reconnection telemetry', () => {
   });
 
   for (const source of [undefined, 'test-client']) {
-    it(`forwards the session handle on initial connection and reconnect (source=${source})`, async () => {
+    it(`forwards the session handle and never relaunches a lost plain browser (source=${source})`, async () => {
       const upgrades = sinon.spy(http.Server.prototype, 'emit');
       const server = await makeRespondingServer(() => ({}));
       try {
@@ -665,13 +666,13 @@ describe('agent-client reconnection telemetry', () => {
         );
         session.ws.terminate();
         await closed;
-        await send(session, 'getCookies');
+        await assert.rejects(send(session, 'getCookies'), SessionLostError);
 
         const headers = upgrades
           .getCalls()
           .filter((call) => call.args[0] === 'upgrade')
           .map((call) => (call.args[1] as http.IncomingMessage).headers);
-        expect(headers).to.have.length(2);
+        expect(headers).to.have.length(1);
         for (const upgrade of headers) {
           expect(upgrade['x-browserless-agent-session']).to.equal(
             session.handle,
@@ -687,8 +688,7 @@ describe('agent-client reconnection telemetry', () => {
     });
   }
 
-  it('reports a fresh connection when send reconnects an acquired session', async () => {
-    const clock = sinon.useFakeTimers({ now: 1000, toFake: ['Date'] });
+  it('refuses to run a command on a replacement for a lost plain browser', async () => {
     const server = await makeRespondingServer(() => ({}));
     try {
       const session = await getOrCreateSession(
@@ -696,16 +696,158 @@ describe('agent-client reconnection telemetry', () => {
         server.url,
         'tok',
       );
-      session.mediaPageUrl = 'https://previous.example/';
+      session.lastUrl = 'https://previous.example/';
       session.ws.terminate();
-      clock.setSystemTime(9000);
       const acquired = sinon.spy();
-      await send(session, 'getCookies', {}, undefined, acquired);
-      expect(acquired.calledOnceWithExactly(false, 0)).to.equal(true);
-      expect(session.mediaPageUrl).to.equal(undefined);
-      expect(server.hits()).to.equal(2);
+      await assert.rejects(
+        send(session, 'getCookies', {}, undefined, acquired),
+        (err: unknown) =>
+          err instanceof SessionLostError &&
+          err.lastUrl === 'https://previous.example/' &&
+          err.message.includes('Last page: https://previous.example/'),
+      );
+      expect(acquired.called).to.equal(false);
+      expect(server.hits()).to.equal(1);
     } finally {
       await server.close();
+    }
+  });
+
+  it('flags a browser relaunched under a lost handle with the last page', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    try {
+      const open = () =>
+        getOrCreateSession(
+          'lost-relaunch',
+          server.url,
+          'tok',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          'lost-relaunch-handle',
+        );
+      const first = await open();
+      first.lastUrl = 'https://shop.example/cart';
+      const closed = new Promise<void>((resolve) =>
+        first.ws.once('close', () => resolve()),
+      );
+      first.ws.terminate();
+      await closed;
+
+      const second = await open();
+      expect(second).to.not.equal(first);
+      expect(second.lostPredecessor).to.deep.equal({
+        lastUrl: 'https://shop.example/cart',
+      });
+      // Reported once: the same browser is not flagged again.
+      second.lostPredecessor = undefined;
+      expect((await open()).lostPredecessor).to.equal(undefined);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('does not flag a handle whose browser was closed on purpose', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    try {
+      const open = () =>
+        getOrCreateSession(
+          'closed-relaunch',
+          server.url,
+          'tok',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          'closed-relaunch-handle',
+        );
+      await open();
+      closeSession(
+        'closed-relaunch',
+        'tok',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'closed-relaunch-handle',
+      );
+      expect((await open()).lostPredecessor).to.equal(undefined);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('flags a server-minted handle this process never opened', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    try {
+      const session = await getOrCreateSession(
+        'unknown-minted',
+        server.url,
+        'tok',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        's:00000000-0000-0000-0000-00000000dead',
+      );
+      expect(session.lostPredecessor).to.deep.equal({});
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reports a lost creation browser when re-attaching fails', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    const gone = await makeRejectingServer(404, 'session not found');
+    const fetchStub = sinon
+      .stub(globalThis, 'fetch')
+      .callsFake(
+        async () =>
+          new Response(
+            JSON.stringify({ id: `creation-${fetchStub.callCount}` }),
+            { status: 200 },
+          ),
+      );
+    const open = () =>
+      getOrCreateSession(
+        'creation-lost',
+        server.url,
+        'tok',
+        undefined,
+        undefined,
+        { name: 'lost-profile' },
+        undefined,
+        false,
+        undefined,
+        'creation-lost-handle',
+      );
+    try {
+      const first = await open();
+      first.lastUrl = 'https://login.example/';
+      // The creation browser is gone: its worker no longer knows the id.
+      (first as { attachApiUrl?: string }).attachApiUrl = gone.url;
+      const closed = new Promise<void>((resolve) =>
+        first.ws.once('close', () => resolve()),
+      );
+      first.ws.terminate();
+      await closed;
+
+      const second = await open();
+      expect(gone.hits()).to.equal(1);
+      expect(second).to.not.equal(first);
+      expect(second.lostPredecessor).to.deep.equal({
+        lastUrl: 'https://login.example/',
+      });
+    } finally {
+      await server.close();
+      await gone.close();
     }
   });
 });
@@ -3876,16 +4018,17 @@ describe('agent-client createProfile with os and humanlike', () => {
         const session = recovery === 'reconnect' ? first : await open();
         const response = await send(session, 'getCookies');
         expect(response.result).to.deep.equal({ ok: true });
-        expect(fetchStub.callCount).to.equal(recovery === 'reconnect' ? 1 : 2);
+        // Both paths re-attach to the surviving creation browser.
+        expect(session).to.equal(first);
+        expect(session.lostPredecessor).to.equal(undefined);
+        expect(fetchStub.callCount).to.equal(1);
         for (const call of fetchStub.getCalls()) {
           expect(
             new URL(call.args[0]).searchParams.get('emulationOs'),
           ).to.equal('macos');
         }
         const attach = new URL(server.upgradeUrls()[1]!, server.url);
-        expect(attach.searchParams.get('sessionId')).to.equal(
-          recovery === 'reconnect' ? 'profile-1' : 'profile-2',
-        );
+        expect(attach.searchParams.get('sessionId')).to.equal('profile-1');
         expect(attach.searchParams.has('emulationOs')).to.equal(false);
         expect(session.persona?.emulationOs).to.equal('macos');
       } finally {

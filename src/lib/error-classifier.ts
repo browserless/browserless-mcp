@@ -17,7 +17,7 @@ const RECOVERY: Record<ErrorCategory, string> = {
   SELECTOR_MISS:
     'Re-snapshot — the element is not in the current DOM. If you have not tried it yet, retry with a deep selector "< selector" in case the element is inside a shadow root.',
   SESSION_LOST:
-    'A fresh session was opened automatically. Re-run goto then snapshot — page state from before the failure is gone.',
+    'Call browserless_agent again with the same sessionId to get a new browser, goto the last page (shown above, or from your notes), snapshot, and redo any login or form steps.',
   UNAUTHORIZED:
     'The server returned 401. Authentication is missing or invalid; the page is not reachable from this session. Do not retry the prior selector.',
   FORBIDDEN:
@@ -68,6 +68,7 @@ const WS_LOSS_PATTERNS = [
   /WebSocket closed/i,
   /WebSocket connection failed/i,
   /Agent WebSocket connection failed/i,
+  /^Browser session lost:/,
 ];
 
 const TIMEOUT_PATTERNS = [/timed out/i, /\btimeout\b/i];

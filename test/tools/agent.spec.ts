@@ -3759,7 +3759,7 @@ describe('browserless_agent one-shot sessions', () => {
         });
       });
       try {
-        const result = await getAgentExecute(url)(
+        const run = getAgentExecute(url)(
           {
             commands: [
               { method: 'getDownloads' },
@@ -3770,7 +3770,22 @@ describe('browserless_agent one-shot sessions', () => {
           },
           mockContext,
         );
-        expect(connections).to.equal(reconnectAt === 'unchanged' ? 1 : 2);
+        if (reconnectAt === 'command') {
+          // The browser opened in this call is replayed once, then reported lost.
+          let error: unknown;
+          try {
+            await run;
+          } catch (caught) {
+            error = caught;
+          }
+          expect(String(error)).to.include('Category: SESSION_LOST');
+          expect(String(error)).not.to.include('old-socket-pdf');
+          expect(connections).to.equal(2);
+          return;
+        }
+        const result = await run;
+        // A lost socket is never silently replaced to poll downloads.
+        expect(connections).to.equal(1);
         const notice = (result as { content: Content[] }).content.find(
           (item) => item.type === 'text' && item.text.includes('Downloads:'),
         );
@@ -3818,7 +3833,7 @@ describe('browserless_agent one-shot sessions', () => {
             mockContext,
           ),
         );
-        expect(connections).to.equal(reconnect ? 2 : 1);
+        expect(connections).to.equal(1);
         expect(text).to.include('kept PDF text');
         expect(text.includes('old-socket-pdf')).to.equal(!reconnect);
         expect(text.includes('offset')).to.equal(!reconnect);
@@ -4452,9 +4467,9 @@ describe('browserless_agent one-shot sessions', () => {
     [undefined, undefined, false],
     [undefined, true, true],
     [undefined, false, false],
-    ['echoed-one-shot', undefined, true],
-    ['echoed-one-shot', true, true],
-    ['echoed-one-shot', false, false],
+    ['echoed-one-shot-default', undefined, true],
+    ['echoed-one-shot-kept', true, true],
+    ['echoed-one-shot-closed', false, false],
   ] as const) {
     it(`resolves lifetime for sessionId=${sessionId}, keepSessionAlive=${keepSessionAlive}`, async () => {
       const methods: string[] = [];
@@ -4541,7 +4556,10 @@ describe('browserless_agent one-shot sessions', () => {
         const execute = getAgentExecute(srv.url);
         const args = {
           method: 'text',
-          sessionId: 'createProfile' in extra ? undefined : 'retained-one-shot',
+          sessionId:
+            'createProfile' in extra
+              ? undefined
+              : `retained-one-shot-${Object.keys(extra).join('-') || 'default'}`,
           ...extra,
         };
         const result = await execute(args, mockContext);
@@ -4608,7 +4626,7 @@ describe('browserless_agent one-shot sessions', () => {
         const execute = getAgentExecute(srv.url);
         const context = {
           ...mockContext,
-          session: { attachSessionId: 'attached-one-shot' },
+          session: { attachSessionId: `attached-one-shot-${keepSessionAlive}` },
         };
         const args = { method: 'text', keepSessionAlive };
         const result = await execute(args, context);
@@ -4860,10 +4878,16 @@ describe('browserless_agent OAuth session ownership', () => {
         .match(/sessionId: (s:[A-Za-z0-9:_-]+)/)?.[1];
       expect(handle).to.be.a('string');
 
-      await execute(
-        { method: 'snapshot', sessionId: handle },
-        context('user-b', 'transport-b'),
-      );
+      // To user B the handle names no browser of theirs, so it reads as lost.
+      try {
+        await execute(
+          { method: 'snapshot', sessionId: handle },
+          context('user-b', 'transport-b'),
+        );
+        expect.fail('expected SESSION_LOST');
+      } catch (error) {
+        expect((error as Error).message).to.include('Category: SESSION_LOST');
+      }
 
       expect(srv.hits()).to.equal(2);
     } finally {
@@ -5568,7 +5592,7 @@ describe('browserless_agent persona creation guard', () => {
         {
           ...mockContext,
           sessionId: 'persona-attach-default',
-          session: { attachSessionId: 'existing-browser' },
+          session: { attachSessionId: 'persona-default-existing-browser' },
         },
       );
 
@@ -6006,10 +6030,18 @@ describe('browserless_agent retry-guard (runCommands)', () => {
       const sessionId = /sessionId: (\S+)/.exec(openedText)?.[1];
       expect(sessionId).to.match(/^s:/);
 
-      await execute(
-        { method: 'snapshot', sessionId },
-        ctx('retry-persona-follow-up'),
-      );
+      let error: unknown;
+      try {
+        await execute(
+          { method: 'snapshot', sessionId },
+          ctx('retry-persona-follow-up'),
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(String(error))
+        .to.include('Category: SESSION_LOST')
+        .and.include('Last page: https://example.com/');
 
       expect(
         srv.hits(),
@@ -6538,11 +6570,17 @@ describe('browserless_agent _prompt capture', () => {
         session_age_ms: 915_000,
       });
       // Strictly greater than the idle TTL, measured from the previous call.
+      // The reaped browser is reported once rather than silently replaced.
       clock.setSystemTime(1_816_001);
-      await execute(
-        { method: 'getCookies', sessionId: params.sessionId },
-        context,
-      );
+      try {
+        await execute(
+          { method: 'getCookies', sessionId: params.sessionId },
+          context,
+        );
+        expect.fail('expected SESSION_LOST');
+      } catch (error) {
+        expect((error as Error).message).to.include('Category: SESSION_LOST');
+      }
       expect(fire.lastCall.args[2]).to.include({
         session_reused: false,
         session_age_ms: 0,
@@ -7271,6 +7309,7 @@ describe('saved-login reminders through browserless_agent', () => {
           'fatal',
           'failed goto',
           'transport',
+          'retry survives',
           'retry fails navigation',
         ].includes(failure);
         expect(
@@ -7491,8 +7530,12 @@ describe('saved-login notices through browserless_agent', () => {
               ? { method: 'click', params: { selector: 'a' } }
               : evaluate;
         const first =
-          scenario === 'error'
-            ? await run(report(), last).then(
+          scenario === 'error' || scenario === 'retry'
+            ? await run(
+                ...(scenario === 'retry' ? [{ method: 'snapshot' }] : []),
+                report(outcome),
+                last,
+              ).then(
                 () => {
                   throw new Error('expected evaluation to fail');
                 },
@@ -7538,7 +7581,10 @@ describe('saved-login notices through browserless_agent', () => {
               'or if shop.example.com is a sign-in redirect for a site the user expected the profile to restore access to',
             );
         if (scenario === 'error') expect(first).to.include('evaluation failed');
-        if (scenario === 'retry') expect(clicks).to.equal(2);
+        if (scenario === 'retry') {
+          expect(first).to.include('Category: SESSION_LOST');
+          expect(clicks).to.equal(1);
+        }
         if (scenario === 'second report') {
           const duplicate = report();
           duplicate.params.checkpointId = 'different-label';
