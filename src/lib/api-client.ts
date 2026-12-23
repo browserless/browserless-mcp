@@ -753,7 +753,7 @@ export function createApiClient(
         body: {
           url: params.url,
           options: params.fullPage
-            ? { type, quality: 80, fullPage: true }
+            ? { type, quality: 90, fullPage: true }
             : { type },
           viewport: { width, height, deviceScaleFactor, isMobile: mobile },
           blockConsentModals: true,

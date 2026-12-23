@@ -156,7 +156,7 @@ describe('browserless_screenshot tool', () => {
       fetchStub.firstCall.args[1].body,
       JSON.stringify({
         url,
-        options: { type: 'jpeg', quality: 80, fullPage: true },
+        options: { type: 'jpeg', quality: 90, fullPage: true },
         viewport: {
           width: 412,
           height: 823,

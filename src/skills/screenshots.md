@@ -26,7 +26,7 @@ Capture smallest region that answers the question.
 ## Format
 
 - **PNG** (default) — lossless, crisp text/UI
-- **JPEG** `quality: 70-85` — smaller for photos/full-page
+- **JPEG** `quality: 90` or higher — smaller for photos/full-page; below 90 Chrome writes a JPEG layout some chat clients display covered in coloured stripes
 - **WebP** — better compression than JPEG
 - **`omitBackground: true`** — for transparent elements
 

@@ -645,7 +645,7 @@ const ScreenshotCommandSchema = z.object({
   params: z
     .object({
       type: ScreenshotTypeSchema.optional().describe(
-        'Image format. Default "png". Use "jpeg" for smaller payloads on large pages.',
+        'Image format. Default "png". Use "jpeg" for smaller payloads on large pages; with "jpeg" pass quality 90 or higher, since below 90 Chrome writes a JPEG layout some chat clients display covered in coloured stripes.',
       ),
       fullPage: z
         .boolean()
