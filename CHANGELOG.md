@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.59.0](https://github.com/browserless/browserless-mcp/compare/v1.58.0...v1.59.0) (2026-12-23)
+
+
+### Features
+
+* add browserless_screenshot tool ([#689](https://github.com/browserless/browserless-mcp/issues/689)) ([5cd457e](https://github.com/browserless/browserless-mcp/commit/5cd457efd630213f3945aa2df2b71e1f87cc0402))
+* confirm MCP feedback before sending ([#681](https://github.com/browserless/browserless-mcp/issues/681)) ([0343540](https://github.com/browserless/browserless-mcp/commit/03435408ecedf1e3c5eb0bae6d81172675b8f890))
+* support tab selection for live streams ([#392](https://github.com/browserless/browserless-mcp/issues/392)) ([0ddee60](https://github.com/browserless/browserless-mcp/commit/0ddee60d816eaf829e6cc8f381643f688f7c7157))
+
+
+### Bug Fixes
+
+* update Docker Node runtime to 26.15.1 ([#705](https://github.com/browserless/browserless-mcp/issues/705)) ([1468c73](https://github.com/browserless/browserless-mcp/commit/1468c73fe906fa5ce268b586585961e4b9b09c29))
+
 ## [1.58.0](https://github.com/browserless/browserless-mcp/compare/v1.57.0...v1.58.0) (2026-12-22)
 
 
