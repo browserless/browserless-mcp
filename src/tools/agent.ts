@@ -551,8 +551,8 @@ type FormatOpts = {
 
 export type FileLink = { owner: string; complianceMode?: boolean };
 
-// ponytail: selector and last-snapshot heuristic; a credential typed into an
-// unlabelled field missing from the snapshot still gets a link.
+// ponytail: selector and last-snapshot heuristic; a credential typed into a
+// field that neither its selector nor the last snapshot marks still gets a link.
 export const CREDENTIAL_FIELD = /pass|pwd|otp|mfa|2fa|one-time-code/i;
 
 const CREDENTIAL_METHODS = new Set([
@@ -569,7 +569,13 @@ export const mayCarryCredential = (
   if (CREDENTIAL_METHODS.has(cmd.method)) return true;
   if (cmd.method !== 'type') return false;
   const selector = String(cmd.params.selector);
-  const field = snapshot.find((el) => el.selector === selector);
+  // Snapshots may prefix the tag (`input#field`) where the caller omits it.
+  const bare = (s: string) => s.replace(/^[a-z][\w-]*(?=[#.[])/i, '');
+  const field = snapshot.find(
+    (el) =>
+      bare(el.selector) === bare(selector) ||
+      (!!el.id && `#${el.id}` === selector),
+  );
   return (
     CREDENTIAL_FIELD.test(selector) ||
     field?.type === 'password' ||

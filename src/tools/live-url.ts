@@ -142,7 +142,7 @@ async function createLiveURL(
     throw new UserError('PNG only supports explicit quality 100.');
   }
   // A person may sign in through an interactive link, so set this before it exists.
-  if (options.interactable === true && token)
+  if (options.interactable !== false && token)
     markCallerSessionsSignedIn(apiUrl, token, userId);
   const started = Date.now();
   const result = await client.createLiveURL(browserId, options);

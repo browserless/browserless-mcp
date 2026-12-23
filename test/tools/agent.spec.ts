@@ -12,6 +12,7 @@ import {
   describeReadyDownload,
   fileLinkFor,
   CREDENTIAL_FIELD,
+  mayCarryCredential,
   formatErrorMessage,
   formatRecordingToDisk,
   formatScreenshotContent,
@@ -1546,6 +1547,38 @@ describe('describeReadyDownload file links', () => {
       expect(CREDENTIAL_FIELD.test(selector), selector).to.be.true;
     for (const selector of ['#search', 'input[name=q]', 'textarea'])
       expect(CREDENTIAL_FIELD.test(selector), selector).to.be.false;
+  });
+
+  it('matches a typed selector to its snapshot field with or without the tag', () => {
+    const snapshot = [
+      {
+        ref: 1,
+        role: 'textbox',
+        name: 'Secret',
+        selector: 'input#field',
+        tag: 'input',
+        id: 'field',
+        type: 'password',
+      },
+      {
+        ref: 2,
+        role: 'textbox',
+        name: 'Name',
+        selector: 'input#name',
+        tag: 'input',
+        id: 'name',
+      },
+    ];
+    for (const selector of ['input#field', '#field'])
+      expect(
+        mayCarryCredential({ method: 'type', params: { selector } }, snapshot),
+        selector,
+      ).to.be.true;
+    for (const selector of ['input#name', '#name'])
+      expect(
+        mayCarryCredential({ method: 'type', params: { selector } }, snapshot),
+        selector,
+      ).to.be.false;
   });
 
   it('gives no link settings for a signed-in browser', () => {
