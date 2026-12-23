@@ -769,8 +769,10 @@ describe('agent-client reconnection telemetry', () => {
         openReporting('lost-relaunch', server.url, 'lost-relaunch-handle');
       const { session: first } = await open();
       first.lastUrl = 'https://shop.example/cart';
-      // A navigation after the last snapshot is the newer page.
-      first.mediaPageUrl = 'https://shop.example/checkout';
+      // A navigation after the last snapshot is the newer page, kept even
+      // after the next command clears the capture URL.
+      first.pageUrl = 'https://shop.example/checkout';
+      first.mediaPageUrl = undefined;
       await loseBrowser(first);
 
       const second = await open();
@@ -911,6 +913,12 @@ describe('agent-client reconnection telemetry', () => {
         openReporting('lost-reported', server.url, 'lost-reported-handle');
       const { session: first } = await open();
       await loseBrowser(first);
+      const { session: other } = await openReporting(
+        'lost-reported-other',
+        server.url,
+        'lost-reported-other-handle',
+      );
+      // A late failure of another browser leaves this one's record.
       destroySession(
         'lost-reported',
         'tok',
@@ -922,7 +930,24 @@ describe('agent-client reconnection telemetry', () => {
         undefined,
         undefined,
         undefined,
-        first,
+        other,
+        true,
+      );
+      const second = await open();
+      expect(second.lost).to.deep.equal({ lastUrl: undefined });
+      await loseBrowser(second.session);
+      destroySession(
+        'lost-reported',
+        'tok',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'lost-reported-handle',
+        undefined,
+        undefined,
+        undefined,
+        second.session,
         true,
       );
       expect((await open()).lost).to.equal(undefined);

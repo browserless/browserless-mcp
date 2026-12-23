@@ -2775,9 +2775,12 @@ export const runAgentCommands = async (
       if (
         activeSnapshot ||
         (TOP_FRAME_NAVIGATION_METHODS.has(cmd.method) && !cmd.params.frameId)
-      )
+      ) {
         agentSession.mediaPageUrl =
           typeof observedUrl === 'string' ? observedUrl : undefined;
+        if (agentSession.mediaPageUrl)
+          agentSession.pageUrl = agentSession.mediaPageUrl;
+      }
       results.push({
         ...cmd,
         result: resp.result,

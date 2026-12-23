@@ -560,7 +560,12 @@ const MAX_RETAINED_CONFIGS = 500;
 // re-attach; the rest keep just the last URL rather than their snapshot caches.
 const lostSessions = new Map<
   string,
-  { lastUrl?: string; reattachable?: ActiveSession }
+  {
+    lastUrl?: string;
+    reattachable?: ActiveSession;
+    // The lost browser, so a late failure of an older one leaves this record.
+    owner?: WeakRef<ActiveSession>;
+  }
 >();
 // Every key this process has opened. A server-minted handle (`s:`) missing here
 // belonged to an earlier process or another server, so its browser is gone too.
@@ -583,8 +588,9 @@ const remember = <T>(map: Map<string, T>, key: string, value: T) => {
 };
 const markLost = (key: string, session: ActiveSession) =>
   remember(lostSessions, key, {
-    lastUrl: session.mediaPageUrl ?? session.lastUrl,
+    lastUrl: session.pageUrl ?? session.lastUrl,
     reattachable: session.creationSessionId ? session : undefined,
+    owner: new WeakRef(session),
   });
 // Delete by identity, not by a captured key: adoption re-keys a live session.
 // Still cached means nobody closed it on purpose.
@@ -1864,6 +1870,8 @@ export const getOrCreateSession = async (
         // Keep the idle sweep off it while the re-attach is pending.
         reattachable.lastUsedAt = Date.now();
         await reattach(reattachable);
+        // The browser survived, whatever an evicted known-handle entry implied.
+        loss.browser = undefined;
         return reattachable;
       } catch {
         if (sessions.get(key) === reattachable) sessions.delete(key);
@@ -2029,7 +2037,13 @@ const reattach = async (session: ActiveSession): Promise<void> => {
     session.reconnecting = undefined;
   }));
   if (session.ws === ws) return;
+  const previous = session.ws;
   session.ws = ws;
+  try {
+    previous.close();
+  } catch {
+    /* already closed */
+  }
   session.msgId = 0;
   session.mediaPageUrl = undefined;
   createdAt.set(session, Date.now());
@@ -2059,7 +2073,7 @@ export const send = async (
       // Only a creation session's browser outlives its socket; reconnecting
       // anything else would launch a blank browser and run the command there.
       if (!session.creationSessionId)
-        throw new SessionLostError(session.mediaPageUrl ?? session.lastUrl);
+        throw new SessionLostError(session.pageUrl ?? session.lastUrl);
       await reattach(session);
       onSession?.(false, 0);
     }
@@ -2242,7 +2256,11 @@ export const destroySession = (
       );
   const key = sessionCacheKey(handle, token, userId);
   const session = sessions.get(key);
-  if (lossReported && (!session || session === expectedSession))
+  if (
+    lossReported &&
+    expectedSession &&
+    lostSessions.get(key)?.owner?.deref() === expectedSession
+  )
     lostSessions.delete(key);
   // A failed command may belong to a browser evicted before its reply arrived.
   if (expectedSession && session !== expectedSession) return;
