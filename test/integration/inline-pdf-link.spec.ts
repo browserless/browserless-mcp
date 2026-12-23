@@ -76,7 +76,7 @@ describe('Inline PDF delivery over MCP', () => {
         if (profile) {
           assert.match(
             text,
-            /It was made with a saved login, so no link was created\./,
+            /It may show signed-in content, so no link was created\./,
           );
           assert.ok(!JSON.stringify(content).includes('/mcp/files/'));
           return;

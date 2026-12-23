@@ -590,6 +590,8 @@ export function registerStripeLinkCheckoutTool(
             }
           }
           const { browser_session_handle: _handle, ...command } = params;
+          // The page now holds payment details; keep its files off token-free links.
+          session.signedIn = true;
           let response;
           try {
             response = await send(

@@ -1287,7 +1287,7 @@ const agentParamsObject = z.object({
     .optional()
     .describe(
       'Arm screen-video recording at session launch. Use `startRecording` / ' +
-        '`stopRecording`; stopping returns a single-use WebM link, never bytes.',
+        '`stopRecording`; stopping returns a WebM download link, never bytes.',
     ),
   profile: profileField(
     'when the agent session connects',

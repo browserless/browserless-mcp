@@ -6,7 +6,7 @@ import { profileField } from './schemas.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { downloadExtension } from '../lib/download-store.js';
 import { inlinePdfLine } from '../lib/agent-media.js';
-import { formatDownloads } from './agent.js';
+import { fileLinkFor, formatDownloads } from './agent.js';
 import type {
   FunctionParams,
   GenericApiResult,
@@ -222,6 +222,7 @@ export function registerFunctionTool(
             token,
             sessionId,
             artifactDelivery,
+            link: fileLinkFor(config, viewOwner, !!params.profile),
           },
         );
       }
@@ -236,7 +237,7 @@ export function registerFunctionTool(
                 {
                   filename: 'function-result.pdf',
                   data: response.data,
-                  profile: params.profile,
+                  signedIn: !!params.profile,
                 },
               )
             : 'This file is only attached to this reply; there is no link for it.';

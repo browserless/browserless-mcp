@@ -123,6 +123,7 @@ export async function startHumanHandoff(
   const key = [...sessions].find(([, active]) => active === session)?.[0];
   if (!key) throw new Error('The existing browser session is unavailable.');
   humanHandoffs.set(session, generation);
+  session.signedIn = true;
   const handoff: HumanHandoff = {
     key,
     session,
@@ -473,6 +474,21 @@ const retainedBindings = new Map<
   string,
   { profile?: string; compliant: boolean }
 >();
+
+/** Flag every agent browser of this caller; a live URL names a browser, not a session. */
+export const markCallerSessionsSignedIn = (
+  apiUrl: string,
+  token: string,
+  userId?: string,
+): void => {
+  for (const session of sessions.values())
+    if (
+      session.apiUrl === apiUrl &&
+      session.token === token &&
+      session.userId === userId
+    )
+      session.signedIn = true;
+};
 
 /** Resolve only the already-open handled browser; never reconnect or adopt. */
 export const getActiveSessionByHandle = (
@@ -1803,6 +1819,13 @@ export const getOrCreateSession = async (
       skillState: createSkillState(),
       repeatState: createRepeatState(),
       secretVisible: false,
+      signedIn: !!(
+        effectiveProfile ||
+        createProfile ||
+        handle.startsWith('attach:') ||
+        integrationId ||
+        source === 'autologin'
+      ),
       lastUsedAt: Date.now(),
     };
     createdAt.set(session, Date.now());
