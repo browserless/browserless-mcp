@@ -333,6 +333,7 @@ describe('MCP Server Integration', () => {
         'browserless_logs',
         'browserless_map',
         'browserless_profiles',
+        'browserless_screenshot',
         'browserless_search',
         'browserless_sessions',
         'browserless_smartscraper',
@@ -537,12 +538,13 @@ describe('MCP Server Integration', () => {
           'browserless_performance',
           'browserless_performance_result',
           'browserless_read_page',
+          'browserless_screenshot',
           'browserless_search',
         ];
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
         } else {
-          expect(names).to.have.length(26);
+          expect(names).to.have.length(27);
           expect(names).not.to.include('browserless_read_page');
           expect(names).to.include.members([
             ...connectorNames.filter(
