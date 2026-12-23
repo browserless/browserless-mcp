@@ -904,6 +904,60 @@ describe('agent-client reconnection telemetry', () => {
     }
   });
 
+  it('does not report a loss again once a failed call reported it', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    try {
+      const open = () =>
+        openReporting('lost-reported', server.url, 'lost-reported-handle');
+      const { session: first } = await open();
+      await loseBrowser(first);
+      destroySession(
+        'lost-reported',
+        'tok',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'lost-reported-handle',
+        undefined,
+        undefined,
+        undefined,
+        first,
+        true,
+      );
+      expect((await open()).lost).to.equal(undefined);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps a creation browser re-attached by send cached for later calls', async () => {
+    const server = await makeRespondingServer(() => ({}));
+    sinon.stub(globalThis, 'fetch').callsFake(
+      async () =>
+        new Response(JSON.stringify({ id: 'creation-send' }), {
+          status: 200,
+        }),
+    );
+    const open = () =>
+      openReporting('creation-send', server.url, 'creation-send-handle', {
+        name: 'send-profile',
+      });
+    try {
+      const { session: first } = await open();
+      await loseBrowser(first);
+      await send(first, 'getCookies');
+      expect(server.hits()).to.equal(2);
+      const again = await open();
+      expect(again.session).to.equal(first);
+      expect(again.lost).to.equal(undefined);
+      // Reused as is: no second re-attach socket.
+      expect(server.hits()).to.equal(2);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('does not bring back a lost record cleared by a close during recovery', async () => {
     const server = await makeRespondingServer(() => ({}));
     const gone = await makeRejectingServer(404, 'session not found');

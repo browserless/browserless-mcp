@@ -1128,7 +1128,7 @@ export class AgentRunError extends UserError {
       cmd: { method: '', params: {} },
     });
     const message = interrupted
-      ? `${error.message} ${interrupted}`
+      ? `${error.message}\n${interrupted}`
       : error.message;
     return new AgentRunError(
       formatErrorMessage({
@@ -2404,6 +2404,13 @@ export const runAgentCommands = async (
         }
         if (sendErr instanceof HumanHandoffActiveError)
           throw new UserError(sendErr.message);
+        const errMessage =
+          sendErr instanceof Error ? sendErr.message : String(sendErr);
+        const willRetry = !isRetry && !vaultWriteSent;
+        const classified = classifyAgentError({
+          err: { message: errMessage },
+          cmd,
+        });
         destroySession(
           mcpSessionId,
           token,
@@ -2416,10 +2423,9 @@ export const runAgentCommands = async (
           allowedDomains,
           userId,
           agentSession,
+          !willRetry && classified.category === 'SESSION_LOST',
         );
-        const errMessage =
-          sendErr instanceof Error ? sendErr.message : String(sendErr);
-        if (!isRetry && !vaultWriteSent) {
+        if (willRetry) {
           log.warn(
             `agent: ${cmd.method} failed (first attempt, retrying once): ${escapeDiagnosticString(errMessage)}`,
           );
@@ -2430,10 +2436,6 @@ export const runAgentCommands = async (
           );
           return runCommands(true, agentSession.persona ?? retryPersona);
         }
-        const classified = classifyAgentError({
-          err: { message: errMessage },
-          cmd,
-        });
         lastCategory = classified.category;
         lastFailure = commandFailure(sendErr, classified.category);
         throw new AgentRunError(
@@ -2476,6 +2478,7 @@ export const runAgentCommands = async (
             delete download.pdfDocumentId;
         const fatal = !!err.code && FATAL_CODES.has(err.code);
         if (fatal) {
+          // Fatal codes classify as SESSION_LOST, reported below when not retried.
           destroySession(
             mcpSessionId,
             token,
@@ -2488,6 +2491,7 @@ export const runAgentCommands = async (
             allowedDomains,
             userId,
             agentSession,
+            isRetry || vaultWriteSent,
           );
           if (!isRetry && !vaultWriteSent) {
             interruptedBatch = describeInterrupted(results, cmd.method);

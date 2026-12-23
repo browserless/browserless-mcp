@@ -2034,6 +2034,12 @@ const reattach = async (session: ActiveSession): Promise<void> => {
   session.mediaPageUrl = undefined;
   createdAt.set(session, Date.now());
   ws.on('close', () => forgetClosedSocket(ws));
+  // A re-attach from send() must put the browser back where later calls find it.
+  for (const [key, lost] of lostSessions)
+    if (lost.reattachable === session) {
+      lostSessions.delete(key);
+      sessions.set(key, session);
+    }
 };
 
 export const send = async (
@@ -2224,6 +2230,8 @@ export const destroySession = (
   allowedDomains?: string[],
   userId?: string,
   expectedSession?: ActiveSession,
+  // This call is reporting the loss itself, so the next one must not again.
+  lossReported = false,
 ): void => {
   const handle = attachSessionId
     ? `attach:${attachSessionId}`
@@ -2234,6 +2242,8 @@ export const destroySession = (
       );
   const key = sessionCacheKey(handle, token, userId);
   const session = sessions.get(key);
+  if (lossReported && (!session || session === expectedSession))
+    lostSessions.delete(key);
   // A failed command may belong to a browser evicted before its reply arrived.
   if (expectedSession && session !== expectedSession) return;
   if (session)
@@ -2251,7 +2261,7 @@ export const destroySession = (
       /* ignore */
     }
     sessions.delete(key);
-    markLost(key, session);
+    if (!lossReported) markLost(key, session);
   }
   pending.delete(key);
 };
