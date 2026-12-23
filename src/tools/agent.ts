@@ -2162,6 +2162,11 @@ export const runAgentCommands = async (
       return runCommands(true, retryPersona);
     }
     if (!isRetry) openedThisCall = !sessionReused;
+    // A replay must not repeat commands that already took effect: on a browser an
+    // earlier call opened, or on a creation or attached browser, which outlives
+    // its socket and would be re-attached rather than replaced.
+    const replayable = (completed: number) =>
+      !agentSession.creationSessionId && (openedThisCall || !completed);
     const lostPredecessor = sessionLoss;
     // A retry replays the whole batch, so only a browser from an earlier call
     // had state this call depended on.
@@ -2410,10 +2415,8 @@ export const runAgentCommands = async (
           throw new UserError(sendErr.message);
         const errMessage =
           sendErr instanceof Error ? sendErr.message : String(sendErr);
-        // Replaying a browser an earlier call opened would repeat commands that
-        // already took effect on it.
         const willRetry =
-          !isRetry && !vaultWriteSent && (openedThisCall || !results.length);
+          !isRetry && !vaultWriteSent && replayable(results.length);
         const classified = classifyAgentError({
           err: { message: errMessage },
           cmd,
@@ -2514,13 +2517,9 @@ export const runAgentCommands = async (
             allowedDomains,
             userId,
             agentSession,
-            isRetry || vaultWriteSent || !(openedThisCall || !results.length),
+            isRetry || vaultWriteSent || !replayable(results.length),
           );
-          if (
-            !isRetry &&
-            !vaultWriteSent &&
-            (openedThisCall || !results.length)
-          ) {
+          if (!isRetry && !vaultWriteSent && replayable(results.length)) {
             interruptedBatch = describeInterrupted(results, cmd.method);
             return runCommands(true, agentSession.persona ?? retryPersona);
           }
@@ -2809,7 +2808,13 @@ export const runAgentCommands = async (
           typeof observedUrl === 'string' ? observedUrl : undefined;
         if (agentSession.mediaPageUrl)
           agentSession.pageUrl = agentSession.mediaPageUrl;
-      }
+      } else if (
+        cmd.method === 'url' &&
+        !cmd.params.targetId &&
+        !cmd.params.frameId &&
+        typeof observedUrl === 'string'
+      )
+        agentSession.pageUrl = observedUrl;
       results.push({
         ...cmd,
         result: resp.result,

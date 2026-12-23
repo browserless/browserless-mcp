@@ -6315,6 +6315,7 @@ describe('browserless_agent retry-guard (runCommands)', () => {
     const srv = await makeRespondingServer((method, _params, ws) => {
       calls.push(method);
       if (method === 'getCookies') ws.terminate();
+      if (method === 'url') return { url: 'https://example.com/next' };
       return method === 'snapshot'
         ? {
             url: 'https://example.com/',
@@ -6338,7 +6339,11 @@ describe('browserless_agent retry-guard (runCommands)', () => {
       try {
         await execute(
           {
-            commands: [{ method: 'snapshot' }, { method: 'getCookies' }],
+            commands: [
+              { method: 'snapshot' },
+              { method: 'url' },
+              { method: 'getCookies' },
+            ],
             sessionId,
             keepSessionAlive: true,
           },
@@ -6349,13 +6354,53 @@ describe('browserless_agent retry-guard (runCommands)', () => {
       }
       expect(String(error))
         .to.include('Category: SESSION_LOST')
-        .and.include('Last page: https://example.com/')
-        .and.include('snapshot completed and getCookies failed');
+        .and.include('Last page: https://example.com/next')
+        .and.include('snapshot, url completed and getCookies failed');
       expect(calls, 'nothing replayed').to.deep.equal([
         'snapshot',
+        'url',
         'getCookies',
       ]);
       expect(srv.hits(), 'no replacement browser').to.equal(1);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('does not replay an attached browser batch opened in the same call', async () => {
+    const calls: string[] = [];
+    const srv = await makeRespondingServer((method, _params, ws) => {
+      calls.push(method);
+      if (method === 'getCookies') ws.terminate();
+      return method === 'snapshot'
+        ? {
+            url: 'https://example.com/',
+            title: 'Example',
+            elements: [],
+            time: 1,
+          }
+        : {};
+    });
+    try {
+      let error: unknown;
+      try {
+        await getAgentExecute(srv.url)(
+          { commands: [{ method: 'snapshot' }, { method: 'getCookies' }] },
+          {
+            ...mockContext,
+            sessionId: 'attached-no-replay',
+            session: { attachSessionId: 'attached-no-replay-browser' },
+          },
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(String(error))
+        .to.include('Category: SESSION_LOST')
+        .and.include('re-attach to this browser');
+      // The browser outlives its socket: replaying would repeat the snapshot on it.
+      expect(calls).to.deep.equal(['snapshot', 'getCookies']);
+      expect(srv.hits()).to.equal(1);
     } finally {
       await srv.close();
     }
