@@ -1,9 +1,17 @@
 import { expect } from 'chai';
-import fs, { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import fs, {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import sinon from 'sinon';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
   clearSession,
@@ -33,6 +41,43 @@ describe('download-store', () => {
     syncBuiltinESMExports();
     if (prev === undefined) delete process.env.BROWSERLESS_DOWNLOAD_DIR;
     else process.env.BROWSERLESS_DOWNLOAD_DIR = prev;
+  });
+
+  it('stores PDFs privately in fresh and existing default folders, without changing custom sharing', async function () {
+    if (process.platform === 'win32') this.skip();
+    const root = process.env.BROWSERLESS_DOWNLOAD_DIR!;
+    const originalUmask = process.umask(0o022);
+    const dir = join(root, 'browserless-mcp-downloads');
+    const save = () =>
+      storeDownload(
+        'result.pdf',
+        'application/pdf',
+        Buffer.from('%PDF'),
+        ownerA,
+      );
+    try {
+      sinon.stub(os, 'tmpdir').returns(root);
+      syncBuiltinESMExports();
+      delete process.env.BROWSERLESS_DOWNLOAD_DIR;
+      const fresh = await save();
+      expect((await stat(dir)).mode & 0o777).to.equal(0o700);
+      expect((await stat(fresh.path)).mode & 0o777).to.equal(0o600);
+
+      await chmod(dir, 0o755);
+      const existing = await save();
+      expect((await stat(dir)).mode & 0o777).to.equal(0o700);
+      expect((await stat(existing.path)).mode & 0o777).to.equal(0o600);
+
+      const shared = join(root, 'shared');
+      await mkdir(shared, { mode: 0o755 });
+      process.env.BROWSERLESS_DOWNLOAD_DIR = shared;
+      const custom = await save();
+      expect((await stat(shared)).mode & 0o777).to.equal(0o755);
+      expect((await stat(custom.path)).mode & 0o777).to.equal(0o644);
+    } finally {
+      process.umask(originalUmask);
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('derives a stable owner without exposing the token', () => {

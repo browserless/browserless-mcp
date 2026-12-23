@@ -1,4 +1,7 @@
 import { expect } from 'chai';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import sinon from 'sinon';
 import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
@@ -11,6 +14,8 @@ import {
 import type { GenericApiResult } from '../../src/@types/types.js';
 import type { McpConfig } from '../../src/@types/types.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
+import { FILE_TRANSFER_MAX_BYTES } from '../../src/lib/download-store.js';
+import { fileLinks } from '../../src/lib/view-store.js';
 
 const mockConfig: McpConfig = {
   browserlessToken: 'test-token',
@@ -60,9 +65,9 @@ describe('browserless_function tool', () => {
     sinon.restore();
   });
 
-  function getToolExecute(server: FastMCP) {
+  function getToolExecute(server: FastMCP, config = mockConfig) {
     const addToolSpy = sinon.spy(server, 'addTool');
-    registerFunctionTool(server, mockConfig);
+    registerFunctionTool(server, config);
     return addToolSpy.firstCall.args[0].execute;
   }
 
@@ -90,6 +95,8 @@ describe('browserless_function tool', () => {
     expect(description).to.include('NOT unwrapped');
     expect(description).to.include('Buffer');
     expect(description).to.include('200,000 characters');
+    expect(description).to.include('link that works for one hour');
+    expect(description).to.include('browserless_pdf');
   });
 
   it('describes direct byte returns and JSON text in the code parameter', () => {
@@ -309,6 +316,151 @@ describe('browserless_function tool', () => {
     expect(resource.resource.mimeType).to.equal('application/pdf');
     expect(resource.resource.blob).to.equal(pdfBuffer.toString('base64'));
     expect(resource.resource.uri).to.match(/\.pdf$/);
+  });
+
+  describe('inline file delivery', () => {
+    let downloads: string;
+    let previousDownloads: string | undefined;
+    const body = Buffer.from('%PDF-1.4\nfixture');
+
+    beforeEach(async () => {
+      previousDownloads = process.env.BROWSERLESS_DOWNLOAD_DIR;
+      downloads = await mkdtemp(join(tmpdir(), 'function-pdf-'));
+      process.env.BROWSERLESS_DOWNLOAD_DIR = downloads;
+    });
+
+    afterEach(async () => {
+      await fileLinks.clear();
+      if (previousDownloads === undefined)
+        delete process.env.BROWSERLESS_DOWNLOAD_DIR;
+      else process.env.BROWSERLESS_DOWNLOAD_DIR = previousDownloads;
+      await rm(downloads, { recursive: true, force: true });
+    });
+
+    async function call(
+      config: Partial<McpConfig>,
+      args: Record<string, unknown> = {},
+      mime = 'application/pdf',
+      bytes = body,
+    ) {
+      fetchStub.resolves(
+        new Response(bytes, { headers: { 'Content-Type': mime } }),
+      );
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const execute = getToolExecute(server, { ...mockConfig, ...config });
+      const { content } = (await execute(
+        { code: 'export default async () => {}', ...args },
+        mockContext,
+      )) as { content: Content[] };
+      const [metadata, attachment] = content;
+      if (metadata.type !== 'text') throw new Error('Expected metadata');
+      return { text: metadata.text, attachment };
+    }
+
+    const hosted = {
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example',
+    } as const;
+    it('adds a link even for a PDF larger than the standalone PDF attachment limit', async () => {
+      const large = Buffer.alloc(1_000_001, 32);
+      const { text, attachment } = await call(
+        hosted,
+        { toDisk: false },
+        'application/pdf; charset=binary',
+        large,
+      );
+      expect(text).to.match(
+        /\nOpen or save it here .*: https:\/\/mcp\.example\/mcp\/files\/\S+$/,
+      );
+      expect(attachment).to.deep.equal({
+        type: 'resource',
+        resource: {
+          uri: 'browserless://function/result.pdf',
+          mimeType: 'application/pdf',
+          blob: large.toString('base64'),
+        },
+      });
+    });
+
+    it('saves matching bytes over stdio and does not save a saved-profile PDF', async () => {
+      const privateResult = await call({}, { profile: 'signed-in' });
+      expect(privateResult.text).to.match(
+        /made with a saved login, so no link was created\.$/,
+      );
+      expect(await readdir(downloads)).to.deep.equal([]);
+      const publicResult = await call({});
+      const path = publicResult.text.match(
+        /\nSaved to (.+); it is deleted after 15 minutes\.$/,
+      )?.[1];
+      expect(path).to.be.a('string');
+      expect(await readFile(path!)).to.deep.equal(body);
+    });
+
+    it('does not offer a file link without a usable HTTP origin', async () => {
+      const { text, attachment } = await call({
+        ...hosted,
+        mcpBaseUrl: 'http://example.com',
+      });
+      expect(text).to.match(
+        /only attached to this reply, because this server has no public address for file links\.$/,
+      );
+      expect(attachment?.type).to.equal('resource');
+    });
+
+    for (const rejects of [false, true]) {
+      it(`keeps the attachment when HTTP storage ${rejects ? 'throws' : 'is full'}`, async () => {
+        const put = sinon.stub(fileLinks, 'put');
+        if (rejects) put.rejects(new Error('unavailable'));
+        else put.resolves(undefined);
+        const { text, attachment } = await call(hosted);
+        expect(text).to.match(
+          /couldn't store the PDF for a link right now, so it is only attached to this reply\.$/,
+        );
+        expect(attachment?.type).to.equal('resource');
+      });
+    }
+
+    it('keeps the attachment when the local download directory cannot be written', async () => {
+      const { text } = await call({});
+      const file = text.match(/\nSaved to (.+);/)?.[1];
+      expect(file).to.be.a('string');
+      process.env.BROWSERLESS_DOWNLOAD_DIR = file!;
+      const response = await call({});
+      expect(response.text).to.match(
+        /couldn't store the PDF for a link right now/,
+      );
+      expect(response.attachment?.type).to.equal('resource');
+    });
+
+    it('does not store saved-profile PDFs, oversized PDFs, or ZIPs', async () => {
+      const put = sinon.spy(fileLinks, 'put');
+      const oversized = await call(
+        hosted,
+        {},
+        'application/pdf',
+        Buffer.alloc(FILE_TRANSFER_MAX_BYTES + 1),
+      );
+      expect(oversized.text).to.match(
+        /only attached to this reply, because it is over the 50 MB limit\.$/,
+      );
+      expect(oversized.attachment?.type).to.equal('resource');
+      const zip = await call(hosted, {}, 'application/zip');
+      expect(zip.text).to.match(
+        /This file is only attached to this reply; there is no link for it\.$/,
+      );
+      expect(zip.attachment).to.deep.equal({
+        type: 'resource',
+        resource: {
+          uri: 'browserless://function/result.zip',
+          mimeType: 'application/zip',
+          blob: body.toString('base64'),
+        },
+      });
+      expect(
+        (await call(hosted, { profile: 'signed-in' })).attachment?.type,
+      ).to.equal('resource');
+      expect(put.called).to.equal(false);
+    });
   });
 
   it('reports progress during execution', async () => {
