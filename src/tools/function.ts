@@ -237,7 +237,7 @@ export function registerFunctionTool(
                 {
                   filename: 'function-result.pdf',
                   data: response.data,
-                  profile: params.profile,
+                  signedIn: !!params.profile,
                 },
               )
             : 'This file is only attached to this reply; there is no link for it.';

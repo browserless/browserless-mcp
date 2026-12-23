@@ -149,10 +149,10 @@ export async function fileLinkLine(
 export async function inlinePdfLine(
   config: PdfLinkConfig,
   owner: FileOwner,
-  pdf: { filename: string; data: string; profile?: string },
+  pdf: { filename: string; data: string; signedIn?: boolean },
 ): Promise<string> {
-  if (pdf.profile)
-    return 'This PDF is only attached to this reply. It was made with a saved login, so no link was created.';
+  if (pdf.signedIn)
+    return 'This PDF is only attached to this reply. It may show signed-in content, so no link was created.';
   try {
     const body = Buffer.from(pdf.data, 'base64');
     if (body.length > FILE_TRANSFER_MAX_BYTES)

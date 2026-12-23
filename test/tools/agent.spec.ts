@@ -1630,6 +1630,37 @@ describe('describeReadyDownload file links', () => {
 });
 
 describe('formatDownloads (httpStream)', () => {
+  it('keeps the single-use header when a file falls back from its link', async () => {
+    for (const [mcpBaseUrl, header] of [
+      ['https://mcp.example.com', 'Downloads:\n'],
+      ['http://mcp.internal:8080', 'each GET works once'],
+    ]) {
+      const content = await formatDownloads(
+        [
+          {
+            filename: 'a.txt',
+            mimeType: 'text/plain',
+            data: Buffer.from('a').toString('base64'),
+          },
+        ],
+        '',
+        '',
+        {
+          transport: 'httpStream',
+          mcpBaseUrl,
+          token: 'header-token',
+          sessionId: 'header-session',
+          link: fileLinkFor({ complianceMode: false }, 'owner', false),
+        },
+      );
+      expect(JSON.stringify(content), mcpBaseUrl).to.include(
+        JSON.stringify(header).slice(1, -1),
+      );
+    }
+    clearSession('header-session');
+    await fileLinks.clear();
+  });
+
   it('returns native metadata without payloads, credential instructions or server paths', async () => {
     const opts = {
       transport: 'httpStream' as const,
@@ -2149,6 +2180,7 @@ const getAgentExecute = (
   transport: McpConfig['transport'] = 'stdio',
   analytics?: AnalyticsHelper,
   complianceMode = false,
+  mcpBaseUrl = mockConfig.mcpBaseUrl,
 ): ((args: unknown, ctx: unknown) => unknown) => {
   const server = new FastMCP({ name: 'test', version: '0.1.0' });
   const addToolSpy = sinon.spy(server, 'addTool');
@@ -2159,6 +2191,7 @@ const getAgentExecute = (
       browserlessApiUrl: apiUrl,
       transport,
       complianceMode,
+      mcpBaseUrl,
     },
     analytics,
   );
@@ -6060,6 +6093,74 @@ describe('browserless_agent retry-guard (runCommands)', () => {
         expect(text).to.include('reuse as uploadFile');
         expect(result.content.some((c) => c.type === 'image')).to.equal(false);
       } finally {
+        await srv.close();
+      }
+    });
+  }
+
+  for (const typed of [
+    undefined,
+    { selector: 'input[type=password]', text: 'x' },
+    { selector: '#field', text: 'x' },
+  ]) {
+    it(`withholds the screenshot link after a credential is typed (${typed?.selector ?? 'no type'})`, async () => {
+      const png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const srv = await makeRespondingServer((method) =>
+        method === 'screenshot'
+          ? { base64: png }
+          : method === 'snapshot'
+            ? {
+                elements: [
+                  {
+                    ref: 1,
+                    role: 'textbox',
+                    name: 'Password',
+                    selector: '#field',
+                    tag: 'input',
+                    type: 'password',
+                  },
+                ],
+              }
+            : { ok: true },
+      );
+      const sessionId = `credential-link-${typed?.selector ?? 'none'}`;
+      try {
+        const execute = getAgentExecute(
+          srv.url,
+          'httpStream',
+          undefined,
+          false,
+          'https://mcp.example.com',
+        );
+        let handle: string | undefined;
+        if (typed?.selector === '#field') {
+          const opened = JSON.stringify(
+            await execute(
+              { method: 'snapshot', keepSessionAlive: true },
+              { ...mockContext, sessionId },
+            ),
+          );
+          handle = opened.match(/sessionId: (s:[\w-]+)/)?.[1];
+          expect(handle, opened).to.be.a('string');
+        }
+        const result = (await execute(
+          {
+            sessionId: handle,
+            commands: [
+              ...(typed ? [{ method: 'type', params: typed }] : []),
+              { method: 'screenshot', params: { toDisk: true } },
+              { method: 'close' },
+            ],
+          },
+          { ...mockContext, sessionId },
+        )) as { content: Content[] };
+        const text = JSON.stringify(result.content);
+        expect(text.includes('/mcp/files/'), text).to.equal(!typed);
+        expect(text.includes('/download/'), text).to.equal(!!typed);
+      } finally {
+        clearSession(sessionId);
+        await fileLinks.clear();
         await srv.close();
       }
     });

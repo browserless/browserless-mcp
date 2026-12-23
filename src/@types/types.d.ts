@@ -276,8 +276,9 @@ export interface ActiveSession {
   repeatState: Map<string, number>;
   secretVisible: boolean;
   // Never cleared: once the browser may hold a sign-in (saved or new profile,
-  // attached session, password integration, autologin, human handoff,
-  // loadSecret), its files get no link that works without the API token.
+  // attached session, password integration, autologin, human handoff or
+  // interactive live URL, secret commands, a credential-like `type`, Stripe
+  // Link checkout), its files get no link that works without the API token.
   signedIn?: boolean;
   lastUsedAt: number;
   lastUrl?: string;

@@ -14,6 +14,7 @@ import {
   detectRepetition,
   getActiveSessionByHandle,
   getOrCreateSession,
+  markCallerSessionsSignedIn,
   getSessionKey,
   isRetryableUpgradeError,
   PersonaConflictError,
@@ -4277,6 +4278,23 @@ describe('agent-client sign-in flag', () => {
       ])
         expect((await open(server.url, args)).signedIn, JSON.stringify(args)).to
           .be.true;
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("flags only the caller's browsers when a live URL is handed out", async () => {
+    const server = await makeAcceptingServer();
+    try {
+      const mine = await open(server.url);
+      const other = await getOrCreateSession(
+        'signed-in-flag-other',
+        server.url,
+        'other-token',
+      );
+      markCallerSessionsSignedIn(server.url, 'flag-token');
+      expect(mine.signedIn).to.equal(true);
+      expect(other.signedIn).to.equal(false);
     } finally {
       await server.close();
     }

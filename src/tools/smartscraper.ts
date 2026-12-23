@@ -612,7 +612,7 @@ export function registerSmartScraperTool(
             {
               filename: 'document.pdf',
               data: response.pdf,
-              profile: params.profile,
+              signedIn: !!params.profile || !!params.headers,
             },
           );
           firstText.text = `${line}\n\n${firstText.text}`;

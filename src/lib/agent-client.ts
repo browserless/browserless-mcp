@@ -476,6 +476,21 @@ const retainedBindings = new Map<
 >();
 
 /** Resolve only the already-open handled browser; never reconnect or adopt. */
+/** Flag every agent browser of this caller; a live URL names a browser, not a session. */
+export const markCallerSessionsSignedIn = (
+  apiUrl: string,
+  token: string,
+  userId?: string,
+): void => {
+  for (const session of sessions.values())
+    if (
+      session.apiUrl === apiUrl &&
+      session.token === token &&
+      session.userId === userId
+    )
+      session.signedIn = true;
+};
+
 export const getActiveSessionByHandle = (
   handle: string,
   apiUrl: string,

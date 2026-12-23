@@ -51,6 +51,7 @@ import type {
   McpConfig,
   PersonaOptions,
   SkillId,
+  SnapshotElement,
   SnapshotResult,
   ProfileAuthState,
 } from '../@types/types.js';
@@ -550,8 +551,31 @@ type FormatOpts = {
 
 export type FileLink = { owner: string; complianceMode?: boolean };
 
-// ponytail: selector heuristic; a credential typed into an unlabelled field still gets a link.
+// ponytail: selector and last-snapshot heuristic; a credential typed into an
+// unlabelled field missing from the snapshot still gets a link.
 export const CREDENTIAL_FIELD = /pass|pwd|otp|mfa|2fa|one-time-code/i;
+
+const CREDENTIAL_METHODS = new Set([
+  'loadSecret',
+  'liveURL',
+  'saveSecret',
+  'updateSecret',
+]);
+
+export const mayCarryCredential = (
+  cmd: { method: string; params: Record<string, unknown> },
+  snapshot: SnapshotElement[] = [],
+): boolean => {
+  if (CREDENTIAL_METHODS.has(cmd.method)) return true;
+  if (cmd.method !== 'type') return false;
+  const selector = String(cmd.params.selector);
+  const field = snapshot.find((el) => el.selector === selector);
+  return (
+    CREDENTIAL_FIELD.test(selector) ||
+    field?.type === 'password' ||
+    CREDENTIAL_FIELD.test(field?.autocomplete ?? '')
+  );
+};
 
 /** Link settings for files that cannot come from a signed-in browser. */
 export const fileLinkFor = (
@@ -672,7 +696,7 @@ export const formatDownloads = async (
   const header =
     opts.transport === 'stdio' ||
     opts.artifactDelivery === 'mcp-resource' ||
-    opts.link
+    (opts.link && !lines.some((line) => line.includes('(single use)')))
       ? 'Downloads:'
       : 'Downloads (save the ones you need — each GET works once):';
   const text = downloads.length
@@ -2210,12 +2234,7 @@ export const runAgentCommands = async (
 
       agentSession.skillState.cmdIndex += 1;
       // Set before sending: a fill or live view that fails part-way may still sign in.
-      if (
-        cmd.method === 'loadSecret' ||
-        cmd.method === 'liveURL' ||
-        (cmd.method === 'type' &&
-          CREDENTIAL_FIELD.test(String(cmd.params.selector)))
-      )
+      if (mayCarryCredential(cmd, agentSession.lastSnapshotElements))
         agentSession.signedIn = true;
 
       let outboundParams = cmd.params;

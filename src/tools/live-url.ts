@@ -3,7 +3,10 @@ import type { ContentResult } from 'fastmcp';
 import { z } from 'zod';
 import { defineTool, type ToolRunContext } from '../lib/define-tool.js';
 import { LIVE_URL_URI, liveURLView } from '../lib/live-url-view.js';
-import { getActiveSessionByHandle } from '../lib/agent-client.js';
+import {
+  getActiveSessionByHandle,
+  markCallerSessionsSignedIn,
+} from '../lib/agent-client.js';
 import { agentCapabilities } from '../lib/agent-capabilities.js';
 import { prepareHandoff, findHandoff, readHandoff } from '../lib/handoff.js';
 import { VIEW_UNAVAILABLE } from '../lib/view-store.js';
@@ -121,6 +124,8 @@ async function createLiveURL(
     client,
     params,
     apiUrl,
+    token,
+    userId,
   }: ToolRunContext<z.infer<typeof CreateLiveURLParamsSchema>>,
   config: McpConfig,
   inline: boolean,
@@ -136,6 +141,9 @@ async function createLiveURL(
   ) {
     throw new UserError('PNG only supports explicit quality 100.');
   }
+  // A person may sign in through an interactive link, so set this before it exists.
+  if (options.interactable === true && token)
+    markCallerSessionsSignedIn(apiUrl, token, userId);
   const started = Date.now();
   const result = await client.createLiveURL(browserId, options);
   // Hosts may mount the advertised widget without declaring the MCP Apps

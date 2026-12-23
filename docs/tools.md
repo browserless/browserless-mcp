@@ -35,13 +35,13 @@ Files that tools save outside the conversation (agent screenshots, recordings an
 A file gets an authenticated single-use `GET /download/:id` URL instead, which stops working when the MCP session ends, when:
 
 - the tool used a saved login (`profile`), `browserless_smartscraper` sent custom `headers`, or `browserless_performance` was given a custom `config`;
-- the agent's browser may be signed in: it was created from or for a profile, attached to an existing session, bound to a password integration, handed to a person through a live URL, used `loadSecret`, or typed into a field whose selector looks like a password or one-time code. Any browser used during the run counts, including one a retry replaced;
+- the agent's browser may be signed in: it was created from or for a profile, attached to an existing session, bound to a password integration, handed to a person through a live URL (including an interactive link from `browserless_live_url` or `browserless_create_live_url`, which flags every agent browser of that caller), used `loadSecret`, `saveSecret` or `updateSecret`, ran a Stripe Link checkout, or typed into a field that its selector or the last snapshot shows is a password or one-time code. Any browser used during the run counts, including one a retry replaced;
 - the file is a session replay from `browserless_sessions`;
 - the server has no public https address, or the link store is full.
 
 The `uploadFile` handle for reusing a file in the same session is unchanged.
 
-The server cannot see every sign-in. Code in `browserless_function`, or an agent typing a password into a field with an unrevealing selector, can still sign in and get a token-free link.
+The server cannot see every sign-in. Code in `browserless_function`, or an agent typing a password into a field with an unrevealing selector that the last snapshot did not mark, can still sign in and get a token-free link.
 
 ### Feedback approval
 
