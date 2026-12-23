@@ -1366,6 +1366,48 @@ describe('browserless_smartscraper tool', () => {
     });
   }
 
+  it('gives a PDF fetched with custom headers no token-free link', async () => {
+    fetchStub.resolves(
+      new Response(
+        JSON.stringify(
+          makeSuccessResponse({
+            pdf: Buffer.from('%PDF-1.4').toString('base64'),
+          }),
+        ),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerSmartScraperTool(server, {
+      ...mockConfig,
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example.com',
+    });
+    const context = {
+      ...mockContext,
+      sessionId: 'pdf-headers',
+      session: { token: 'session-token' },
+    };
+    try {
+      const result = await spy.firstCall.args[0].execute(
+        {
+          url: 'https://example.com',
+          formats: ['pdf'],
+          toDisk: true,
+          headers: { 'X-Api-Key': 'private' },
+        },
+        context,
+      );
+      const text = JSON.stringify((result as { content: Content[] }).content);
+      expect(text).not.to.include('/mcp/files/');
+      expect(text).to.include('https://mcp.example.com/download/');
+    } finally {
+      clearSession('pdf-headers');
+      await fileLinks.clear();
+    }
+  });
+
   it('includes links as text content block', async () => {
     const mockLinks = [
       'https://example.com/about',

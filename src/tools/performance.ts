@@ -20,6 +20,7 @@ import {
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { downloadOwner, storeDownload } from '../lib/download-store.js';
 import { describeReadyDownload, fileLinkFor } from './agent.js';
+import { FILE_LINK_PREFIX } from '../lib/agent-media.js';
 import {
   PERFORMANCE_URI,
   LighthouseCategorySchema,
@@ -234,24 +235,27 @@ export function registerPerformanceTool(
           downloadOwner(token),
           sessionId,
         );
+        const described = await describeReadyDownload(record, {
+          transport: config.transport,
+          mcpBaseUrl: config.mcpBaseUrl,
+          token,
+          artifactDelivery,
+          // The report holds page screenshots; a profile or a custom
+          // config (extraHeaders can carry a cookie) may be signed in.
+          link: fileLinkFor(
+            config,
+            viewOwner,
+            !!params.profile || params.config !== undefined,
+          ),
+        });
         blocks.push({
           type: 'text' as const,
           text:
             'Full Lighthouse report saved outside the conversation:\n' +
-            (await describeReadyDownload(record, {
-              transport: config.transport,
-              mcpBaseUrl: config.mcpBaseUrl,
-              token,
-              artifactDelivery,
-              // The report holds page screenshots; a profile or a custom
-              // config (extraHeaders can carry a cookie) may be signed in.
-              link: fileLinkFor(
-                config,
-                viewOwner,
-                !!params.profile || params.config !== undefined,
-              ),
-            })) +
-            '\nFiles expire after 15 minutes or when the MCP session ends; save a copy if needed. ' +
+            described +
+            (described.includes(FILE_LINK_PREFIX)
+              ? '\n'
+              : '\nFiles expire after 15 minutes or when the MCP session ends; save a copy if needed. ') +
             'Follow the delivery instructions above to download to disk first. ' +
             'Inspect only the fields needed for your task with jq, for example:\n' +
             'jq \'.audits["first-contentful-paint"] | {score, displayValue, numericValue}\' <saved-report-path>\n' +

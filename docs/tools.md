@@ -30,15 +30,18 @@ This table isn't complete yet. Other registered tools include `browserless_live_
 
 ### Saved files over HTTP
 
-Files that tools save outside the conversation (agent screenshots, recordings and downloads, `toDisk` results from `browserless_export`, `browserless_function` and `browserless_smartscraper`, and the `browserless_performance` report) come with a link that works for one hour. Anyone with the link can open it, and it keeps working after the MCP session ends, so clients that open a new session for each tool call can still fetch the file. Links need `MCP_BASE_URL` set to the server's public https address.
+Files that tools save outside the conversation (agent screenshots, recordings and downloads, `toDisk` results from `browserless_export`, `browserless_function` and `browserless_smartscraper`, and the `browserless_performance` report) come with a link that works for one hour. Anyone with the link can open it, and it keeps working after the MCP session ends, so clients that open a new session for each tool call can still fetch the file. Links need `MCP_BASE_URL` set to the server's public https address. Each owner keeps at most 20 live links; a newer link replaces the oldest, which then stops working.
 
 A file gets an authenticated single-use `GET /download/:id` URL instead, which stops working when the MCP session ends, when:
 
-- the tool used a saved login (`profile`), or the agent's browser may be signed in: it was created from or for a profile, attached to an existing session, bound to a password integration, handed to a person through a live URL, or used `loadSecret`;
+- the tool used a saved login (`profile`), `browserless_smartscraper` sent custom `headers`, or `browserless_performance` was given a custom `config`;
+- the agent's browser may be signed in: it was created from or for a profile, attached to an existing session, bound to a password integration, handed to a person through a live URL, used `loadSecret`, or typed into a field whose selector looks like a password or one-time code. Any browser used during the run counts, including one a retry replaced;
 - the file is a session replay from `browserless_sessions`;
 - the server has no public https address, or the link store is full.
 
 The `uploadFile` handle for reusing a file in the same session is unchanged.
+
+The server cannot see every sign-in. Code in `browserless_function`, or an agent typing a password into a field with an unrevealing selector, can still sign in and get a token-free link.
 
 ### Feedback approval
 

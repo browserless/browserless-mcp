@@ -61,6 +61,7 @@ describe('Saved files after the MCP session ends', () => {
         .join('\n');
       assert.notEqual(result.isError, true, text);
       assert.ok(!text.includes('/download/'), text);
+      assert.ok(!text.includes('when the MCP session ends'), text);
       const url = text.match(link)?.[1];
       assert.ok(url?.startsWith(`${fixture.baseUrl}/mcp/files/`), text);
 
@@ -109,6 +110,8 @@ describe('Saved files after the MCP session ends', () => {
       assert.notEqual(result.isError, true, text);
       assert.ok(!text.includes('/mcp/files/'), text);
       assert.ok(text.includes(`${fixture.baseUrl}/download/`), text);
+      if (tool === 'performance')
+        assert.ok(text.includes('when the MCP session ends'), text);
     });
   }
 });

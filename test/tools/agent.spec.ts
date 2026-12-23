@@ -11,6 +11,7 @@ import {
   formatDownloads,
   describeReadyDownload,
   fileLinkFor,
+  CREDENTIAL_FIELD,
   formatErrorMessage,
   formatRecordingToDisk,
   formatScreenshotContent,
@@ -1533,6 +1534,18 @@ describe('describeReadyDownload file links', () => {
   afterEach(async () => {
     clearSession('link-session');
     await fileLinks.clear();
+  });
+
+  it('treats typing into a credential-like field as a sign-in', () => {
+    for (const selector of [
+      'input[type=password]',
+      '#pwd',
+      'input[autocomplete=one-time-code]',
+      '#otp-code',
+    ])
+      expect(CREDENTIAL_FIELD.test(selector), selector).to.be.true;
+    for (const selector of ['#search', 'input[name=q]', 'textarea'])
+      expect(CREDENTIAL_FIELD.test(selector), selector).to.be.false;
   });
 
   it('gives no link settings for a signed-in browser', () => {

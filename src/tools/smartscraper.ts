@@ -594,7 +594,11 @@ export function registerSmartScraperTool(
               token,
               sessionId,
               artifactDelivery,
-              link: fileLinkFor(config, viewOwner, !!params.profile),
+              link: fileLinkFor(
+                config,
+                viewOwner,
+                !!params.profile || !!params.headers,
+              ),
             },
           )),
         );

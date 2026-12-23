@@ -550,6 +550,9 @@ type FormatOpts = {
 
 export type FileLink = { owner: string; complianceMode?: boolean };
 
+// ponytail: selector heuristic; a credential typed into an unlabelled field still gets a link.
+export const CREDENTIAL_FIELD = /pass|pwd|otp|mfa|2fa|one-time-code/i;
+
 /** Link settings for files that cannot come from a signed-in browser. */
 export const fileLinkFor = (
   config: Pick<McpConfig, 'complianceMode'>,
@@ -1973,8 +1976,14 @@ export const runAgentCommands = async (
   }
 
   let lastSession: ActiveSession | undefined;
+  // A retry keeps downloads from the browser it replaced, so every one counts.
+  const runSessions: ActiveSession[] = [];
   const link = () =>
-    fileLinkFor(config, viewOwner, lastSession?.signedIn ?? true);
+    fileLinkFor(
+      config,
+      viewOwner,
+      !runSessions.length || runSessions.some((s) => s.signedIn),
+    );
   let downloadsPending = false;
   const completedDownloads: DownloadEntry[] = [];
   const readPdfResults: Array<Record<string, unknown>> = [];
@@ -2056,6 +2065,7 @@ export const runAgentCommands = async (
     // A retry may preserve downloaded files, but not references into its old browser.
     for (const download of completedDownloads) delete download.pdfDocumentId;
     lastSession = agentSession;
+    runSessions.push(agentSession);
     agentSessionHandle = agentSession.handle;
     const repetition = detectRepetition(agentSession.repeatState, commands);
     repeatCount = repetition.count;
@@ -2200,7 +2210,12 @@ export const runAgentCommands = async (
 
       agentSession.skillState.cmdIndex += 1;
       // Set before sending: a fill or live view that fails part-way may still sign in.
-      if (cmd.method === 'loadSecret' || cmd.method === 'liveURL')
+      if (
+        cmd.method === 'loadSecret' ||
+        cmd.method === 'liveURL' ||
+        (cmd.method === 'type' &&
+          CREDENTIAL_FIELD.test(String(cmd.params.selector)))
+      )
         agentSession.signedIn = true;
 
       let outboundParams = cmd.params;

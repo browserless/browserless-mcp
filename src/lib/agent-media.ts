@@ -123,6 +123,8 @@ const INLINE_SAFE_TYPES = new Set([
  * so clients that end the session after each call can still fetch it.
  * Undefined when the server has no public address or the store is full.
  */
+export const FILE_LINK_PREFIX = 'Open or save it here';
+
 export async function fileLinkLine(
   config: Pick<McpConfig, 'transport' | 'mcpBaseUrl' | 'complianceMode'>,
   owner: string,
@@ -140,7 +142,7 @@ export async function fileLinkLine(
     filename: /^\.*$/.test(filename) ? 'download' : filename,
   });
   return stored
-    ? `Open or save it here (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`
+    ? `${FILE_LINK_PREFIX} (the link works for 1 hour, until ${new Date(stored.expires).toISOString()}): ${fileLinkUrl(config, stored.capability)}`
     : undefined;
 }
 
