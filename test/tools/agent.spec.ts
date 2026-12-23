@@ -6349,6 +6349,7 @@ describe('browserless_agent retry-guard (runCommands)', () => {
       }
       expect(String(error))
         .to.include('Category: SESSION_LOST')
+        .and.include('Last page: https://example.com/')
         .and.include('snapshot completed and getCookies failed');
       expect(calls, 'nothing replayed').to.deep.equal([
         'snapshot',

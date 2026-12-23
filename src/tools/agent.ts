@@ -155,6 +155,10 @@ const snapshotStatsOf = (
   response_chars: response.length,
 });
 const FATAL_CODES = new Set(['BROWSER_CRASHED']);
+const lastPageNote = (session: ActiveSession) => {
+  const url = session.pageUrl ?? session.lastUrl;
+  return url ? ` Last page: ${url}` : '';
+};
 // Names what a lost browser ran, so the caller does not blindly redo a step
 // that already took effect.
 const describeInterrupted = (
@@ -2444,9 +2448,15 @@ export const runAgentCommands = async (
         }
         lastCategory = classified.category;
         lastFailure = commandFailure(sendErr, classified.category);
-        const message = results.length
-          ? `${errMessage}\n${describeInterrupted(results, cmd.method, !(sendErr instanceof SessionLostError))}`
-          : errMessage;
+        const message =
+          errMessage +
+          (classified.category === 'SESSION_LOST' &&
+          !(sendErr instanceof SessionLostError)
+            ? lastPageNote(agentSession)
+            : '') +
+          (results.length
+            ? `\n${describeInterrupted(results, cmd.method, !(sendErr instanceof SessionLostError))}`
+            : '');
         throw new AgentRunError(
           formatErrorMessage({
             category: classified.category,
@@ -2611,7 +2621,9 @@ export const runAgentCommands = async (
           category: classified.category,
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
           prefix,
-          message: err.message,
+          message: fatal
+            ? err.message + lastPageNote(agentSession)
+            : err.message,
           suggestion: usableDownloadRecovery ? undefined : suggestion,
           recovery: usableDownloadRecovery
             ? 'Use the captured download below instead of retrying navigation.'
