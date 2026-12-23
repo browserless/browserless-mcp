@@ -417,6 +417,7 @@ export const normalizeUploadCommand = async (
   mcpBaseUrl: string | undefined,
   token: string,
   artifactDelivery?: ArtifactDelivery,
+  mcpSessionId?: string,
 ): Promise<void> => {
   if (cmd.method !== 'uploadFile') return;
   const files = cmd.params.files;
@@ -461,11 +462,15 @@ export const normalizeUploadCommand = async (
           );
         }
         const base = mcpBaseUrl ?? '<MCP_BASE_URL>';
+        const sessionHeader =
+          mcpSessionId && /^(?:d\d{1,19}\.)?[A-Za-z0-9_-]+$/.test(mcpSessionId)
+            ? ` -H "Mcp-Session-Id: ${mcpSessionId}"`
+            : '';
         throw new UserError(
           'uploadFile "path" is not available in HTTP mode (the server can\'t ' +
             'read your filesystem). Stage the file once over HTTP, then pass the ' +
             'returned handle — do NOT base64 it through the conversation:\n' +
-            `  curl -fsS -F file=@"${f.path}" "${base}/upload" -H "Authorization: Bearer \${BROWSERLESS_TOKEN:?Set BROWSERLESS_TOKEN locally to the MCP session token}"\n` +
+            `  curl -fsS -F file=@"${f.path}" "${base}/upload" -H "Authorization: Bearer \${BROWSERLESS_TOKEN:?Set BROWSERLESS_TOKEN locally to the MCP session token}"${sessionHeader}\n` +
             'then: uploadFile { files: [{ handle: "<handle from the response>" }] }',
         );
       }
@@ -3092,6 +3097,7 @@ export const runAgentCommands = async (
           config.mcpBaseUrl,
           token,
           artifactDelivery,
+          mcpSessionId,
         );
       } catch (err) {
         if (err instanceof UserError) {

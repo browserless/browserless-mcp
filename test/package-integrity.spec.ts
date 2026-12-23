@@ -320,6 +320,8 @@ describe('package integrity — installable by --omit=dev consumers', () => {
 
   it('fails closed on missing security patches for the pinned transport only', () => {
     const targets = [
+      'sessionIdGenerator: stateless ? void 0 : randomUUID',
+      '} else if (!sessionId && isInitializeRequest(body)) {',
       'const activeSSETransports = {};',
       'const activeStreamTransports = {};',
       'const cleanupServer = async (server, onClose) => {\n\tif (onClose) await onClose(server);',

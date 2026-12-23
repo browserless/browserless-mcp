@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect } from 'chai';
 import fs, { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -119,6 +120,29 @@ describe('download-store', () => {
     expect(new Set(ids)).to.have.length(100);
     expect(ids.every((id) => /^[0-9a-f]{32}$/.test(id))).to.be.true;
     expect([...ids].sort()).to.not.deep.equal(ids);
+  });
+
+  it('preserves long filenames and handle lookup with owner tagging enabled', () => {
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          const { storeDownload, getDownload, downloadUri } = await import(process.argv[1]);
+          const filename = 'a'.repeat(217) + '.txt';
+          const record = await storeDownload(filename, 'text/plain', Buffer.from('hi'), 'owner');
+          assert.match(record.id, /^d42[.][0-9a-f]{32}$/);
+          const found = getDownload(downloadUri(record.id), 'owner');
+          assert.equal(found?.filename, filename);
+          assert.equal(await readFile(found.path, 'utf8'), 'hi');
+        `,
+        new URL('../../src/lib/download-store.js', import.meta.url).href,
+      ],
+      { env: { ...process.env, TRANSPORT: 'httpStream', MCP_OWNER_ID: '42' } },
+    );
   });
 
   it('resolves id, uri, and path only for the owner', async () => {

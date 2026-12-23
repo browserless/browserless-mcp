@@ -8,6 +8,7 @@ import { UserError } from 'fastmcp';
 import type { ContentResult } from 'fastmcp';
 import type { ReplayArtifact } from './session-replay-artifact.js';
 import type { MediaInput } from './agent-media.js';
+import { tagId } from './owner.js';
 import { LogPayloadSchema, LOG_PAGE_MAX_BYTES } from './log-view-schemas.js';
 import {
   AGENT_RUN_VIEW_MAX_BYTES,
@@ -161,7 +162,7 @@ export class ViewStore {
         id,
         path: join(directory, id),
         bytes: item.body.length,
-        capability: randomBytes(32).toString('base64url'),
+        capability: tagId(randomBytes(32).toString('base64url')),
       };
     });
     const imageCount = media.filter((item) => item.type === 'image').length,
@@ -660,7 +661,7 @@ export class FileLinkStore {
       Math.max(0, owned.length - this.options.maxPerOwner + 1),
     ))
       void this.drop(capability);
-    const capability = randomBytes(32).toString('base64url');
+    const capability = tagId(randomBytes(32).toString('base64url'));
     const expires = this.now() + this.options.ttlMs;
     const timer = setTimeout(
       () => void this.drop(capability),

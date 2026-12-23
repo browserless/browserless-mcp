@@ -38,7 +38,8 @@ async function serveCapability<T extends CapabilityAsset>(
   disposition: (asset: T, download: boolean) => string | undefined,
 ) {
   const capability = c.req.param('capability') ?? '';
-  if (!/^[A-Za-z0-9_-]{43}$/.test(capability)) return c.body(null, 404);
+  if (!/^(?:d\d{1,19}\.)?[A-Za-z0-9_-]{43}$/.test(capability))
+    return c.body(null, 404);
   const asset = lookup(capability);
   if (!asset) return c.body(null, 404);
   const headers: Record<string, string> = {
