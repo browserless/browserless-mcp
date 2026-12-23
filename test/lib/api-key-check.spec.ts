@@ -35,6 +35,17 @@ describe('assertKnownApiKey', () => {
   const answer = (body: string | null, status: number) =>
     fetch.callsFake(async () => new Response(body, { status }));
 
+  it('distinguishes positive verification from requests allowed by fallback', async () => {
+    answer(null, 204);
+    expect(await assertKnownApiKey(API, 'verified')).to.equal(true);
+    expect(await assertKnownApiKey(API, 'verified')).to.equal(true);
+    answer('Authorization Required', 401);
+    expect(await assertKnownApiKey(API, 'ambiguous')).to.equal(false);
+    expect(await assertKnownApiKey(API, 'ambiguous')).to.equal(false);
+    answer('Unavailable', 503);
+    expect(await assertKnownApiKey(API, 'unavailable')).to.equal(false);
+  });
+
   for (const [label, body, status, expected, cached] of [
     ['204', null, 204, 'known', true],
     ['200', 'ok', 200, 'known', true],

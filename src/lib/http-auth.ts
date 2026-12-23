@@ -77,6 +77,7 @@ export const resolveBrowserlessAuth = async (
     | 'supabaseUrl'
     | 'supabaseServiceRoleKey'
   >,
+  onVerified?: (identity: string) => void,
 ): Promise<ResolvedBrowserlessAuth> => {
   const transport = input.requestPath?.split('?')[0].startsWith('/sse')
     ? 'sse'
@@ -134,7 +135,12 @@ export const resolveBrowserlessAuth = async (
   if (plainKey) {
     const authMethod =
       !isJwt && headerToken ? 'api_key_header' : 'api_key_query';
-    if (input.verifyApiKey) await assertKnownApiKey(apiUrl, plainKey);
+    if (input.verifyApiKey) {
+      const verified = await assertKnownApiKey(apiUrl, plainKey);
+      // Pin admission trusts only the configured authority, not a URL override.
+      if (verified && apiUrl === config.browserlessApiUrl)
+        onVerified?.(plainKey);
+    }
     return {
       token: plainKey,
       apiUrl,
@@ -154,6 +160,7 @@ export const resolveBrowserlessAuth = async (
       config.supabaseServiceRoleKey,
       headerToken,
     );
+    onVerified?.(userId);
     return {
       token: apiKey,
       apiUrl,
@@ -180,6 +187,7 @@ export const resolveBrowserlessAuth = async (
 export const resolveBrowserlessRequestAuth = (
   request: IncomingMessage,
   config: McpConfig,
+  onVerified?: (identity: string) => void,
 ): Promise<ResolvedBrowserlessAuth> => {
   return resolveBrowserlessAuth(
     {
@@ -187,6 +195,7 @@ export const resolveBrowserlessRequestAuth = (
       verifyApiKey: !requestSessionId(request),
     },
     config,
+    onVerified,
   );
 };
 

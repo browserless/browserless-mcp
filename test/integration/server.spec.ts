@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -474,6 +475,19 @@ describe('MCP Server Integration', () => {
     it(`advertises the ${compliant ? 'connector' : 'full'} HTTP surface at startup`, async () => {
       const port = await freePort();
       const base = `http://127.0.0.1:${port}`;
+      const key = 'a'.repeat(24);
+      const upstream = createHttpServer((req, res) => {
+        res
+          .writeHead(
+            req.url === '/active' &&
+              req.headers.authorization === `Bearer ${key}`
+              ? 204
+              : 503,
+          )
+          .end();
+      }).listen(0, '127.0.0.1');
+      await once(upstream, 'listening');
+      const upstreamPort = (upstream.address() as { port: number }).port;
       const child = spawn(process.execPath, ['build/src/index.js'], {
         env: {
           ...process.env,
@@ -482,7 +496,7 @@ describe('MCP Server Integration', () => {
           MCP_COMPLIANCE_MODE: String(compliant),
           MCP_OWNER_ID: compliant ? '498123456' : '',
           MCP_IMAGE_DIGEST: `sha256:${'a'.repeat(64)}`,
-          BROWSERLESS_API_URL: 'http://127.0.0.1:9',
+          BROWSERLESS_API_URL: `http://127.0.0.1:${upstreamPort}`,
           OAUTH_ENABLED: 'false',
           REDIS_URL: '',
           AMPLITUDE_API_KEY: '',
@@ -513,11 +527,22 @@ describe('MCP Server Integration', () => {
           digest: `sha256:${'a'.repeat(64)}`,
           surface: compliant ? 'connector' : 'full',
         });
+        let initProof: string | null | undefined;
         const transport = new StreamableHTTPClientTransport(
           new URL(`${base}/mcp`),
           {
+            fetch: async (url, init) => {
+              const response = await fetch(url, init);
+              if (response.headers.has('mcp-session-id')) {
+                initProof = response.headers.get('x-mcp-pin-identity');
+              }
+              return response;
+            },
             requestInit: {
-              headers: { Authorization: `Bearer ${'a'.repeat(24)}` },
+              headers: {
+                Authorization: `Bearer ${key}`,
+                'X-Mcp-Pin-Requested': '1',
+              },
             },
           },
         );
@@ -525,6 +550,43 @@ describe('MCP Server Integration', () => {
         expect(transport.sessionId).to.match(
           compliant ? /^d498123456\.[0-9a-f-]{36}$/ : /^[0-9a-f-]{36}$/,
         );
+        expect(initProof).to.equal(
+          compliant ? createHash('sha256').update(key).digest('hex') : null,
+        );
+        if (compliant) {
+          for (const headers of [
+            { Authorization: `Bearer ${key}` },
+            {
+              Authorization: `Bearer ${'b'.repeat(24)}`,
+              'X-Mcp-Pin-Requested': '1',
+            },
+          ]) {
+            const response = await fetch(`${base}/mcp`, {
+              method: 'POST',
+              headers: {
+                ...headers,
+                'Content-Type': 'application/json',
+                Accept: 'application/json, text/event-stream',
+              },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'initialize',
+                params: {
+                  protocolVersion: '2025-03-26',
+                  capabilities: {},
+                  clientInfo: { name: 'surface-test', version: '0.0.0' },
+                },
+              }),
+            });
+            expect(response.status).to.equal(200);
+            expect(response.headers.get('mcp-session-id')).to.match(
+              /^d498123456\./,
+            );
+            expect(response.headers.get('x-mcp-pin-identity')).to.equal(null);
+            await response.body?.cancel();
+          }
+        }
         const caps = client.getServerCapabilities();
         if (compliant) {
           expect(caps?.tools).to.deep.equal({});
@@ -565,6 +627,7 @@ describe('MCP Server Integration', () => {
         await client.close().catch(() => {});
         child.kill('SIGTERM');
         await exited;
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
       }
     });
   }

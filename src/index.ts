@@ -32,6 +32,7 @@ import {
 import { createAnalyticsHelper } from './lib/connector-analytics.js';
 import { isHostedTelemetryEnabled } from './lib/otlp-log.js';
 import { resolveBrowserlessRequestAuth } from './lib/http-auth.js';
+import { fullHash } from './lib/account-resolver.js';
 import {
   admitSessionRequest,
   authOutcome,
@@ -149,6 +150,7 @@ const registerMember =
     ? ({ redis: redisClient, tag: ownerTag, surface, ip: privateIp } as const)
     : undefined;
 let registry: ReturnType<typeof startMemberRegistry> | undefined;
+const pinIdentities = new WeakMap<IncomingMessage, string>();
 // Re-check the actual dependency files rather than trust a stale installation
 // marker after a dependency change. Verification never writes them.
 const retainedReplayVerified =
@@ -213,14 +215,24 @@ const hybridAuthenticate =
               '{"jsonrpc":"2.0","error":{"code":-32000,"message":"Retained replay unavailable; re-send the request"},"id":null}',
               { status: 400, headers: { 'Content-Type': 'application/json' } },
             );
+          let pinIdentity: string | undefined;
           session = (await resolveBrowserlessRequestAuth(
             request,
             config,
+            ownerPatchVerified &&
+              !sid &&
+              method === 'POST' &&
+              request.headers['x-mcp-pin-requested'] === '1'
+              ? (identity) => {
+                  pinIdentity = fullHash(identity);
+                }
+              : undefined,
           )) as BrowserlessSession;
           admitSessionRequest(sid, session, server.sessions, (r, o) => {
             refusal = r;
             owner = o;
           });
+          if (pinIdentity) pinIdentities.set(request, pinIdentity);
           recordMcpRequest(
             'authenticated',
             performance.now() - authStartedAt,
@@ -267,10 +279,16 @@ const hybridAuthenticate =
   globalThis as { __browserlessMcpStaticTools?: boolean }
 ).__browserlessMcpStaticTools = isCompliant(config);
 
-if (ownerPatchVerified)
-  (
-    globalThis as { __browserlessMcpSessionId?: () => string }
-  ).__browserlessMcpSessionId = () => tagId(randomUUID());
+if (ownerPatchVerified) {
+  const hooks = globalThis as {
+    __browserlessMcpSessionId?: () => string;
+    __browserlessMcpPinIdentity?: (
+      request: IncomingMessage,
+    ) => string | undefined;
+  };
+  hooks.__browserlessMcpSessionId = () => tagId(randomUUID());
+  hooks.__browserlessMcpPinIdentity = (request) => pinIdentities.get(request);
+}
 
 const server = new FastMCP<BrowserlessSession>({
   name: 'browserless-mcp',
