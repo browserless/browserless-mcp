@@ -835,6 +835,9 @@ describe('agent-client reconnection telemetry', () => {
       await closed;
       await assert.rejects(open(['b.example']), PersonaConflictError);
       expect(server.hits()).to.equal(1);
+      // The refusal keeps the record: the original scope still re-attaches.
+      expect(await open(['a.example'])).to.equal(first);
+      expect(server.hits()).to.equal(2);
     } finally {
       await server.close();
     }

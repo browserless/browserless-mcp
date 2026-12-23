@@ -1800,9 +1800,10 @@ export const getOrCreateSession = async (
   remember(knownKeys, key, true);
   const lost = lostSessions.get(key);
   if (lost) {
-    lostSessions.delete(key);
     const session = lost.reattachable;
-    if (session) {
+    // Checked before forgetting the record, so a refused call cannot turn the
+    // next matching call into a silent replacement.
+    if (session)
       assertSessionBinding(
         session,
         integrationId,
@@ -1810,6 +1811,8 @@ export const getOrCreateSession = async (
         attachSessionId,
         createProfile,
       );
+    lostSessions.delete(key);
+    if (session) {
       try {
         sessions.set(key, session);
         await reattach(session);
