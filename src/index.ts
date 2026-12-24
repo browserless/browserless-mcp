@@ -127,6 +127,19 @@ const oauthProvider =
       })
     : undefined;
 
+if (oauthProvider) {
+  const { effectivePatterns, invalidEntries } =
+    config.oauthRedirectPatternDiagnostics;
+  if (invalidEntries.length) {
+    console.warn(
+      `[browserless-mcp] OAUTH_ADDITIONAL_REDIRECT_URI_PATTERNS: ignoring invalid entries: ${invalidEntries.join(', ')} (positions among non-empty entries)`,
+    );
+  }
+  console.error(
+    `[browserless-mcp] OAuth redirect allowlist: ${JSON.stringify(effectivePatterns)}`,
+  );
+}
+
 const surface = config.complianceMode ? 'connector' : 'full';
 // Re-check the actual dependency files rather than trust a stale installation
 // marker after a dependency change. Verification never writes them.

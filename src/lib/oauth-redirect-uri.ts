@@ -127,6 +127,10 @@ function globToRegExp(
   };
 }
 
+export function isValidOAuthRedirectPattern(pattern: string): boolean {
+  return globToRegExp(pattern) !== undefined;
+}
+
 function hasExpectedLoopbackHost(uri: URL, pattern: string): boolean {
   for (const [prefix, hostname] of LOOPBACK_PATTERN_HOSTS) {
     if (!pattern.toLowerCase().startsWith(prefix)) continue;
