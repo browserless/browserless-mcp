@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.60.0](https://github.com/browserless/browserless-mcp/compare/v1.59.0...v1.60.0) (2026-12-24)
+
+
+### Features
+
+* group tool analytics and bound queue delivery ([#722](https://github.com/browserless/browserless-mcp/issues/722)) ([131026b](https://github.com/browserless/browserless-mcp/commit/131026b05e7b385c3ed5f385cf5dd9903db82d78))
+
+
+### Bug Fixes
+
+* deliver file links for inline PDFs ([#721](https://github.com/browserless/browserless-mcp/issues/721)) ([3917663](https://github.com/browserless/browserless-mcp/commit/39176634a09c10fb0d320f8099bc40bb6f35646b))
+* honor explicit search fixtures in analytics tests ([#728](https://github.com/browserless/browserless-mcp/issues/728)) ([8c7abfe](https://github.com/browserless/browserless-mcp/commit/8c7abfe7654a3e65deb8b6b155182ee32dd2ae3e))
+* keep saved-file links working after the MCP session ends ([#730](https://github.com/browserless/browserless-mcp/issues/730)) ([e8477e8](https://github.com/browserless/browserless-mcp/commit/e8477e82c8d9054f45226bcc33f9ec41fa8d21ab))
+* point iframe text reads at screenshots in agent skills ([#732](https://github.com/browserless/browserless-mcp/issues/732)) ([864c459](https://github.com/browserless/browserless-mcp/commit/864c459566d5943d8838c91557bdc6f0f146bb4a))
+* preserve connector tool error codes ([#704](https://github.com/browserless/browserless-mcp/issues/704)) ([7934bbc](https://github.com/browserless/browserless-mcp/commit/7934bbcde11bbb07a06df08b5ef86aa71fdab598))
+* report OAuth redirect configuration at startup ([#726](https://github.com/browserless/browserless-mcp/issues/726)) ([d5dfcc2](https://github.com/browserless/browserless-mcp/commit/d5dfcc2942d233dbde4799aad94e8beb77a8d578))
+* share inline viewer and handoff capacity fairly between callers ([#733](https://github.com/browserless/browserless-mcp/issues/733)) ([21d7dad](https://github.com/browserless/browserless-mcp/commit/21d7dad44cdd6bdcffd56aa6f5b0dc37509550e4))
+
 ## [1.59.0](https://github.com/browserless/browserless-mcp/compare/v1.58.0...v1.59.0) (2026-12-23)
 
 
