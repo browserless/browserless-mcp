@@ -67,6 +67,7 @@ type HumanHandoff = {
   key: string;
   session: ActiveSession;
   expires: number;
+  reserved?: boolean;
   close?: () => Promise<void>;
   closing?: Promise<void>;
 };
@@ -98,6 +99,19 @@ export const releaseHumanHandoff = (
   );
 };
 
+export function shortenHumanHandoffDeadline(
+  session: ActiveSession,
+  generation: string,
+  expires: number,
+) {
+  if (humanHandoffs.get(session) !== generation) return;
+  const handoff = handoffHandles.get(
+    handoffKey(session.handle, session.apiUrl, session.token, session.userId),
+  );
+  if (handoff?.session === session)
+    handoff.expires = Math.min(handoff.expires, expires);
+}
+
 /** Mint on the existing socket after excluding concurrent browser commands. */
 export async function startHumanHandoff(
   session: ActiveSession,
@@ -111,6 +125,7 @@ export async function startHumanHandoff(
       params: Record<string, unknown>,
     ) => Promise<AgentResponse>,
   ) => Promise<AgentResponse>,
+  registerViewer?: (result: unknown) => number,
 ) {
   if (humanHandoffs.has(session)) throw new HumanHandoffActiveError();
   if (hasInFlightCommand(session) || session.ws.readyState !== WebSocket.OPEN)
@@ -133,25 +148,23 @@ export async function startHumanHandoff(
       : handoffs.length >= MAX_SESSIONS
         ? handoffs
         : undefined;
+  const expired = atLimit?.find(
+    (entry) => entry.expires <= now && !entry.reserved && !entry.closing,
+  );
+  const replacedGeneration = expired && humanHandoffs.get(expired.session);
   if (atLimit) {
-    const expired = atLimit.find((entry) => entry.expires <= now);
-    if (!expired)
+    if (!expired || !replacedGeneration)
       throw new UserError(
         'Too many unresolved human handoffs. Complete or explicitly close an existing session first.',
       );
-    releaseHumanHandoff(expired.session);
+    expired.reserved = true;
   }
   humanHandoffs.set(session, generation);
   session.signedIn = true;
   const handoff: HumanHandoff = {
     key,
     session,
-    expires:
-      now +
-      Math.min(
-        typeof params.timeout === 'number' ? params.timeout : 300_000,
-        900_000,
-      ),
+    expires: Infinity,
   };
   handoffHandles.set(
     handoffKey(session.handle, session.apiUrl, session.token, session.userId),
@@ -165,12 +178,24 @@ export async function startHumanHandoff(
     if (!response.error && prepareResponse)
       response = await prepareResponse(response, request);
     if (response.error) releaseHumanHandoff(session, generation);
-    else if (onClose) handoff.close = () => onClose(response.result);
+    else {
+      handoff.expires = registerViewer
+        ? registerViewer(response.result)
+        : Date.now() +
+          Math.min(
+            typeof params.timeout === 'number' ? params.timeout : 300_000,
+            900_000,
+          );
+      if (onClose) handoff.close = () => onClose(response.result);
+      if (expired && replacedGeneration)
+        releaseHumanHandoff(expired.session, replacedGeneration);
+    }
     return response;
   } catch (error) {
     releaseHumanHandoff(session, generation);
     throw error;
   } finally {
+    if (expired) expired.reserved = false;
     endCommand(session);
   }
 }
@@ -2048,7 +2073,10 @@ const closeSessionByKey = (
           : 'A Stripe Link checkout is awaiting its outcome report. Submit the order and report it before closing the browser.',
       );
     }
-    if (humanHandoffs.has(session) && hasInFlightCommand(session)) {
+    if (
+      handoff?.reserved ||
+      (humanHandoffs.has(session) && hasInFlightCommand(session))
+    ) {
       throw new SessionCloseConflictError(
         'A human handoff is being prepared. Retry closing when it finishes.',
       );

@@ -6,6 +6,7 @@ import {
   getActiveSessionByHandle,
   startHumanHandoff,
   releaseHumanHandoff,
+  shortenHumanHandoffDeadline,
 } from './agent-client.js';
 import { HandoffStateSchema, type PreparedView } from './view-schemas.js';
 import { VIEW_UNAVAILABLE } from './view-store.js';
@@ -84,8 +85,6 @@ export async function readHandoff(view: Handoff, client: ApiClient) {
   const state = HandoffStateSchema.parse(
     await client.getLiveURL(view.browserId, view.liveURLId),
   );
-  view.expires = Math.min(view.expires, state.expiresAt);
-  view.prepared.expiresAt = new Date(view.expires).toISOString();
   if (
     (state.status === 'open' &&
       (!state.interactable || state.reason !== null)) ||
@@ -94,6 +93,13 @@ export async function readHandoff(view: Handoff, client: ApiClient) {
       (state.reason === null || state.reason === 'timeout'))
   )
     throw new UserError(VIEW_UNAVAILABLE);
+  view.expires = Math.min(view.expires, state.expiresAt);
+  view.prepared.expiresAt = new Date(view.expires).toISOString();
+  shortenHumanHandoffDeadline(
+    view.session,
+    view.prepared.viewRef,
+    state.expiresAt,
+  );
   if (
     state.status === 'closed' &&
     state.reason === 'userDone' &&
@@ -135,8 +141,8 @@ export async function prepareHandoff(
       );
     releaseHumanHandoff(session, prior.prepared.viewRef);
   }
-  const started = Date.now();
   const ref = `view_${randomUUID()}`;
+  let prepared: PreparedView | undefined;
   const options = {
     humanHandoff: true,
     timeout,
@@ -201,6 +207,51 @@ export async function prepareHandoff(
       }
       return { ...next, result: { ...(next.result as object), browserId } };
     },
+    (result) => {
+      try {
+        const minted = MintedSchema.parse(result);
+        const url = verifiedLiveViewerURL(
+          minted.liveURL,
+          session.apiUrl,
+          minted.liveURLId,
+          publicOrigin,
+        );
+        // The final mint can happen well after the initial request, especially
+        // when replacing a legacy viewer. Do not expire its guard early.
+        const now = Date.now();
+        const expires = Math.min(
+          now + minted.timeout,
+          minted.browserExpiresAt ?? Infinity,
+        );
+        if (expires <= now) throw new Error('Expired');
+        if (!hasViewCapacity(owner))
+          throw new Error('Handoff view limit reached.');
+        prepared = {
+          viewRef: ref,
+          kind: 'handoff',
+          expiresAt: new Date(expires).toISOString(),
+          summary:
+            'Human input is needed. Complete the step in the viewer, choose Done, then return to the conversation.',
+          data: { sessionId: session.handle, instructions },
+        };
+        const view: Handoff = {
+          owner,
+          session,
+          prepared,
+          liveURL: url.href,
+          browserId: minted.browserId,
+          liveURLId: minted.liveURLId,
+          expires,
+        };
+        views.set(ref, view);
+        current.set(session, view);
+        return expires;
+      } catch {
+        throw new UserError(
+          'This backend cannot prepare a verified inline handoff. Update the backend, or use the existing liveURL command for an external viewer. The browser remains open.',
+        );
+      }
+    },
   );
   if (response.error)
     throw new UserError(
@@ -210,47 +261,7 @@ export async function prepareHandoff(
         : 'Unable to create the human handoff. The browser remains open.') +
         ' Never ask the user to paste passwords or verification codes into chat.',
     );
-  let minted: z.infer<typeof MintedSchema>;
-  try {
-    minted = MintedSchema.parse(response.result);
-    const url = verifiedLiveViewerURL(
-      minted.liveURL,
-      session.apiUrl,
-      minted.liveURLId,
-      publicOrigin,
-    );
-    const expires = Math.min(
-      started + minted.timeout,
-      minted.browserExpiresAt ?? Infinity,
-    );
-    if (expires <= Date.now()) throw new Error('Expired');
-    if (!hasViewCapacity(owner)) throw new Error('Handoff view limit reached.');
-    const prepared: PreparedView = {
-      viewRef: ref,
-      kind: 'handoff',
-      expiresAt: new Date(expires).toISOString(),
-      summary:
-        'Human input is needed. Complete the step in the viewer, choose Done, then return to the conversation.',
-      data: { sessionId: session.handle, instructions },
-    };
-    const view: Handoff = {
-      owner,
-      session,
-      prepared,
-      liveURL: url.href,
-      browserId: minted.browserId,
-      liveURLId: minted.liveURLId,
-      expires,
-    };
-    views.set(ref, view);
-    current.set(session, view);
-    return prepared;
-  } catch {
-    releaseHumanHandoff(session, ref);
-    throw new UserError(
-      'This backend cannot prepare a verified inline handoff. Update the backend, or use the existing liveURL command for an external viewer. The browser remains open.',
-    );
-  }
+  return prepared!;
 }
 export function clearHandoffs() {
   for (const view of views.values()) {
