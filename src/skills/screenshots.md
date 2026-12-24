@@ -4,15 +4,18 @@ Screenshot arrives as vision content block — you'll see it directly.
 
 ## Snapshot vs. Screenshot
 
-| Need                                 | Use                              |
-| ------------------------------------ | -------------------------------- |
-| Element identity, text, structure    | `snapshot`                       |
-| Visual layout, colors, rendered look | `screenshot`                     |
-| Extract text                         | `snapshot` or `text` — never OCR |
-| Chart, map, rendered image           | `screenshot` with `selector`     |
-| Verify "does this look right?"       | `screenshot`                     |
+| Need                                 | Use                            |
+| ------------------------------------ | ------------------------------ |
+| Element identity, text, structure    | `snapshot`                     |
+| Visual layout, colors, rendered look | `screenshot`                   |
+| Extract text                         | `snapshot` or `text`, not OCR  |
+| Text only inside cross-origin iframe | `screenshot`, read it visually |
+| Chart, map, rendered image           | `screenshot` with `selector`   |
+| Verify "does this look right?"       | `screenshot`                   |
 
 Snapshot is cheap, structured. Screenshot costs vision tokens — use when visual fidelity matters.
+
+`text` and `html` can't read inside a cross-origin iframe. If the text is legible in the screenshot, that is your answer: don't open the iframe's URL to read it again.
 
 ## Scope (smallest to largest)
 
