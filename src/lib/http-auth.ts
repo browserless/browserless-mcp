@@ -121,7 +121,7 @@ export const resolveBrowserlessAuth = async (
   }
   const attachSessionId = input.sessionIdHeader ?? input.sessionIdQuery;
 
-  // Analytics-only origin tag set by our own callers; absent for external LLMs.
+  // Origin tag also used to select the hosted sign-in guide.
   const source = input.sourceHeader ?? input.sourceQuery;
 
   const headerToken = tokenFromAuthHeader(input.authHeader);
