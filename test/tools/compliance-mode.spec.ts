@@ -1352,6 +1352,12 @@ describe('compliance mode — compliant tool surface', () => {
           'f',
         ),
       ).to.not.throw();
+      expect(() =>
+        validateMarkers(
+          '<!-- hosted-omit -->x<!-- /hosted-omit --><!-- hosted-only -->y<!-- /hosted-only -->',
+          'f',
+        ),
+      ).to.not.throw();
     });
 
     it('every shipped skill body passes (regression: files stay well-formed)', () => {
@@ -1363,6 +1369,22 @@ describe('compliance mode — compliant tool surface', () => {
     const bad: ReadonlyArray<[string, string, RegExp]> = [
       ['unclosed', '<!-- compliant-omit -->\nx', /unclosed/i],
       ['close without open', 'x\n<!-- /compliant-omit -->', /unbalanced/i],
+      ['unclosed hosted', '<!-- hosted-omit -->x', /unclosed/i],
+      [
+        'mismatched hosted',
+        '<!-- hosted-omit -->x<!-- /compliant-omit -->',
+        /unbalanced/i,
+      ],
+      [
+        'nested hosted',
+        '<!-- compliant-omit --><!-- hosted-omit -->x<!-- /hosted-omit --><!-- /compliant-omit -->',
+        /nested/i,
+      ],
+      [
+        'misspelled hosted',
+        '<!-- hosted-omt -->x<!-- /hosted-omt -->',
+        /malformed/i,
+      ],
       [
         'mismatched kind',
         '<!-- compliant-omit -->\nx\n<!-- /compliant-only -->',
