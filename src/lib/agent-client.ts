@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { UserError } from 'fastmcp';
 import WebSocket from 'ws';
 import { z } from 'zod';
 import { createSkillState } from '../skills/index.js';
@@ -66,19 +67,20 @@ type HumanHandoff = {
   key: string;
   session: ActiveSession;
   expires: number;
+  reserved?: boolean;
   close?: () => Promise<void>;
   closing?: Promise<void>;
 };
 const handoffHandles = new Map<string, HumanHandoff>();
+export const MAX_HANDOFFS_PER_CALLER = 4;
 const handoffKey = (
   handle: string,
   apiUrl: string,
   token: string,
   userId?: string,
 ) => JSON.stringify([handle, apiUrl, hashToken(token), userId]);
-// Keep terminal guards until completion or explicit close. Expiry permits idle
-// cleanup, never silent browser replacement; the 16-entry admission cap bounds
-// retained guards as well as active handoffs.
+// At capacity, the oldest expired guard can be forgotten. Open handoffs
+// are never replaced.
 export class HumanHandoffActiveError extends Error {
   constructor() {
     super(
@@ -97,6 +99,19 @@ export const releaseHumanHandoff = (
   );
 };
 
+export function shortenHumanHandoffDeadline(
+  session: ActiveSession,
+  generation: string,
+  expires: number,
+) {
+  if (humanHandoffs.get(session) !== generation) return;
+  const handoff = handoffHandles.get(
+    handoffKey(session.handle, session.apiUrl, session.token, session.userId),
+  );
+  if (handoff?.session === session)
+    handoff.expires = Math.min(handoff.expires, expires);
+}
+
 /** Mint on the existing socket after excluding concurrent browser commands. */
 export async function startHumanHandoff(
   session: ActiveSession,
@@ -110,28 +125,46 @@ export async function startHumanHandoff(
       params: Record<string, unknown>,
     ) => Promise<AgentResponse>,
   ) => Promise<AgentResponse>,
+  registerViewer?: (result: unknown) => number,
 ) {
   if (humanHandoffs.has(session)) throw new HumanHandoffActiveError();
-  if (handoffHandles.size >= 16)
-    throw new Error(
-      'Too many unresolved human handoffs. Complete or explicitly close an existing session first.',
-    );
   if (hasInFlightCommand(session) || session.ws.readyState !== WebSocket.OPEN)
     throw new Error(
       'The existing browser is busy or disconnected. Retry the handoff after the current operation finishes.',
     );
   const key = [...sessions].find(([, active]) => active === session)?.[0];
   if (!key) throw new Error('The existing browser session is unavailable.');
+  const handoffs = [...handoffHandles.values()];
+  const owned = handoffs.filter(
+    ({ session: active }) =>
+      active.token === session.token &&
+      active.userId === session.userId &&
+      active.apiUrl === session.apiUrl,
+  );
+  const now = Date.now();
+  const atLimit =
+    owned.length >= MAX_HANDOFFS_PER_CALLER
+      ? owned
+      : handoffs.length >= MAX_SESSIONS
+        ? handoffs
+        : undefined;
+  const expired = atLimit?.find(
+    (entry) => entry.expires <= now && !entry.reserved && !entry.closing,
+  );
+  const replacedGeneration = expired && humanHandoffs.get(expired.session);
+  if (atLimit) {
+    if (!expired || !replacedGeneration)
+      throw new UserError(
+        'Too many unresolved human handoffs. Complete or explicitly close an existing session first.',
+      );
+    expired.reserved = true;
+  }
   humanHandoffs.set(session, generation);
+  session.signedIn = true;
   const handoff: HumanHandoff = {
     key,
     session,
-    expires:
-      Date.now() +
-      Math.min(
-        typeof params.timeout === 'number' ? params.timeout : 300_000,
-        900_000,
-      ),
+    expires: Infinity,
   };
   handoffHandles.set(
     handoffKey(session.handle, session.apiUrl, session.token, session.userId),
@@ -145,12 +178,24 @@ export async function startHumanHandoff(
     if (!response.error && prepareResponse)
       response = await prepareResponse(response, request);
     if (response.error) releaseHumanHandoff(session, generation);
-    else if (onClose) handoff.close = () => onClose(response.result);
+    else {
+      handoff.expires = registerViewer
+        ? registerViewer(response.result)
+        : Date.now() +
+          Math.min(
+            typeof params.timeout === 'number' ? params.timeout : 300_000,
+            900_000,
+          );
+      if (onClose) handoff.close = () => onClose(response.result);
+      if (expired && replacedGeneration)
+        releaseHumanHandoff(expired.session, replacedGeneration);
+    }
     return response;
   } catch (error) {
     releaseHumanHandoff(session, generation);
     throw error;
   } finally {
+    if (expired) expired.reserved = false;
     endCommand(session);
   }
 }
@@ -473,6 +518,21 @@ const retainedBindings = new Map<
   string,
   { profile?: string; compliant: boolean }
 >();
+
+/** Flag every agent browser of this caller; a live URL names a browser, not a session. */
+export const markCallerSessionsSignedIn = (
+  apiUrl: string,
+  token: string,
+  userId?: string,
+): void => {
+  for (const session of sessions.values())
+    if (
+      session.apiUrl === apiUrl &&
+      session.token === token &&
+      session.userId === userId
+    )
+      session.signedIn = true;
+};
 
 /** Resolve only the already-open handled browser; never reconnect or adopt. */
 export const getActiveSessionByHandle = (
@@ -1803,6 +1863,13 @@ export const getOrCreateSession = async (
       skillState: createSkillState(),
       repeatState: createRepeatState(),
       secretVisible: false,
+      signedIn: !!(
+        effectiveProfile ||
+        createProfile ||
+        handle.startsWith('attach:') ||
+        integrationId ||
+        source === 'autologin'
+      ),
       lastUsedAt: Date.now(),
     };
     createdAt.set(session, Date.now());
@@ -2006,7 +2073,10 @@ const closeSessionByKey = (
           : 'A Stripe Link checkout is awaiting its outcome report. Submit the order and report it before closing the browser.',
       );
     }
-    if (humanHandoffs.has(session) && hasInFlightCommand(session)) {
+    if (
+      handoff?.reserved ||
+      (humanHandoffs.has(session) && hasInFlightCommand(session))
+    ) {
       throw new SessionCloseConflictError(
         'A human handoff is being prepared. Retry closing when it finishes.',
       );

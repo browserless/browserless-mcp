@@ -127,7 +127,13 @@ describe('browserless_feedback', () => {
     'unsupported',
   ] as const) {
     it(`only submits with client confirmation: ${action}`, async () => {
-      fetchStub.resolves(filed(5921));
+      const submitStub = sinon.stub().resolves(filed(5921));
+      // Tool calls look up the target's capabilities before running.
+      fetchStub.callsFake(async (input, init) =>
+        String(input).includes('/chromium/agent/capabilities?')
+          ? new Response(null, { status: 404 })
+          : submitStub(input, init),
+      );
       const server = new FastMCP({ name: 'test', version: '0.1.0' });
       registerFeedbackTool(server, mockConfig);
       const client = new Client(
@@ -151,7 +157,7 @@ describe('browserless_feedback', () => {
       if (action !== 'unsupported') {
         client.setRequestHandler(ElicitRequestSchema, ({ params }) => {
           preview = params.message;
-          writesBeforeApproval = fetchStub.callCount;
+          writesBeforeApproval = submitStub.callCount;
           if (action === 'cancel' || action === 'decline') return { action };
           return {
             action: 'accept',
@@ -173,7 +179,7 @@ describe('browserless_feedback', () => {
         expect(server.sessions).to.have.length(0);
 
         const sent = action === 'accept' || action === 'unsupported';
-        expect(fetchStub.callCount).to.equal(sent ? 1 : 0);
+        expect(submitStub.callCount).to.equal(sent ? 1 : 0);
         expect(textOf(result)).to.include(
           sent ? 'ticket #5921' : 'Feedback was not sent',
         );
@@ -185,7 +191,7 @@ describe('browserless_feedback', () => {
         }
         if (action === 'accept') {
           const { apiToken, context, ...report } =
-            sentBody(fetchStub).variables;
+            sentBody(submitStub).variables;
           expect(preview).not.to.include(apiToken);
           expect(JSON.parse(preview!.split('\n\n')[1])).to.deep.equal({
             ...report,

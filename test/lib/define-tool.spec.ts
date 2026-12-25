@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { assertHttpScheme, defineTool } from '../../src/lib/define-tool.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { FEEDBACK_HINT } from '../../src/lib/feedback-hint.js';
+import { hashToken } from '../../src/lib/utils.js';
 import type { McpConfig } from '../../src/@types/types.js';
 
 describe('assertHttpScheme', () => {
@@ -125,6 +126,103 @@ const rejects = async (promise: Promise<unknown>): Promise<Error> => {
 describe('defineTool analytics', () => {
   beforeEach(() => mockContext.reportProgress.resetHistory());
   afterEach(() => sinon.restore());
+
+  it('groups calls by caller and app across tools and connections', async () => {
+    const one = register({ name: 'one' });
+    const two = register({ name: 'two' });
+    const otherCaller = register({});
+    const otherApp = register({});
+    const context = {
+      ...mockContext,
+      session: { token: 'run-group-test' },
+      client: { version: { name: 'first-app' } },
+    };
+    await one.execute({}, { ...context, sessionId: 'raw-connection' } as never);
+    await two.execute({}, context as never);
+    await otherCaller.execute({}, {
+      ...context,
+      session: { ...context.session, token: 'another-caller' },
+    } as never);
+    await otherApp.execute({}, {
+      ...context,
+      client: { version: { name: 'other-app' } },
+    } as never);
+    const id = one.props().mcp_run_id;
+    expect(id).to.match(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/);
+    expect(two.props().mcp_run_id).to.equal(id);
+    expect(otherCaller.props().mcp_run_id).not.to.equal(id);
+    expect(otherApp.props().mcp_run_id).not.to.equal(id);
+    expect(one.props().mcp_session_ref).to.equal(hashToken('raw-connection'));
+    expect(JSON.stringify(one.props())).not.to.include('raw-connection');
+    expect(two.props()).not.to.have.property('mcp_session_ref');
+  });
+
+  for (const [caseName, props, expected] of [
+    ['success', { empty_result: true }, true],
+    [
+      'no results',
+      { success: false, error_reason: 'no_results', empty_result: true },
+      true,
+    ],
+    [
+      'upstream failure',
+      {
+        success: false,
+        error_reason: 'upstream_unavailable',
+        empty_result: true,
+      },
+      undefined,
+    ],
+    ['unknown emptiness', { empty_result: undefined }, undefined],
+    ['invalid mark', { empty_result: 'true' }, undefined],
+  ] as const) {
+    it(`filters the empty mark for ${caseName}`, async () => {
+      const tool = register({ analyticsProps: () => props });
+      await tool.execute({}, mockContext as never);
+      if (expected === undefined)
+        expect(tool.props()).not.to.have.property('empty_result');
+      else expect(tool.props().empty_result).to.equal(expected);
+    });
+  }
+
+  it('discards the empty mark when formatting throws', async () => {
+    const tool = register({
+      analyticsProps: () => ({
+        empty_result: true,
+        error_reason: 'no_results',
+      }),
+      format: () => {
+        throw new UserError('format failed');
+      },
+    });
+    await rejects(tool.execute({}, mockContext as never));
+    expect(tool.props()).not.to.have.property('empty_result');
+  });
+
+  it('refreshes the run when a long tool emits its own event', async () => {
+    const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+    const long = register(
+      {
+        run: async ({ analytics, token }) => {
+          clock.tick(45 * 60_000);
+          analytics?.fireToolRequest(token, 'test_tool', { success: true });
+          return {};
+        },
+      },
+      { ...mockConfig, browserlessToken: 'long-running-tool-token' },
+    );
+    const next = register(
+      {},
+      { ...mockConfig, browserlessToken: 'long-running-tool-token' },
+    );
+    await long.execute({}, mockContext as never);
+    clock.tick(5 * 60_000);
+    await next.execute({}, mockContext as never);
+    expect(long.fire.callCount).to.equal(1);
+    expect(long.props().mcp_run_id)
+      .to.be.a('string')
+      .and.equal(next.props().mcp_run_id);
+  });
 
   for (const [status, body, link] of [
     [

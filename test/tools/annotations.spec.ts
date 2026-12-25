@@ -44,7 +44,7 @@ describe('tool annotations', () => {
 
       registerSurface(server, { ...mockConfig, complianceMode });
 
-      expect(addToolSpy.callCount).to.equal(complianceMode ? 7 : 26);
+      expect(addToolSpy.callCount).to.equal(complianceMode ? 8 : 27);
 
       addToolSpy.getCalls().forEach((call) => {
         const tool = call.args[0];
@@ -62,7 +62,7 @@ describe('tool annotations', () => {
             ),
             tool.name,
           ).to.deep.equal(
-            tool.name === 'browserless_pdf'
+            ['browserless_pdf', 'browserless_screenshot'].includes(tool.name)
               ? {
                   readOnlyHint: false,
                   destructiveHint: false,

@@ -1,5 +1,10 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { devNull } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import { djb2 } from '../../src/lib/utils.js';
@@ -16,6 +21,266 @@ describe('AnalyticsHelper', () => {
 
   afterEach(() => {
     sinon.restore();
+  });
+
+  it('caps pending tool events and accepts another when a slot settles', async () => {
+    let settle!: (result: { Failed: [] }) => void;
+    sqsSendStub.returns(new Promise(() => {}));
+    sqsSendStub.onFirstCall().returns(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const helper = new AnalyticsHelper(
+      true,
+      'https://sqs.example.com/queue',
+      'us-east-1',
+    );
+    for (let i = 0; i < 501; i++) helper.fireToolRequest(TOKEN, 'test', {});
+    expect(sqsSendStub.callCount).to.equal(500);
+    settle({ Failed: [] });
+    await new Promise(setImmediate);
+    helper.fireToolRequest(TOKEN, 'test', {});
+    helper.fireToolRequest(TOKEN, 'test', {});
+    expect(sqsSendStub.callCount).to.equal(501);
+  });
+
+  it('releases a slot when a delivery job rejects', async () => {
+    const helper = new AnalyticsHelper(true);
+    let reject!: (error: Error) => void;
+    const send = sinon.stub(helper, 'send').returns(new Promise(() => {}));
+    send.onFirstCall().returns(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    for (let i = 0; i < 500; i++) helper.fireToolRequest(TOKEN, 'test', {});
+    reject(new Error('failed'));
+    await new Promise(setImmediate);
+    helper.fireToolRequest(TOKEN, 'test', {});
+    expect(send.callCount).to.equal(501);
+  });
+
+  it('gives each attempt a fresh five-second deadline', async () => {
+    const controllers: AbortController[] = [];
+    const timeout = sinon.stub(AbortSignal, 'timeout').callsFake(() => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return controller.signal;
+    });
+    sqsSendStub.callsFake((_command, options) => {
+      const signal = options?.abortSignal as AbortSignal | undefined;
+      if (!signal) return Promise.reject(new Error('missing deadline'));
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    });
+    const helper = new AnalyticsHelper(
+      true,
+      'https://sqs.example.com/queue',
+      'us-east-1',
+    );
+    const sent = helper.send('MCP Tool Request', 123, { token: TOKEN });
+    for (let i = 0; i < 3; i++) {
+      expect(timeout.getCall(i)?.args).to.deep.equal([5000]);
+      controllers[i].abort();
+      await new Promise(setImmediate);
+    }
+    expect(await sent).to.equal(false);
+    expect(sqsSendStub.callCount).to.equal(3);
+  });
+
+  async function withCredentialLookup(
+    run: (fixture: {
+      helper: AnalyticsHelper;
+      controllers: AbortController[];
+      requested: Promise<void>;
+      release: () => void;
+      requests: string[];
+    }) => Promise<void>,
+  ) {
+    sqsSendStub.restore();
+    const requests: string[] = [];
+    let release!: () => void;
+    let started!: () => void;
+    const requested = new Promise<void>((resolve) => (started = resolve));
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/credentials') {
+        release = () =>
+          res.end(
+            JSON.stringify({
+              AccessKeyId: 'synthetic-access-key',
+              SecretAccessKey: 'synthetic-secret-key',
+              Token: 'synthetic-session-token',
+              Expiration: new Date(Date.now() + 3_600_000).toISOString(),
+            }),
+          );
+        started();
+      } else {
+        req.resume();
+        res.end('{"Successful":[],"Failed":[]}');
+      }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    sinon.stub(process, 'env').value({
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: `${endpoint}/credentials`,
+      AWS_EC2_METADATA_DISABLED: 'true',
+      AWS_CONFIG_FILE: devNull,
+      AWS_ENDPOINT_URL_SQS: endpoint,
+      AWS_SHARED_CREDENTIALS_FILE: devNull,
+    });
+    const controllers: AbortController[] = [];
+    sinon.stub(AbortSignal, 'timeout').callsFake(() => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return controller.signal;
+    });
+    try {
+      const helper = new AnalyticsHelper(
+        true,
+        `${endpoint}/queue`,
+        'us-east-1',
+      );
+      await run({
+        helper,
+        controllers,
+        requested,
+        release: () => release(),
+        requests,
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it('delivers a late joiner after the original credential waiter times out', async () => {
+    await withCredentialLookup(
+      async ({ helper, controllers, requested, release, requests }) => {
+        const first = helper.send('MCP Tool Request', 123, { token: TOKEN });
+        await requested;
+        const later = helper.send('MCP Tool Request', 456, { token: TOKEN });
+        await new Promise(setImmediate);
+        controllers[0].abort();
+        await new Promise(setImmediate);
+        release();
+        expect(await later).to.equal(true);
+        await first;
+        expect(
+          requests.filter((request) => request === 'GET /credentials'),
+        ).to.have.length(1);
+      },
+    );
+  });
+
+  it('removes expired waiters while the provider is still stalled', async () => {
+    await withCredentialLookup(
+      async ({ helper, controllers, requested, requests }) => {
+        const send = helper.send('MCP Tool Request', 123, { token: TOKEN });
+        await requested;
+        const waiters = helper['credentialWaiters'];
+        for (let attempt = 0; attempt < 3; attempt++) {
+          expect(waiters.size).to.equal(1);
+          controllers[attempt].abort();
+          expect(waiters.size).to.equal(0);
+          await new Promise(setImmediate);
+        }
+        expect(await send).to.equal(false);
+        expect(requests).to.deep.equal(['GET /credentials']);
+      },
+    );
+  });
+
+  it('gives up when credential lookup ignores the deadline', async () => {
+    await withCredentialLookup(
+      async ({ helper, controllers, requested, requests }) => {
+        const send = () =>
+          helper.send('MCP Tool Request', 123, { token: TOKEN });
+        const first = send();
+        await requested;
+        const second = send();
+        // Attempts interleave in two batches of three, with separate signals.
+        for (const index of [0, 2, 3]) {
+          await new Promise(setImmediate);
+          controllers[index].abort();
+        }
+        expect(await first).to.equal(false);
+        expect(
+          await Promise.race([second, delay(20, 'still waiting')]),
+        ).to.equal('still waiting');
+        for (const index of [1, 4, 5]) {
+          await new Promise(setImmediate);
+          controllers[index].abort();
+        }
+        expect(await second).to.equal(false);
+        expect(requests).to.deep.equal(['GET /credentials']);
+      },
+    );
+  });
+
+  it('reports queue losses in rate-limited totals without event data', async () => {
+    const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+    const fetcher = sinon
+      .stub(globalThis, 'fetch')
+      .callsFake(async () => new Response());
+    const oldEndpoint = process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+    process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT =
+      'http://127.0.0.1:4318/v1/logs';
+    const helper = new AnalyticsHelper(
+      true,
+      'https://sqs.example.com/queue',
+      'us-east-1',
+    );
+    try {
+      let settle!: (result: { Failed: [] }) => void;
+      sqsSendStub.returns(
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+      for (let i = 0; i < 503; i++) helper.fireToolRequest(TOKEN, 'test', {});
+      expect(fetcher.callCount).to.equal(1);
+      settle({ Failed: [] });
+      await new Promise(setImmediate);
+      sqsSendStub.rejects(new Error('failed'));
+      helper.fireToolRequest(TOKEN, 'test', {});
+      await new Promise(setImmediate);
+      clock.tick(59_999);
+      sqsSendStub.resolves({ Failed: [] });
+      helper.fireToolRequest(TOKEN, 'test', {});
+      expect(fetcher.callCount).to.equal(1);
+      clock.tick(1);
+      helper.fireToolRequest(TOKEN, 'test', {});
+      expect(fetcher.callCount).to.equal(2);
+      for (const [i, [dropped, givenUp]] of [
+        [1, 0],
+        [2, 1],
+      ].entries()) {
+        const body = String(fetcher.getCall(i).args[1]?.body);
+        expect(body).not.to.include(TOKEN);
+        const record =
+          JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords[0];
+        expect(record.severityText).to.equal('WARN');
+        expect(record.attributes).to.have.deep.members([
+          {
+            key: 'event.name',
+            value: { stringValue: 'browserless.mcp.analytics.events_lost' },
+          },
+          { key: 'dropped', value: { intValue: String(dropped) } },
+          { key: 'given_up', value: { intValue: String(givenUp) } },
+        ]);
+      }
+    } finally {
+      if (oldEndpoint === undefined)
+        delete process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+      else process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = oldEndpoint;
+    }
   });
 
   it('is active only when enabled and initialized with a queue', () => {

@@ -4,6 +4,7 @@ import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { fileLinks } from '../../src/lib/view-store.js';
 import {
   clearSession,
   downloadOwner,
@@ -104,10 +105,63 @@ describe('browserless_smartscraper tool', () => {
     sinon.restore();
   });
 
-  function getToolExecute(server: FastMCP) {
+  function getToolExecute(server: FastMCP, config = mockConfig) {
     const addToolSpy = sinon.spy(server, 'addTool');
-    registerSmartScraperTool(server, mockConfig);
+    registerSmartScraperTool(server, config);
     return addToolSpy.firstCall.args[0].execute;
+  }
+
+  for (const [label, formats, overrides, expected] of [
+    ['no content', ['markdown'], { markdown: null, content: null }, true],
+    ['hidden text', ['screenshot'], {}, true],
+    ['page text', ['markdown'], {}, false],
+    [
+      'empty raw text with hidden HTML',
+      ['rawText'],
+      { markdown: null, rawText: '' },
+      true,
+    ],
+    [
+      'empty raw text with requested HTML',
+      ['rawText', 'html'],
+      { markdown: null, rawText: '' },
+      false,
+    ],
+    ['image', ['screenshot'], { screenshot: 'aW1hZ2U=' }, false],
+    [
+      'links',
+      ['links'],
+      { markdown: null, content: null, links: ['https://example.org'] },
+      false,
+    ],
+    [
+      'upstream failure',
+      ['markdown'],
+      { ok: false, statusCode: 403 },
+      undefined,
+    ],
+  ] as const) {
+    it(`classifies ${label} in scrape analytics`, async () => {
+      fetchStub.resolves(Response.json(makeSuccessResponse(overrides)));
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const spy = sinon.spy(server, 'addTool');
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      registerSmartScraperTool(server, mockConfig, analytics);
+      await spy.firstCall.args[0]
+        .execute({ url: 'https://example.com', formats }, mockContext)
+        .catch((error) => {
+          if (expected !== undefined) throw error;
+        });
+      expect(fire.callCount).to.equal(1);
+      if (expected === undefined)
+        expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
+      else
+        expect(fire.firstCall.args[2]).to.have.property(
+          'empty_result',
+          expected,
+        );
+    });
   }
 
   it('reports rising progress while a scrape runs and stops when it ends', async () => {
@@ -377,6 +431,9 @@ describe('browserless_smartscraper tool', () => {
     const server = new FastMCP({ name: 'test', version: '0.1.0' });
     const addTool = sinon.spy(server, 'addTool');
     registerSmartScraperTool(server, mockConfig);
+    expect(addTool.firstCall.args[0].description).to.include(
+      'link that works for one hour',
+    );
     for (const description of [
       addTool.firstCall.args[0].description,
       SmartScraperParamsSchema.shape.formats.description,
@@ -399,6 +456,61 @@ describe('browserless_smartscraper tool', () => {
         SmartScraperParamsSchema.shape.onlyMainContent.description,
       ).to.include(text);
     }
+  });
+
+  it('puts the PDF delivery line before untrusted JSON, after the screenshot', async () => {
+    const pdf = Buffer.from('%PDF-fixture').toString('base64');
+    const screenshot = Buffer.from('screenshot fixture').toString('base64');
+    const put = sinon.stub(fileLinks, 'put').resolves(undefined);
+    fetchStub.resolves(
+      new Response(
+        JSON.stringify(
+          makeSuccessResponse({
+            markdown: null,
+            json: { a: 1 },
+            pdf,
+            screenshot,
+          }),
+        ),
+        { headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const execute = getToolExecute(server, {
+      ...mockConfig,
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example',
+    });
+    const { content } = (await execute(
+      {
+        url: 'https://example.com',
+        formats: ['json', 'pdf', 'screenshot'],
+        jsonOptions: { prompt: 'Extract a' },
+        toDisk: false,
+      },
+      mockContext,
+    )) as { content: Content[] };
+    expect(put.calledOnce).to.be.true;
+    expect(content[0]).to.deep.equal({
+      type: 'image',
+      mimeType: 'image/png',
+      data: screenshot,
+    });
+    expect(content[1]).to.deep.equal({
+      type: 'text',
+      text:
+        "The server couldn't store the PDF for a link right now, so it is only attached to this reply.\n\n" +
+        SOURCE_PREFIX +
+        '## JSON\n{\n  "a": 1\n}',
+    });
+    expect(content.at(-1)).to.deep.equal({
+      type: 'resource',
+      resource: {
+        uri: 'browserless://smartscraper/document.pdf',
+        mimeType: 'application/pdf',
+        blob: pdf,
+      },
+    });
   });
 
   it('leads with JSON without HTML and forwards options without analytics exposure', async () => {
@@ -1090,6 +1202,78 @@ describe('browserless_smartscraper tool', () => {
   });
 
   for (const transport of ['stdio', 'httpStream'] as const) {
+    it(`delivers inline PDF bytes on cache hits (${transport})`, async () => {
+      const pdf = Buffer.from('%PDF-1.4\ncache fixture\n%%EOF');
+      const blob = pdf.toString('base64');
+      fetchStub.resolves(
+        new Response(JSON.stringify(makeSuccessResponse({ pdf: blob })), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      const execute = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+        {
+          ...mockConfig,
+          transport,
+          cacheTtlMs: 10000,
+          mcpBaseUrl: 'https://mcp.example',
+        },
+      );
+      const context = { ...mockContext, sessionId: `inline-test-${transport}` };
+      const params = {
+        url: 'https://example.com',
+        formats: ['markdown', 'pdf'],
+        toDisk: false,
+      };
+      const locations: string[] = [];
+      try {
+        for (let i = 0; i < 2; i++) {
+          const { content } = (await execute(params, context)) as {
+            content: Content[];
+          };
+          const [first] = content;
+          expect(first.type).to.equal('text');
+          if (first.type !== 'text')
+            throw new Error('Expected PDF delivery text');
+          if (transport === 'stdio') {
+            const path = first.text.match(
+              /^Saved to (.+); it is deleted after 15 minutes\./,
+            )![1];
+            locations.push(path);
+            expect(await readFile(path)).to.deep.equal(pdf);
+          } else {
+            const url = first.text.match(
+              /https:\/\/mcp\.example\/mcp\/files\/\S+/,
+            )![0];
+            locations.push(url);
+          }
+          expect(content.at(-1)).to.deep.equal({
+            type: 'resource',
+            resource: {
+              uri: 'browserless://smartscraper/document.pdf',
+              mimeType: 'application/pdf',
+              blob,
+            },
+          });
+        }
+        expect(locations[0]).not.to.equal(locations[1]);
+        expect(
+          fetchStub.getCalls().filter((call) => !isApiKeyCheck(call.args[0])),
+        ).to.have.length(1);
+        if (transport === 'httpStream') {
+          for (const url of locations) {
+            const stored = fileLinks.get(
+              new URL(url).pathname.split('/').at(-1)!,
+            )!;
+            expect(await readFile(stored.path)).to.deep.equal(pdf);
+          }
+        }
+      } finally {
+        clearSession(context.sessionId);
+        await fileLinks.clear();
+      }
+    });
+
     it(`returns downloadable PDF bytes outside context (${transport})`, async () => {
       const pdf = Buffer.from('%PDF-1.4\n' + 'PDF content\n'.repeat(10000));
       const base64 = pdf.toString('base64');
@@ -1105,7 +1289,8 @@ describe('browserless_smartscraper tool', () => {
         ...mockConfig,
         transport,
         cacheTtlMs: 10000,
-        mcpBaseUrl: 'https://mcp.example.com',
+        // No public https address, so saved files fall back to /download.
+        mcpBaseUrl: 'http://mcp.example.com',
       };
       const spy = sinon.spy(server, 'addTool');
       registerSmartScraperTool(server, config);
@@ -1124,13 +1309,14 @@ describe('browserless_smartscraper tool', () => {
       try {
         // A cache hit must create a fresh handle, even after the first was consumed.
         const handles: string[] = [];
-        for (let i = 0; i < 2; i++) {
-          const result = await execute(params, context);
+        for (const toDisk of [undefined, true]) {
+          const result = await execute({ ...params, toDisk }, context);
           const content = (result as { content: Content[] }).content;
           const text = content
             .filter((c) => c.type === 'text')
             .map((c) => c.text)
             .join('\n');
+          expect(text).not.to.include('/mcp/files/');
           expect(text).to.include('# Hello World');
           expect(text).to.include('application/pdf');
           expect(text).not.to.include(base64);
@@ -1179,6 +1365,48 @@ describe('browserless_smartscraper tool', () => {
       }
     });
   }
+
+  it('gives a PDF fetched with custom headers no token-free link', async () => {
+    fetchStub.resolves(
+      new Response(
+        JSON.stringify(
+          makeSuccessResponse({
+            pdf: Buffer.from('%PDF-1.4').toString('base64'),
+          }),
+        ),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerSmartScraperTool(server, {
+      ...mockConfig,
+      transport: 'httpStream',
+      mcpBaseUrl: 'https://mcp.example.com',
+    });
+    const context = {
+      ...mockContext,
+      sessionId: 'pdf-headers',
+      session: { token: 'session-token' },
+    };
+    try {
+      const result = await spy.firstCall.args[0].execute(
+        {
+          url: 'https://example.com',
+          formats: ['pdf'],
+          toDisk: true,
+          headers: { 'X-Api-Key': 'private' },
+        },
+        context,
+      );
+      const text = JSON.stringify((result as { content: Content[] }).content);
+      expect(text).not.to.include('/mcp/files/');
+      expect(text).to.include('https://mcp.example.com/download/');
+    } finally {
+      clearSession('pdf-headers');
+      await fileLinks.clear();
+    }
+  });
 
   it('includes links as text content block', async () => {
     const mockLinks = [

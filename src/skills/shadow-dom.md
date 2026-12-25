@@ -56,7 +56,7 @@ To read content inside a frame or shadow root, use the snapshot — iframes are 
 
 <!-- compliant-omit -->
 
-To read content from shadow root or iframe, use `evaluate` with explicit traversal:
+To read content from shadow root or same-origin iframe, use `evaluate` with explicit traversal:
 
 ```json
 {
@@ -66,6 +66,8 @@ To read content from shadow root or iframe, use `evaluate` with explicit travers
   }
 }
 ```
+
+Cross-origin iframes return nothing here. Use what the snapshot lists, or `screenshot` the page and read it visually. Open the iframe's own URL only if a screenshot can't show the content: that page can show a different state, so say the value came from there.
 
 For shadow DOM:
 

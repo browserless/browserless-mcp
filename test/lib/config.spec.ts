@@ -117,6 +117,16 @@ describe('config.oauthAllowedRedirectUriPatterns', () => {
     expect(patterns).to.have.lengthOf(BASELINE_PATTERNS.length + 1);
   });
 
+  it('keeps valid additions in order and omits a malformed entry', () => {
+    process.env[ENV_KEY] =
+      ' https://a.example/*, not-a-url, , https://b.example/callback ';
+    expect(getConfig().oauthAllowedRedirectUriPatterns).to.deep.equal([
+      ...BASELINE_PATTERNS,
+      'https://a.example/*',
+      'https://b.example/callback',
+    ]);
+  });
+
   it('splits comma-separated values and trims whitespace', () => {
     process.env[ENV_KEY] = ' https://a.example/*, https://b.example/* ';
     const patterns = getConfig().oauthAllowedRedirectUriPatterns;

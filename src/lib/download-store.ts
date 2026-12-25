@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { hashToken } from './utils.js';
@@ -59,7 +60,13 @@ export const downloadExtension = (mimeType: string): string =>
   EXTENSION_BY_MIME[mimeType.split(';')[0].trim().toLowerCase()] ?? '.bin';
 
 const store = new Map<string, StoreEntry>();
-const pendingWrites = new Set<{ sessionId?: string; cancelled: boolean }>();
+const pendingWrites = new Set<{
+  sessionId?: string;
+  cancelled: boolean;
+  done: Promise<void>;
+}>();
+const pendingRemovals = new Set<Promise<void>>();
+let closing = false;
 
 // Where captured files land on the MCP server. Defaults to a temp dir; override
 // with BROWSERLESS_DOWNLOAD_DIR (e.g. a stable folder in local/stdio setups).
@@ -90,7 +97,9 @@ const toRecord = (entry: StoreEntry): StoredDownload => {
 const dropEntry = (entry: StoreEntry): void => {
   if (entry.timer) clearTimeout(entry.timer);
   store.delete(entry.id);
-  void rm(entry.path, { force: true }).catch(() => {});
+  const removal = rm(entry.path, { force: true }).catch(() => {});
+  pendingRemovals.add(removal);
+  void removal.then(() => pendingRemovals.delete(removal));
 };
 
 // Persist bytes to disk under a fresh handle. `sessionId` ties the file to an
@@ -102,6 +111,7 @@ export const storeDownload = async (
   owner: DownloadOwner,
   sessionId?: string,
 ): Promise<StoredDownload> => {
+  if (closing) throw new Error('MCP download store is closing.');
   if (data.byteLength > FILE_TRANSFER_MAX_BYTES) {
     throw new Error(
       `File exceeds the ${FILE_TRANSFER_MAX_BYTES}-byte transfer limit.`,
@@ -111,15 +121,32 @@ export const storeDownload = async (
     throw new Error('Invalid download filename.');
   }
   const dir = downloadsDir();
+  const privateDir = !process.env.BROWSERLESS_DOWNLOAD_DIR;
   const id = randomBytes(16).toString('hex');
   const safe = basename(filename) || 'download';
   // Prefix with the id so files that share a name don't collide.
   const path = join(dir, `${id}-${safe}`);
-  const pending = { sessionId, cancelled: false };
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const pending = { sessionId, cancelled: false, done };
   pendingWrites.add(pending);
   try {
-    await mkdir(dir, { recursive: true });
-    await writeFile(path, data);
+    await mkdir(dir, { recursive: true, mode: privateDir ? 0o700 : undefined });
+    if (privateDir && process.platform !== 'win32') {
+      // Apply the mode to existing directories without following a symlink.
+      const directory = await open(
+        dir,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        await directory.chmod(0o700);
+      } finally {
+        await directory.close();
+      }
+    }
+    await writeFile(path, data, privateDir ? { mode: 0o600 } : undefined);
     if (pending.cancelled) {
       throw new Error('MCP session ended before the download was saved.');
     }
@@ -128,12 +155,10 @@ export const storeDownload = async (
     throw error;
   } finally {
     pendingWrites.delete(pending);
+    finish();
   }
 
-  const timer = setTimeout(() => {
-    store.delete(id);
-    void rm(path, { force: true }).catch(() => {});
-  }, TTL_MS);
+  const timer = setTimeout(() => dropEntry(entry), TTL_MS);
   timer.unref?.();
 
   const entry: StoreEntry = {
@@ -194,3 +219,12 @@ export const clearSession = (sessionId: string | undefined): void => {
     if (entry.sessionId === sessionId) dropEntry(entry);
   }
 };
+
+/** Close the process-local download store before stdio exits. */
+export async function closeDownloads(): Promise<void> {
+  closing = true;
+  const writes = [...pendingWrites];
+  for (const pending of writes) pending.cancelled = true;
+  for (const entry of store.values()) dropEntry(entry);
+  await Promise.all([...writes.map(({ done }) => done), ...pendingRemovals]);
+}

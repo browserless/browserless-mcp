@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
+import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import {
   formatCoverageLines,
   MapParamsSchema,
@@ -173,6 +174,25 @@ describe('browserless_map tool', () => {
     const addToolSpy = sinon.spy(server, 'addTool');
     registerMapTool(server, mockConfig);
     return addToolSpy.firstCall.args[0].execute;
+  }
+
+  for (const links of [[], [{ url: 'https://example.com/page' }]]) {
+    it(`reports map emptiness for ${links.length} links`, async () => {
+      fetchStub.resolves(Response.json({ success: true, links }));
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const spy = sinon.spy(server, 'addTool');
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      registerMapTool(server, mockConfig, analytics);
+      await spy.firstCall.args[0].execute(
+        { url: 'https://example.com' },
+        mockContext,
+      );
+      expect(fire.firstCall.args[2]).to.have.property(
+        'empty_result',
+        links.length === 0,
+      );
+    });
   }
 
   it('describes the sources and limits of mapping on the full surface', () => {

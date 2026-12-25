@@ -78,7 +78,7 @@ describe('MCP Server Integration', () => {
         transportType: 'httpStream',
         httpStream: { port, host: '127.0.0.1' },
       });
-      const recipe = describeReadyDownload(record, {
+      const recipe = await describeReadyDownload(record, {
         transport: 'httpStream',
         mcpBaseUrl: `http://127.0.0.1:${port}`,
       });
@@ -333,6 +333,7 @@ describe('MCP Server Integration', () => {
         'browserless_logs',
         'browserless_map',
         'browserless_profiles',
+        'browserless_screenshot',
         'browserless_search',
         'browserless_sessions',
         'browserless_smartscraper',
@@ -470,6 +471,60 @@ describe('MCP Server Integration', () => {
     }
   });
 
+  it('reports the effective OAuth redirect allowlist once without logging operator values', async () => {
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    const valid = 'https://operator.example/callback/synthetic-private-path';
+    const invalid = 'synthetic-private-invalid-value';
+    const child = spawn(process.execPath, ['build/src/index.js'], {
+      env: {
+        ...process.env,
+        TRANSPORT: 'httpStream',
+        PORT: String(port),
+        OAUTH_ENABLED: 'true',
+        MCP_BASE_URL: base,
+        SUPABASE_URL: 'http://127.0.0.1:9',
+        SUPABASE_OAUTH_CLIENT_ID: 'test-client',
+        SUPABASE_OAUTH_CLIENT_SECRET: 'test-client-secret',
+        SUPABASE_SERVICE_ROLE_KEY: '',
+        OAUTH_ADDITIONAL_REDIRECT_URI_PATTERNS: `${invalid}, , ${valid}`,
+        REDIS_URL: '',
+        AMPLITUDE_API_KEY: '',
+        ANALYTICS_ENABLED: 'false',
+        OTEL_ENABLED: 'false',
+      },
+    });
+    const closed = once(child, 'close');
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk.toString()));
+    child.stderr.on('data', (chunk) => (output += chunk.toString()));
+    try {
+      let ready = false;
+      for (let i = 0; i < 100 && child.exitCode === null; i++) {
+        ready = await fetch(`${base}/health`).then(
+          (r) => r.ok,
+          () => false,
+        );
+        if (ready) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(ready, 'OAuth server starts').to.equal(true);
+    } finally {
+      child.kill('SIGTERM');
+      await closed;
+    }
+    const summaries = output
+      .split('\n')
+      .filter((line) => line.includes('OAuth redirect allowlist:'));
+    expect(summaries).to.have.lengthOf(1);
+    expect(summaries[0]).to.include('http://localhost:*');
+    expect(summaries[0]).to.include('<additional entry #2>');
+    expect(summaries[0]).not.to.include('<additional entry #1>');
+    expect(output).to.include('ignoring invalid entries: 1');
+    expect(output).not.to.include('operator.example');
+    expect(output).not.to.include('synthetic-private');
+  });
+
   for (const compliant of [true, false]) {
     it(`advertises the ${compliant ? 'connector' : 'full'} HTTP surface at startup`, async () => {
       const port = await freePort();
@@ -537,12 +592,13 @@ describe('MCP Server Integration', () => {
           'browserless_performance',
           'browserless_performance_result',
           'browserless_read_page',
+          'browserless_screenshot',
           'browserless_search',
         ];
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
         } else {
-          expect(names).to.have.length(26);
+          expect(names).to.have.length(27);
           expect(names).not.to.include('browserless_read_page');
           expect(names).to.include.members([
             ...connectorNames.filter(

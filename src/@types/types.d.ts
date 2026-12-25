@@ -275,6 +275,11 @@ export interface ActiveSession {
   skillState: SkillFireState;
   repeatState: Map<string, number>;
   secretVisible: boolean;
+  // Never cleared: once the browser may hold a sign-in (saved or new profile,
+  // attached session, password integration, autologin, human handoff or
+  // interactive live URL, secret commands, a credential-like `type`, Stripe
+  // Link checkout), its files get no link that works without the API token.
+  signedIn?: boolean;
   lastUsedAt: number;
   lastUrl?: string;
   // Last verified active-page URL for captures; independent of snapshot diffs.
@@ -630,6 +635,13 @@ export interface PdfRequest {
   blockConsentModals?: boolean;
 }
 
+export interface ScreenshotRequest {
+  url: string;
+  device: LighthouseDevice;
+  fullPage: boolean;
+  timeout?: number;
+}
+
 export interface ExportRequest {
   url: string;
   gotoOptions?: Record<string, unknown>;
@@ -875,6 +887,7 @@ export interface ApiClient {
   download(params: DownloadRequest): Promise<GenericApiResult>;
   exportPage(params: ExportRequest): Promise<GenericApiResult>;
   pdf(params: PdfRequest): Promise<GenericApiResult>;
+  screenshot(params: ScreenshotRequest): Promise<GenericApiResult>;
   search(params: SearchRequest): Promise<SearchResponse>;
   map(params: MapRequest): Promise<MapResponse>;
   performance(

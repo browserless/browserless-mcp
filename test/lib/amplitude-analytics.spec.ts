@@ -593,6 +593,24 @@ describe('Amplitude MCP analytics', () => {
       expect(tracked.callCount).to.equal(0);
     });
 
+    it('keeps sending direct events when queue delivery is full', () => {
+      const mock = new MockAmplitudeMCPAnalytics({
+        serverName: 'test',
+        serverVersion: '1.0.0',
+      });
+      const tracked = sinon.spy(mock, 'trackToolEvent');
+      initializeAmplitudeAnalytics('test-key', '1.0.0', () => mock);
+      const helper = new AnalyticsHelper(true);
+      const queued = sinon.stub(helper, 'send').returns(new Promise(() => {}));
+      for (let i = 0; i <= 500; i++) {
+        runWithContext(toolCtx(), () =>
+          helper.fireToolRequest('test-token', 'browserless_scrape', {}),
+        );
+      }
+      expect(queued.callCount).to.equal(500);
+      expect(tracked.callCount).to.equal(501);
+    });
+
     it('emits nothing when Amplitude is disabled or outside a tool frame', () => {
       const mock = new MockAmplitudeMCPAnalytics({
         serverName: 'browserless-mcp',

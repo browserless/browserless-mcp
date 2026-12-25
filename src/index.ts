@@ -17,7 +17,7 @@ import {
   registerMediaPreviewRoute,
 } from './resources/media-preview.js';
 import { registerCloseRoute } from './resources/close-route.js';
-import { clearSession } from './lib/download-store.js';
+import { clearSession, closeDownloads } from './lib/download-store.js';
 import { dropMcpSession, startSweepTimer } from './lib/agent-client.js';
 import {
   touchSession,
@@ -126,6 +126,19 @@ const oauthProvider =
         consentRequired: false,
       })
     : undefined;
+
+if (oauthProvider) {
+  const { effectivePatterns, invalidEntries } =
+    config.oauthRedirectPatternDiagnostics;
+  if (invalidEntries.length) {
+    console.warn(
+      `[browserless-mcp] OAUTH_ADDITIONAL_REDIRECT_URI_PATTERNS: ignoring invalid entries: ${invalidEntries.join(', ')} (positions among non-empty entries)`,
+    );
+  }
+  console.error(
+    `[browserless-mcp] OAuth redirect allowlist: ${JSON.stringify(effectivePatterns)}`,
+  );
+}
 
 const surface = config.complianceMode ? 'connector' : 'full';
 // Re-check the actual dependency files rather than trust a stale installation
@@ -336,24 +349,31 @@ server.on('connect', (event) => {
   }
 });
 
-if (amplitudeAnalytics || telemetryShutdown) {
-  let shuttingDown = false;
-  const shutdown = (exitCode: number): void => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    void (async () => {
-      try {
-        if (amplitudeAnalytics)
-          await shutdownAmplitudeAnalytics(amplitudeAnalytics);
-        // Flush the final metric + log batch before exit.
-        if (telemetryShutdown) await telemetryShutdown();
-      } finally {
-        process.exit(exitCode);
-      }
-    })();
-  };
-  process.once('SIGTERM', () => shutdown(143));
-  process.once('SIGINT', () => shutdown(130));
+const stdio = config.transport === 'stdio';
+let shuttingDown = false;
+const shutdown = (exitCode: number): void => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  void (async () => {
+    try {
+      if (stdio) await closeDownloads();
+      if (amplitudeAnalytics)
+        await shutdownAmplitudeAnalytics(amplitudeAnalytics);
+      // Flush the final metric + log batch before exit.
+      if (telemetryShutdown) await telemetryShutdown();
+    } finally {
+      process.exit(exitCode);
+    }
+  })();
+};
+if (stdio || amplitudeAnalytics || telemetryShutdown) {
+  const listen = stdio ? process.on.bind(process) : process.once.bind(process);
+  listen('SIGTERM', () => shutdown(143));
+  listen('SIGINT', () => shutdown(130));
+}
+if (stdio) {
+  process.stdin.once('end', () => shutdown(0));
+  process.stdin.once('close', () => shutdown(0));
 }
 
 server.on('disconnect', (event) => {
@@ -372,6 +392,7 @@ server.on('disconnect', (event) => {
   // separately in agent-client and is untouched.
   void Promise.resolve(event.session.close()).catch(() => {});
   console.error(`[browserless-mcp] Client disconnected: ${id}`);
+  if (stdio) shutdown(0);
 });
 
 startSweepTimer();

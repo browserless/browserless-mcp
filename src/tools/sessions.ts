@@ -523,15 +523,19 @@ export function registerSessionsTool(
         }
       }
     },
-    analyticsProps: (params, result) => ({
-      action: params.action,
-      row_count:
+    analyticsProps: (params, result) => {
+      const rowCount =
         result?.active?.sessions?.length ??
         result?.persistent?.sessions?.length ??
         result?.replays?.data?.length ??
         result?.integrations?.length ??
-        0,
-    }),
+        0;
+      return {
+        action: params.action,
+        row_count: rowCount,
+        empty_result: params.action === 'replay' ? undefined : rowCount === 0,
+      };
+    },
     format: async (
       result,
       params,
@@ -589,8 +593,9 @@ export function registerSessionsTool(
             }),
           ),
         );
-        downloads = records
-          .flatMap((record) =>
+        // Replays can show signed-in pages, so they keep the single-use link.
+        const described = await Promise.all(
+          records.flatMap((record) =>
             record
               ? [
                   describeReadyDownload(
@@ -601,7 +606,9 @@ export function registerSessionsTool(
                   ),
                 ]
               : [],
-          )
+          ),
+        );
+        downloads = described
           .concat(
             records.some((record) => !record)
               ? [

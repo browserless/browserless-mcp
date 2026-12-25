@@ -186,6 +186,8 @@ export function registerAccountTool(
       action: params.action,
       plan_type: result?.planType ?? undefined,
       key_count: result?.apiKeys?.length ?? 0,
+      empty_result:
+        !result || (params.action === 'keys' && !result.apiKeys?.length),
     }),
     format: (summary, params) => {
       if (!summary) {

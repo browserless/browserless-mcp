@@ -6,9 +6,13 @@ import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
 import { profileField } from './schemas.js';
 import { ResponseCache } from '../lib/cache.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
-import { formatDownloads } from './agent.js';
+import { fileLinkFor, formatDownloads } from './agent.js';
 import { untrustedContent } from '../lib/agent-format.js';
-import { matchesMediaType, mediaOrigin } from '../lib/agent-media.js';
+import {
+  inlinePdfLine,
+  matchesMediaType,
+  mediaOrigin,
+} from '../lib/agent-media.js';
 import { replayViews } from '../lib/view-store.js';
 import type {
   McpConfig,
@@ -86,7 +90,7 @@ export const SmartScraperParamsSchema = z
       .optional()
       .default(['markdown'])
       .describe(
-        'Output formats to include: "markdown", "html", "rawText", "screenshot", "pdf", "links", "json", "summary". PDFs are saved outside the conversation and returned as a local path (stdio) or a single-use download URL (HTTP). rawText is DOM text with script, style, and noscript elements removed and whitespace collapsed, or extracted text for PDF targets. Defaults to ["markdown"]. "json" returns data extracted by an AI model per jsonOptions; "summary" returns a short AI-written summary. Both read the page\'s markdown, don\'t force a browser, and add AI extraction units on top of the scrape, priced on model tokens: 1 unit per 6,400 input tokens plus 1 unit per 800 output tokens, rounded up per request. Most requests add 1-6 units; long pages, or "json" and "summary" together (each reads the page), can add 10 or more. The result\'s Units line shows the exact charge when the API reports it.',
+        'Output formats to include: "markdown", "html", "rawText", "screenshot", "pdf", "links", "json", "summary". PDFs are saved outside the conversation and returned as a local path (stdio) or a download link (HTTP). rawText is DOM text with script, style, and noscript elements removed and whitespace collapsed, or extracted text for PDF targets. Defaults to ["markdown"]. "json" returns data extracted by an AI model per jsonOptions; "summary" returns a short AI-written summary. Both read the page\'s markdown, don\'t force a browser, and add AI extraction units on top of the scrape, priced on model tokens: 1 unit per 6,400 input tokens plus 1 unit per 800 output tokens, rounded up per request. Most requests add 1-6 units; long pages, or "json" and "summary" together (each reads the page), can add 10 or more. The result\'s Units line shows the exact charge when the API reports it.',
       ),
     jsonOptions: z
       .object({
@@ -281,6 +285,13 @@ export const SmartScraperResponseSchema = z.object({
 
 const PROGRESS_INTERVAL_MS = 10_000;
 
+const skipPrimary = (formats: SmartScraperParams['formats']) =>
+  formats.some((f) => f === 'json' || f === 'summary' || f === 'screenshot') &&
+  !formats.some((f) => f === 'markdown' || f === 'html' || f === 'rawText');
+
+const primaryContent = (response: z.infer<typeof SmartScraperResponseSchema>) =>
+  (response.markdown || response.rawText) ?? (response.content || undefined);
+
 async function prepareScreenshotView(
   owner: string,
   screenshot: string,
@@ -325,6 +336,7 @@ export function registerSmartScraperTool(
       'Optional wait, scroll and HTML-capture actions run before capture. ' +
       'Handles JavaScript-heavy pages and anti-bot measures automatically. ' +
       'Content order: an inline screenshot image first (when requested), then JSON, summary, warnings, page text, action captures, page metadata, saved attachments, and links. ' +
+      'With toDisk=false, a requested PDF is attached. Unless you use a saved profile, an HTTP link that works for one hour or a stdio file path that lasts up to 15 minutes appears at the top of the first source text block after any screenshot. ' +
       'Requesting only "screenshot" omits page text: it returns the image and page metadata, or page metadata and a download reference when attachments are saved (toDisk). ' +
       (mediaOrigin(config)
         ? 'When the client renders MCP Apps widgets, an inline screenshot is followed by a viewRef; call browserless_show with it so the screenshot appears in the conversation (some clients fold tool output away). ' +
@@ -372,6 +384,19 @@ export function registerSmartScraperTool(
       ok: result.ok,
       status_code: result.statusCode,
       strategy: result.strategy,
+      empty_result: !(
+        result.json != null ||
+        result.summary ||
+        result.screenshot ||
+        result.pdf ||
+        result.links?.length ||
+        result.actions?.javascriptReturns?.length ||
+        result.actions?.scrapes?.length ||
+        (params.formats?.includes('html') &&
+          typeof result.content === 'string' &&
+          result.content) ||
+        (!skipPrimary(params.formats ?? ['markdown']) && primaryContent(result))
+      ),
       profile_used: !!params.profile,
       only_main_content: params.onlyMainContent ?? false,
       has_content_filters: !!(
@@ -449,27 +474,13 @@ export function registerSmartScraperTool(
           text: `## Warning\nNo result returned by the API for: ${missingFormats.join(', ')}.`,
         });
       }
-      const skipPrimary =
-        params.formats.some(
-          (f) => f === 'json' || f === 'summary' || f === 'screenshot',
-        ) &&
-        !params.formats.some(
-          (f) => f === 'markdown' || f === 'html' || f === 'rawText',
-        );
-      // Primary text content: prefer markdown > rawText > string content > object content > diagnostic
-      let textContent: string;
-      if (response.markdown) {
-        textContent = response.markdown;
-      } else if (typeof response.rawText === 'string') {
-        textContent = response.rawText;
-      } else if (typeof response.content === 'string' && response.content) {
-        textContent = response.content;
-      } else if (response.content && typeof response.content === 'object') {
-        textContent = JSON.stringify(response.content, null, 2);
-      } else {
-        textContent = `[No page content returned by the API. Strategy: ${response.strategy}, Status: ${response.statusCode}]`;
-      }
-      if (!skipPrimary) {
+      const primary = primaryContent(response);
+      const textContent =
+        typeof primary === 'object'
+          ? JSON.stringify(primary, null, 2)
+          : (primary ??
+            `[No page content returned by the API. Strategy: ${response.strategy}, Status: ${response.statusCode}]`);
+      if (!skipPrimary(params.formats)) {
         blocks.push({ type: 'text' as const, text: textContent });
       }
       if (
@@ -583,11 +594,29 @@ export function registerSmartScraperTool(
               token,
               sessionId,
               artifactDelivery,
+              link: fileLinkFor(
+                config,
+                viewOwner,
+                !!params.profile || !!params.headers,
+              ),
             },
           )),
         );
       }
       if (response.pdf && params.toDisk === false) {
+        const firstText = content[screenshotContent.length];
+        if (firstText.type === 'text') {
+          const line = await inlinePdfLine(
+            config,
+            { token, sessionId, viewOwner },
+            {
+              filename: 'document.pdf',
+              data: response.pdf,
+              signedIn: !!params.profile || !!params.headers,
+            },
+          );
+          firstText.text = `${line}\n\n${firstText.text}`;
+        }
         content.push({
           type: 'resource',
           resource: {

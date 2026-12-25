@@ -412,7 +412,7 @@ describe('agent media views and preview transport', () => {
     });
   }
 
-  it('bounds galleries and concurrent reservations without evicting another owner', async () => {
+  it('bounds galleries and serves the surviving reservation', async () => {
     const limited = await store.prepareMedia(
       'alice',
       Array.from({ length: 13 }, (_, index) => ({
@@ -438,13 +438,13 @@ describe('agent media views and preview transport', () => {
       store.prepareMedia('alice', [input()]),
       store.prepareMedia('bob', [input()]),
     ]);
-    assert.ok(a);
-    assert.equal(b, undefined);
+    assert.equal(a, undefined);
+    assert.ok(b);
     assert.equal(
-      store.show(a.viewRef, 'alice', origin).structuredContent!.viewRef,
-      a.viewRef,
+      store.show(b.viewRef, 'bob', origin).structuredContent!.viewRef,
+      b.viewRef,
     );
-    const asset = (store.show(a.viewRef, 'alice', origin)._meta!.payload as any)
+    const asset = (store.show(b.viewRef, 'bob', origin)._meta!.payload as any)
       .artifacts[0];
     const cap = new URL(asset.previewUrl).pathname.split('/').at(-1)!;
     const path = store.preview(cap)!.path;

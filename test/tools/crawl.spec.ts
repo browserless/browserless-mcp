@@ -65,6 +65,63 @@ describe('browserless_crawl tool', () => {
     expect(() => registerCrawlTool(server, mockConfig)).to.not.throw();
   });
 
+  for (const [label, completed, failed, expected] of [
+    ['finished empty', 0, 0, true],
+    ['finished with results', 2, 0, false],
+    ['finished with only failures', 0, 1, undefined],
+    ['started in the background', 0, 0, undefined],
+    ['failed to start', 0, 0, undefined],
+    ['timed out', 0, 0, undefined],
+  ] as const) {
+    it(`classifies crawl analytics when ${label}`, async () => {
+      fetchStub
+        .onFirstCall()
+        .resolves(
+          Response.json(
+            label === 'failed to start'
+              ? { success: false }
+              : { success: true, id: 'crawl-result' },
+          ),
+        );
+      const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+      fetchStub.onSecondCall().callsFake(async () => {
+        if (label === 'timed out') clock.tick(1001);
+        return Response.json({
+          status: label === 'timed out' ? 'in-progress' : 'completed',
+          total: completed + failed,
+          completed,
+          failed,
+          data: [],
+        });
+      });
+      const server = new FastMCP({ name: 'test', version: '0.1.0' });
+      const spy = sinon.spy(server, 'addTool');
+      const analytics = new AnalyticsHelper(false);
+      const fire = sinon.stub(analytics, 'fireToolRequest');
+      registerCrawlTool(server, mockConfig, analytics);
+      await spy.firstCall.args[0]
+        .execute(
+          {
+            url: 'https://example.com',
+            waitForCompletion: label !== 'started in the background',
+            maxWaitTime: 1000,
+          },
+          mockContext,
+        )
+        .catch((error) => {
+          if (label !== 'failed to start' && label !== 'timed out') throw error;
+        });
+      expect(fire.callCount).to.equal(1);
+      if (expected === undefined)
+        expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
+      else
+        expect(fire.firstCall.args[2]).to.have.property(
+          'empty_result',
+          expected,
+        );
+    });
+  }
+
   it('reports a polling timeout once with a detailed timeout reason', async () => {
     const clock = sinon.useFakeTimers({ toFake: ['Date'] });
     fetchStub

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
 import WebSocket, { WebSocketServer } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -15,6 +19,136 @@ async function freePort() {
   const port = (server.address() as AddressInfo).port;
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
+}
+
+for (const [stop, code, inFlight] of [
+  ['stdin', 0],
+  ['SIGTERM', 143],
+  ['SIGINT', 130],
+  ['SIGTERM', 143, true],
+] as const) {
+  it(`cleans stdio downloads on ${stop}${inFlight ? ' during a write' : ''} without removing unrelated files`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mcp-stdio-'));
+    await writeFile(join(directory, 'keep.txt'), 'keep');
+    const backend = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/pdf' });
+      response.end('%PDF-fixture');
+    });
+    await new Promise<void>((resolve) =>
+      backend.listen(0, '127.0.0.1', resolve),
+    );
+    const url = `http://127.0.0.1:${(backend.address() as AddressInfo).port}`;
+    const args = inFlight
+      ? [
+          '--input-type=module',
+          '--eval',
+          `
+          import fs from 'node:fs/promises';
+          import { syncBuiltinESMExports } from 'node:module';
+          import { setTimeout } from 'node:timers/promises';
+          const write = fs.writeFile;
+          fs.writeFile = async function (path, ...args) {
+            await write(path, ...args);
+            if (typeof path === 'string' && path.endsWith('-function-result.pdf')) {
+              process.send('writing');
+              await setTimeout(300);
+            }
+          };
+          syncBuiltinESMExports();
+          await import('./build/src/index.js');
+        `,
+        ]
+      : ['build/src/index.js'];
+    const child = spawn(process.execPath, args, {
+      stdio: ['pipe', 'pipe', 'pipe', inFlight ? 'ipc' : 'ignore'],
+      env: {
+        ...process.env,
+        TRANSPORT: 'stdio',
+        BROWSERLESS_TOKEN: 'test',
+        BROWSERLESS_DOWNLOAD_DIR: directory,
+        BROWSERLESS_API_URL: url,
+        BROWSERLESS_API_SERVER: url,
+        ANALYTICS_ENABLED: 'false',
+        OTEL_ENABLED: 'false',
+        OAUTH_ENABLED: 'false',
+      },
+    });
+    const exited = once(child, 'exit');
+    assert.ok(child.stdin && child.stdout && child.stderr);
+    const input = child.stdin;
+    child.stderr.resume();
+    const output = createInterface({ input: child.stdout });
+    const call = async (id: number, method: string, params: object) => {
+      return new Promise<{ result?: object }>((resolve, reject) => {
+        const signal = AbortSignal.timeout(5000);
+        const onLine = (line: string) => {
+          const reply = JSON.parse(line);
+          if (reply.id !== id) return;
+          output.off('line', onLine);
+          resolve(reply);
+        };
+        signal.addEventListener(
+          'abort',
+          () => {
+            output.off('line', onLine);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+        output.on('line', onLine);
+        input.write(
+          JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n',
+        );
+      });
+    };
+    try {
+      assert.ok(
+        (
+          await call(1, 'initialize', {
+            protocolVersion: '2024-11-05',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '1' },
+          })
+        ).result,
+      );
+      input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+      const tool = {
+        name: 'browserless_function',
+        arguments: { code: 'export default async () => {}' },
+      };
+      if (inFlight) {
+        const writing = once(child, 'message', {
+          signal: AbortSignal.timeout(5000),
+        });
+        input.write(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: tool,
+          }) + '\n',
+        );
+        assert.equal((await writing)[0], 'writing');
+      } else {
+        assert.match(
+          JSON.stringify(await call(2, 'tools/call', tool)),
+          /Saved to /,
+        );
+      }
+      assert.equal((await readdir(directory)).length, 2);
+      if (stop === 'stdin') input.end();
+      else child.kill(stop);
+      await once(child, 'exit', { signal: AbortSignal.timeout(5000) });
+      assert.deepEqual(await readdir(directory), ['keep.txt']);
+      assert.deepEqual(await exited, [code, null]);
+    } finally {
+      child.kill('SIGKILL');
+      await exited;
+      output.close();
+      await new Promise<void>((resolve) => backend.close(() => resolve()));
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 }
 
 describe('local Docker MCP runner', () => {
