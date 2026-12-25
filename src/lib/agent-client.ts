@@ -439,6 +439,28 @@ export class ProfileNotFoundError extends UpgradeError {
   }
 }
 
+/**
+ * The browser behind a handle is gone. Raised instead of launching a blank
+ * replacement, so the caller learns its page state was lost before acting.
+ */
+export class SessionLostError extends Error {
+  constructor(
+    readonly lastUrl?: string,
+    // An attached browser belongs to its caller; this server cannot open another.
+    readonly attached = false,
+  ) {
+    super(
+      (attached
+        ? 'Browser session lost: could not re-attach to the attached browser, so its page state ' +
+          'is unavailable. A new browser needs a new attach target.'
+        : 'Browser session lost: the browser behind this sessionId closed and its page state ' +
+          '(cookies, logins, form input, open tabs) is gone. No command was run on a replacement browser.') +
+        (lastUrl ? ` Last page: ${lastUrl}` : ''),
+    );
+    this.name = 'SessionLostError';
+  }
+}
+
 /** A caller attempted to redefine immutable persona state on a live browser. */
 export class PersonaConflictError extends Error {
   constructor(
@@ -576,6 +598,54 @@ const IDLE_TTL_MS = parsePositiveMs(
 );
 const MAX_SESSIONS = 500;
 const MAX_RETAINED_CONFIGS = 500;
+// Browsers lost without an explicit close, reported once to the next call on
+// their handle instead of silently replaced by a blank browser.
+// Only creation browsers outlive their socket, so only they keep the session to
+// re-attach; the rest keep just the last URL rather than their snapshot caches.
+const lostSessions = new Map<
+  string,
+  {
+    lastUrl?: string;
+    reattachable?: ActiveSession;
+    // The lost browser, so a late failure of an older one leaves this record.
+    owner?: WeakRef<ActiveSession>;
+  }
+>();
+// Every key this process has opened. A server-minted handle (`s:`) missing here
+// belonged to an earlier process or another server, so its browser is gone too.
+const knownKeys = new Map<string, true>();
+export type LostBrowser = { lastUrl?: string };
+// Bumped by each explicit close, so a recovery that fails after one does not
+// bring back the record that close cleared.
+const closeGenerations = new Map<string, number>();
+// Loss carried by an in-flight creation, so callers that join it report it too.
+// `browser` is filled once known: a pending re-attach may still succeed.
+const pendingLoss = new Map<string, { browser?: LostBrowser }>();
+const remember = <T>(map: Map<string, T>, key: string, value: T) => {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_RETAINED_CONFIGS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+};
+const markLost = (key: string, session: ActiveSession) =>
+  remember(lostSessions, key, {
+    lastUrl: session.pageUrl ?? session.lastUrl,
+    reattachable: session.creationSessionId ? session : undefined,
+    owner: new WeakRef(session),
+  });
+// Delete by identity, not by a captured key: adoption re-keys a live session.
+// Still cached means nobody closed it on purpose.
+const forgetClosedSocket = (ws: WebSocket) => {
+  for (const [key, session] of sessions) {
+    if (session.ws === ws) {
+      sessions.delete(key);
+      markLost(key, session);
+    }
+  }
+};
 // mcp session id -> last time a request arrived on it. `disconnect` is the
 // primary signal, but a client that abandons a transport never sends one.
 const mcpSeenAt = new Map<string, number>();
@@ -610,6 +680,7 @@ const properClose = (
       : Promise.resolve();
   // Stop reuse and repeated eviction while the close response is in flight.
   sessions.delete(key);
+  markLost(key, session);
   const bornAt = createdAt.get(session);
   if (bornAt !== undefined) recordSessionLifetime('agent', Date.now() - bornAt);
   void closing
@@ -1565,7 +1636,9 @@ export const getOrCreateSession = async (
   humanlike?: boolean,
   record?: boolean,
   persona?: PersonaOptions,
-  onSession?: (reused: boolean, ageMs: number) => void,
+  // `lost` names the browser this call's session replaced; each caller that
+  // receives it must report the loss before running a command.
+  onSession?: (reused: boolean, ageMs: number, lost?: LostBrowser) => void,
   userId?: string,
   mcpTool = AGENT_TOOL_NAME,
 ): Promise<ActiveSession> => {
@@ -1753,7 +1826,12 @@ export const getOrCreateSession = async (
   // Another caller is already creating a session for this key — share it.
   const inFlight = pending.get(key);
   if (inFlight) {
-    const session = await inFlight;
+    const loss = pendingLoss.get(key);
+    const session = await inFlight.catch((err: unknown) => {
+      // Report rather than retry: a retry could replace another caller's launch.
+      if (loss?.browser) throw new SessionLostError(loss.browser.lastUrl);
+      throw err;
+    });
     assertSessionPolicy(session.compliant, compliant);
     assertSessionBinding(
       session,
@@ -1787,12 +1865,17 @@ export const getOrCreateSession = async (
         'Profile is fixed when a browser session opens. Close the session before changing it.',
       );
     }
-    onSession?.(true, Math.max(0, Date.now() - createdAt.get(session)!));
+    onSession?.(
+      true,
+      Math.max(0, Date.now() - createdAt.get(session)!),
+      loss?.browser,
+    );
     return session;
   }
 
   // Clean up stale session if any
   if (existing) {
+    if (existing.ws.readyState !== WebSocket.OPEN) markLost(key, existing);
     try {
       existing.ws.close();
     } catch {
@@ -1801,7 +1884,46 @@ export const getOrCreateSession = async (
     sessions.delete(key);
   }
 
+  // A server-minted handle this process never opened belonged to an earlier
+  // process or another server, so its browser is gone as well.
+  const loss: { browser?: LostBrowser } = {
+    browser:
+      echoedSessionId?.startsWith('s:') && !knownKeys.has(key) ? {} : undefined,
+  };
+  remember(knownKeys, key, true);
+  const lost = lostSessions.get(key);
+  const reattachable = lost?.reattachable;
+  // Checked before forgetting the record, so a refused call cannot turn the
+  // next matching call into a silent replacement.
+  if (reattachable)
+    assertSessionBinding(
+      reattachable,
+      integrationId,
+      allowedDomains,
+      attachSessionId,
+      createProfile,
+    );
+  lostSessions.delete(key);
+  const closeGeneration = closeGenerations.get(key);
+
+  // Registered in `pending` with any re-attach, so concurrent callers share one attempt.
   const creation = (async (): Promise<ActiveSession> => {
+    if (reattachable) {
+      try {
+        sessions.set(key, reattachable);
+        // Keep the idle sweep off it while the re-attach is pending.
+        reattachable.lastUsedAt = Date.now();
+        await reattach(reattachable);
+        // The browser survived, whatever an evicted known-handle entry implied.
+        loss.browser = undefined;
+        return reattachable;
+      } catch {
+        if (sessions.get(key) === reattachable) sessions.delete(key);
+        // The caller's own browser id is the one that just failed.
+        if (attachSessionId) throw new SessionLostError(lost?.lastUrl, true);
+      }
+    }
+    if (lost) loss.browser = { lastUrl: lost.lastUrl };
     // Three modes for the session to attach to:
     //  - attachSessionId: a session the caller already created (autologin
     //    runner did POST /profile itself) — attach by id, no POST here.
@@ -1905,11 +2027,7 @@ export const getOrCreateSession = async (
           `[agent-client] WebSocket closed unexpectedly: code=${code} reason=${reason?.length ? diagnosticString(reason.toString('utf8')) : 'none'}`,
         );
       }
-      // Delete by identity, not by the captured key: adoption re-keys a live
-      // session, so the key this closure saw may no longer be the current one.
-      for (const [k, s] of sessions) {
-        if (s.ws === ws) sessions.delete(k);
-      }
+      forgetClosedSocket(ws);
     });
 
     sessions.set(key, session);
@@ -1917,17 +2035,69 @@ export const getOrCreateSession = async (
   })();
 
   pending.set(key, creation);
+  pendingLoss.set(key, loss);
   try {
     const session = await creation;
-    onSession?.(false, 0);
+    // A re-attached browser was opened by an earlier call.
+    onSession?.(session === reattachable, 0, loss.browser);
     return session;
+  } catch (err) {
+    // Keep the whole record, so a later call can still re-attach under the
+    // same binding, or is still told of the loss.
+    const record =
+      lost ?? (loss.browser ? { lastUrl: loss.browser.lastUrl } : undefined);
+    if (record && closeGenerations.get(key) === closeGeneration)
+      remember(lostSessions, key, record);
+    throw err;
   } finally {
     // Clear the placeholder whether connect succeeded or threw, so a failed
     // attempt doesn't block future retries.
     if (pending.get(key) === creation) {
       pending.delete(key);
+      pendingLoss.delete(key);
     }
   }
+};
+
+// Re-attach to the same creation browser by id, sharing one attempt per session.
+const reattach = async (session: ActiveSession): Promise<void> => {
+  const ws = await (session.reconnecting ??= connect(
+    session.attachApiUrl ?? session.apiUrl,
+    session.token,
+    session.proxy,
+    session.profile,
+    session.creationSessionId,
+    session.compliant,
+    session.source,
+    session.integrationId,
+    session.allowedDomains,
+    undefined,
+    session.humanlike,
+    session.record,
+    undefined,
+    session.handle,
+    session.mcpTool,
+  ).finally(() => {
+    session.reconnecting = undefined;
+  }));
+  if (session.ws === ws) return;
+  const previous = session.ws;
+  session.ws = ws;
+  try {
+    previous.close();
+  } catch {
+    /* already closed */
+  }
+  session.msgId = 0;
+  session.mediaPageUrl = undefined;
+  createdAt.set(session, Date.now());
+  ws.on('close', () => forgetClosedSocket(ws));
+  // A re-attach from send() must put the browser back where later calls find it.
+  for (const [key, lost] of lostSessions)
+    if (lost.reattachable === session) {
+      lostSessions.delete(key);
+      sessions.set(key, session);
+    }
 };
 
 export const send = async (
@@ -1944,47 +2114,11 @@ export const send = async (
   beginCommand(session);
   try {
     if (session.ws.readyState !== WebSocket.OPEN) {
-      if (!session.reconnecting) {
-        // A creation session must re-attach to the same browser by id — a fresh
-        // connect() would launch a new one and lose all auth progress.
-        session.reconnecting = connect(
-          session.attachApiUrl ?? session.apiUrl,
-          session.token,
-          session.proxy,
-          session.profile,
-          session.creationSessionId,
-          session.compliant,
-          session.source,
-          session.integrationId,
-          session.allowedDomains,
-          session.creationSessionId ? undefined : session.os,
-          session.humanlike,
-          session.record,
-          session.creationSessionId ? undefined : session.persona,
-          session.handle,
-          session.mcpTool,
-        ).finally(() => {
-          session.reconnecting = undefined;
-        });
-      }
-      const ws = await session.reconnecting;
-
-      if (session.ws !== ws) {
-        session.ws = ws;
-        session.msgId = 0;
-        session.mediaPageUrl = undefined;
-        createdAt.set(session, Date.now());
-
-        const key = [...sessions.entries()].find(([, s]) => s === session)?.[0];
-        if (key) {
-          ws.on('close', () => {
-            const current = sessions.get(key);
-            if (current?.ws === ws) {
-              sessions.delete(key);
-            }
-          });
-        }
-      }
+      // Only a creation session's browser outlives its socket; reconnecting
+      // anything else would launch a blank browser and run the command there.
+      if (!session.creationSessionId)
+        throw new SessionLostError(session.pageUrl ?? session.lastUrl);
+      await reattach(session);
       onSession?.(false, 0);
     }
 
@@ -2099,6 +2233,8 @@ const closeSessionByKey = (
     retainedPersonas.delete(key);
     retainedProxies.delete(key);
     retainedBindings.delete(key);
+    lostSessions.delete(key);
+    remember(closeGenerations, key, (closeGenerations.get(key) ?? 0) + 1);
   };
   if (handoff?.close) {
     return (handoff.closing ??= handoff
@@ -2155,16 +2291,27 @@ export const destroySession = (
   allowedDomains?: string[],
   userId?: string,
   expectedSession?: ActiveSession,
+  // This call is reporting the loss itself, so the next one must not again.
+  lossReported = false,
 ): void => {
-  const handle = attachSessionId
-    ? `attach:${attachSessionId}`
-    : sessionHandle(
-        mcpSessionId,
-        token,
-        normalizeSessionHandle(echoedSessionId),
-      );
+  // A first call without a sessionId keyed its browser under a generated handle.
+  const handle =
+    expectedSession?.handle ??
+    (attachSessionId
+      ? `attach:${attachSessionId}`
+      : sessionHandle(
+          mcpSessionId,
+          token,
+          normalizeSessionHandle(echoedSessionId),
+        ));
   const key = sessionCacheKey(handle, token, userId);
   const session = sessions.get(key);
+  if (
+    lossReported &&
+    expectedSession &&
+    lostSessions.get(key)?.owner?.deref() === expectedSession
+  )
+    lostSessions.delete(key);
   // A failed command may belong to a browser evicted before its reply arrived.
   if (expectedSession && session !== expectedSession) return;
   if (session)
@@ -2182,6 +2329,7 @@ export const destroySession = (
       /* ignore */
     }
     sessions.delete(key);
+    if (!lossReported) markLost(key, session);
   }
   pending.delete(key);
 };

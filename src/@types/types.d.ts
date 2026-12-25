@@ -284,6 +284,8 @@ export interface ActiveSession {
   lastUrl?: string;
   // Last verified active-page URL for captures; independent of snapshot diffs.
   mediaPageUrl?: string;
+  // Last page URL a command observed; unlike mediaPageUrl, not cleared ahead of one.
+  pageUrl?: string;
   lastElements?: Map<string, SnapshotElement>;
   lastSnapshotElements?: SnapshotElement[];
   // Active tab the cache above belongs to; a change means re-baseline (new tab).

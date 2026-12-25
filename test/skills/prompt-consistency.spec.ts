@@ -30,9 +30,10 @@ const section = (heading: string) =>
 describe('full agent prompt consistency', () => {
   it('does not grow beyond its baseline sizes', () => {
     // Baseline plus early PDF guidance (1639 chars), the trust rule (526),
-    // and LiveURL tab selection (203).
+    // and LiveURL tab selection (203). The continuity note adds recovery from a
+    // dropped MCP connection or lost browser (122).
     expect(AGENT_SYSTEM_PROMPT.length).to.be.at.most(25364);
-    expect(FULL.length).to.be.at.most(28098);
+    expect(FULL.length).to.be.at.most(28220);
   });
 
   it('contains no untrue or circular statements', () => {
