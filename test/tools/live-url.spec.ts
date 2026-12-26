@@ -92,6 +92,27 @@ describe('browserless_live_url', () => {
   const params = { browserId: 'browser/123', liveURLId: 'live?123' };
   const path = 'https://api.example.com/browser/browser%2F123/live';
 
+  it('describes resizing defaults for direct and per-tab links', () => {
+    const server = new FastMCP({ name: 'test', version: '0.1.0' });
+    const spy = sinon.spy(server, 'addTool');
+    registerLiveURLTool(server, { ...mockConfig, transport: 'httpStream' });
+
+    const descriptions = new Map(
+      spy.args.map(([tool]) => [tool.name, tool.description]),
+    );
+    for (const name of [
+      'browserless_live_url',
+      'browserless_create_live_url',
+    ]) {
+      expect(descriptions.get(name)).to.include(
+        'resizable (view-only links too)',
+      );
+    }
+    expect(descriptions.get('browserless_live_url')).to.include(
+      'new bulk links are view-only, pinned to their tabs, and keep the page size',
+    );
+  });
+
   it('checks capabilities before direct calls and refreshes an expired result', async () => {
     const clock = sinon.useFakeTimers({ toFake: ['Date'] });
     discover.callsFake(async () =>
@@ -276,7 +297,7 @@ describe('browserless_live_url', () => {
     }
   });
 
-  it('leaves defaults to server', async () => {
+  it('omits resizable and other unspecified options from the create request', async () => {
     fetchStub.resolves(jsonResponse({ liveURL: 'url', liveURLId: 'id' }));
     await tool().execute(
       { action: 'create', browserId: params.browserId },
