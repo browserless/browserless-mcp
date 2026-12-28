@@ -153,6 +153,12 @@ const snapshotStatsOf = (
 });
 const FATAL_CODES = new Set(['BROWSER_CRASHED']);
 const CAPTURE_BLOCKED_SUGGESTION = /^CaptureBlocked:/;
+const REFUSED_FILL_RECOVERY =
+  'No later command in this call was sent. Do not submit the form. Fix the cause above. ' +
+  'Take a new snapshot only if no earlier fill succeeded, otherwise page reads are locked. ' +
+  'If the selector no longer matches, use one built from the field type, such as ' +
+  "input[type='password']. Send this loadSecret again alone, and submit only after it returns ok: true. " +
+  'If the cause cannot be fixed from the page, stop and report it.';
 const SECRET_SAFE_METHODS = new Set([
   'click',
   'type',
@@ -2151,6 +2157,10 @@ export const runAgentCommands = async (
         deferredCommands = commands.slice(commandIndex).map((c) => c.method);
         break;
       }
+      const failurePrefix =
+        commands.length > 1
+          ? `Batch failed at "${cmd.method}" (after ${results.map((r) => r.method).join(' → ') || 'start'}): `
+          : `${cmd.method} failed: `;
       const commandFailure = (err: unknown, category: ErrorCategory) => ({
         ...failureDetails(err, {
           // UNKNOWN defers to the error's structured code or status.
@@ -2421,11 +2431,6 @@ export const runAgentCommands = async (
             : classified.category;
         lastFailure = commandFailure(err, lastCategory);
 
-        const prefix =
-          commands.length > 1
-            ? `Batch failed at "${cmd.method}" (after ${results.map((r) => r.method).join(' → ') || 'start'}): `
-            : `${cmd.method} failed: `;
-
         const captureBlockedSuggestion =
           agentSession.secretVisible &&
           err.suggestion &&
@@ -2508,7 +2513,7 @@ export const runAgentCommands = async (
         const body = formatErrorMessage({
           category: classified.category,
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
-          prefix,
+          prefix: failurePrefix,
           message: err.message,
           suggestion: usableDownloadRecovery ? undefined : suggestion,
           recovery: usableDownloadRecovery
@@ -2579,6 +2584,33 @@ export const runAgentCommands = async (
             kind: 'navigation',
             detail: (resp.result as { url?: string }).url ?? 'an error page',
           },
+        );
+      }
+
+      // loadSecret resolves with ok: false, so later commands would hide the refusal.
+      const fill =
+        cmd.method === 'loadSecret'
+          ? (resp.result as
+              { ok?: unknown; error?: string; message?: string } | undefined)
+          : undefined;
+      if (fill?.ok === false) {
+        const message = fill.message ?? 'the secret was not filled';
+        lastCategory = 'UNKNOWN';
+        lastFailure = commandFailure({ code: fill.error }, 'UNKNOWN');
+        throw new AgentRunError(
+          [
+            formatErrorMessage({
+              category: 'UNKNOWN',
+              code: fill.error,
+              prefix: failurePrefix,
+              message,
+              recovery: REFUSED_FILL_RECOVERY,
+            }),
+            sessionLine(agentSession, compliant),
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          { kind: 'command', detail: message, code: fill.error },
         );
       }
 

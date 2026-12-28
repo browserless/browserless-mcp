@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
+import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { FastMCP, UserError } from 'fastmcp';
@@ -2521,6 +2522,112 @@ describe('browserless_agent close reminder surface', () => {
 describe('browserless_agent credential feedback', () => {
   afterEach(() => sinon.restore());
 
+  const fill = {
+    method: 'loadSecret',
+    params: { ref: 'op://v/i/password', selector: 'input' },
+  };
+  const afterFill = [
+    { method: 'click', params: { selector: 'button' } },
+    { method: 'signInStatus' },
+  ];
+
+  it('stops a batch at a refused fill and returns the reason', async () => {
+    const methods: string[] = [];
+    const srv = await makeRespondingServer((method) => {
+      if (method !== 'getDownloads') methods.push(method);
+      return { ok: false, error: 'SelectorNotFound', message: 'Field moved' };
+    });
+    const execute = getAgentExecute(srv.url);
+    try {
+      await assert.rejects(
+        execute(
+          { commands: [fill, ...afterFill] },
+          mockContext,
+        ) as Promise<unknown>,
+        (error: Error) => {
+          expect(error).to.be.instanceOf(UserError);
+          expect(error.message).to.include(
+            '[SelectorNotFound] Batch failed at "loadSecret" (after start): Field moved',
+          );
+          expect(error.message).to.include('Do not submit the form.');
+          expect(error.message).to.match(/sessionId:\s*\S+/);
+          return true;
+        },
+      );
+      expect(methods).to.deep.equal(['loadSecret']);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('keeps page reads locked when a later fill is refused', async () => {
+    const methods: string[] = [];
+    const srv = await makeRespondingServer((method) => {
+      if (method === 'getDownloads') return {};
+      methods.push(method);
+      return methods.length === 1 ? { ok: true } : { ok: false };
+    });
+    const execute = getAgentExecute(srv.url);
+    try {
+      let sessionId: string | undefined;
+      await assert.rejects(
+        execute(
+          { keepSessionAlive: true, commands: [fill, fill, ...afterFill] },
+          mockContext,
+        ) as Promise<unknown>,
+        (error: Error) => {
+          expect(error.message).to.include('(after loadSecret)');
+          sessionId = error.message.match(/sessionId:\s*(\S+)/)?.[1];
+          expect(sessionId).to.be.a('string');
+          return true;
+        },
+      );
+      await assert.rejects(
+        execute(
+          { sessionId, method: 'snapshot' },
+          mockContext,
+        ) as Promise<unknown>,
+        /snapshot cannot run after loadSecret/,
+      );
+      expect(methods).to.deep.equal(['loadSecret', 'loadSecret']);
+      await execute({ sessionId, method: 'close' }, mockContext);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('runs the whole batch when every fill succeeds', async () => {
+    const methods: string[] = [];
+    const srv = await makeRespondingServer((method) => {
+      if (method !== 'getDownloads') methods.push(method);
+      return { ok: true };
+    });
+    try {
+      const result = await getAgentExecute(srv.url)(
+        { commands: [fill, ...afterFill] },
+        mockContext,
+      );
+      expect(JSON.stringify(result)).to.include(
+        'Executed: loadSecret → click → signInStatus',
+      );
+      expect(methods).to.deep.equal(['loadSecret', 'click', 'signInStatus']);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('reports a refused fill that has no reason', async () => {
+    const srv = await makeRespondingServer(() => ({ ok: false }));
+    try {
+      await assert.rejects(
+        getAgentExecute(srv.url)(fill, mockContext) as Promise<unknown>,
+        /loadSecret failed: the secret was not filled/,
+      );
+    } finally {
+      await srv.close();
+    }
+  });
+
   for (const ok of [false, true]) {
     it(`keeps same-session captures gated only after a successful fill (${ok})`, async () => {
       const methods: string[] = [];
@@ -2532,7 +2639,7 @@ describe('browserless_agent credential feedback', () => {
       });
       const execute = getAgentExecute(srv.url);
       try {
-        const first = (await execute(
+        const first = execute(
           {
             keepSessionAlive: true,
             method: 'loadSecret',
@@ -2542,11 +2649,19 @@ describe('browserless_agent credential feedback', () => {
             },
           },
           mockContext,
-        )) as { content: Array<{ text?: string }> };
-        const sessionId = first.content
-          .map((c) => c.text ?? '')
-          .join('\n')
-          .match(/sessionId:\s*(\S+)/)?.[1];
+        ) as Promise<{ content: Array<{ text?: string }> }>;
+        let answer: string;
+        if (ok) {
+          answer = (await first).content.map((c) => c.text ?? '').join('\n');
+        } else {
+          let message = '';
+          await assert.rejects(first, (error: Error) => {
+            message = error.message;
+            return message.includes('[TargetNotFillable]');
+          });
+          answer = message;
+        }
+        const sessionId = answer.match(/sessionId:\s*(\S+)/)?.[1];
         expect(sessionId).to.be.a('string');
         let error: unknown;
         try {
@@ -6379,6 +6494,47 @@ describe('browserless_agent _prompt capture', () => {
       .find((c) => c.args[0].name === 'browserless_agent')!.args[0] as any;
     return { added, execute: added.execute, fire };
   };
+
+  it('attributes a refused fill to loadSecret without its reference', async () => {
+    const srv = await makeRespondingServer(() => ({
+      ok: false,
+      error: 'SelectorNotFound',
+      message: 'private-text',
+    }));
+    try {
+      const { execute, fire } = registerWithAnalytics({
+        ...mockConfig,
+        browserlessApiUrl: srv.url,
+      });
+      await assert.rejects(
+        execute(
+          {
+            commands: [
+              {
+                method: 'loadSecret',
+                params: {
+                  ref: 'op://private/item/password',
+                  selector: '#private',
+                },
+              },
+              { method: 'click', params: { selector: 'button' } },
+            ],
+          },
+          mockContext,
+        ),
+        /SelectorNotFound/,
+      );
+      expect(fire.calledOnce).to.be.true;
+      expect(fire.firstCall.args[2]).to.include({
+        success: false,
+        failed_method: 'loadSecret',
+        failed_command_index: 0,
+      });
+      expect(JSON.stringify(fire.firstCall.args[2])).not.to.include('private');
+    } finally {
+      await srv.close();
+    }
+  });
 
   it('attributes failure to the second command and excludes diagnostic input text', async () => {
     const srv = await makeRespondingServer((method) =>
