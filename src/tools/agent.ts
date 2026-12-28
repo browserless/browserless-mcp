@@ -2599,6 +2599,33 @@ export const runAgentCommands = async (
           params.keepSessionAlive === false &&
           !createProfile &&
           !attachSessionId;
+        let downloadRecovery = '';
+        if (closeAfterRefusedFill && options.extras) {
+          if (agentSession.secretVisible) {
+            // Do not poll downloads while credential capture is locked.
+            closeAfterRefusedFill = false;
+            downloadRecovery =
+              ' The browser stayed open because download collection is locked after a successful fill.';
+          } else {
+            try {
+              const dl = await send(agentSession, 'getDownloads', {});
+              if (dl.error) throw new Error('Download poll failed');
+              const downloads =
+                (dl.result as { downloads?: DownloadEntry[] } | undefined)
+                  ?.downloads ?? [];
+              completedDownloads.push(
+                ...downloads.filter((d) => !d.inProgress),
+              );
+              closeAfterRefusedFill = !downloads.some((d) => d.inProgress);
+            } catch {
+              closeAfterRefusedFill = false;
+            }
+            if (!closeAfterRefusedFill) {
+              downloadRecovery =
+                ' The browser stayed open for download collection. Use getDownloads with this sessionId.';
+            }
+          }
+        }
         const message = fill.message ?? 'the secret was not filled';
         lastCategory = 'UNKNOWN';
         lastFailure = commandFailure({ code: fill.error }, 'UNKNOWN');
@@ -2611,7 +2638,7 @@ export const runAgentCommands = async (
               message,
               recovery: closeAfterRefusedFill
                 ? 'No later command in this call was sent. Do not submit the form. Start a new browser session before retrying.'
-                : REFUSED_FILL_RECOVERY,
+                : REFUSED_FILL_RECOVERY + downloadRecovery,
             }),
             closeAfterRefusedFill ? '' : sessionLine(agentSession, compliant),
           ]

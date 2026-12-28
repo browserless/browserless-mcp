@@ -2590,6 +2590,37 @@ describe('browserless_agent credential feedback', () => {
     }
   });
 
+  it('retains a managed browser with a pending download after a refused fill', async () => {
+    const srv = await makeRespondingServer((method) => {
+      if (method === 'loadSecret') return { ok: false };
+      if (method === 'getDownloads') {
+        return { downloads: [{ filename: 'pending.txt', inProgress: true }] };
+      }
+      return {};
+    });
+    const execute = getAgentExecute(srv.url);
+    try {
+      const start = await execute(
+        { method: 'text', keepSessionAlive: true },
+        mockContext,
+      );
+      const sessionId = /sessionId: (\S+)/.exec(JSON.stringify(start))![1];
+      await assert.rejects(
+        execute(
+          { commands: [fill], sessionId, keepSessionAlive: false },
+          mockContext,
+        ) as Promise<unknown>,
+        (error: Error) =>
+          error.message.includes(sessionId) &&
+          error.message.includes('getDownloads'),
+      );
+      await execute({ method: 'getDownloads', sessionId }, mockContext);
+      expect(srv.hits()).to.equal(1);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('keeps page reads locked when a later fill is refused', async () => {
     const methods: string[] = [];
     const srv = await makeRespondingServer((method) => {
