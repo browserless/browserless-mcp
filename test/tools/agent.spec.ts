@@ -2733,7 +2733,7 @@ describe('browserless_agent credential feedback', () => {
       try {
         const first = execute(
           {
-            keepSessionAlive: true,
+            ...(ok ? { keepSessionAlive: true } : {}),
             method: 'loadSecret',
             params: {
               ref: 'op://v/i/password',
