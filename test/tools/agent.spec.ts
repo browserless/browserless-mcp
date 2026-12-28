@@ -2621,6 +2621,37 @@ describe('browserless_agent credential feedback', () => {
     }
   });
 
+  it('does not reopen a disconnected browser to poll after a refused fill', async () => {
+    const peer = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await once(peer, 'listening');
+    const address = peer.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Missing port');
+    let connections = 0;
+    peer.on('connection', (ws) => {
+      connections++;
+      ws.on('message', (data) => {
+        const { id, method } = JSON.parse(data.toString());
+        const result = method === 'loadSecret' ? { ok: false } : {};
+        ws.send(JSON.stringify({ id, result }));
+        if (method === 'loadSecret') ws.close();
+      });
+    });
+    try {
+      await assert.rejects(
+        getAgentExecute(`http://127.0.0.1:${address.port}`)(
+          { commands: [fill], keepSessionAlive: false },
+          mockContext,
+        ) as Promise<unknown>,
+        /the secret was not filled/,
+      );
+      expect(connections).to.equal(1);
+    } finally {
+      peer.clients.forEach((ws) => ws.terminate());
+      await new Promise<void>((resolve) => peer.close(() => resolve()));
+    }
+  });
+
   it('keeps page reads locked when a later fill is refused', async () => {
     const methods: string[] = [];
     const srv = await makeRespondingServer((method) => {

@@ -2600,7 +2600,11 @@ export const runAgentCommands = async (
           !createProfile &&
           !attachSessionId;
         let downloadRecovery = '';
-        if (closeAfterRefusedFill && options.extras) {
+        if (
+          closeAfterRefusedFill &&
+          options.extras &&
+          agentSession.ws.readyState === agentSession.ws.OPEN
+        ) {
           if (agentSession.secretVisible) {
             // Do not poll downloads while credential capture is locked.
             closeAfterRefusedFill = false;
@@ -2608,7 +2612,13 @@ export const runAgentCommands = async (
               ' The browser stayed open because download collection is locked after a successful fill.';
           } else {
             try {
-              const dl = await send(agentSession, 'getDownloads', {});
+              const dl = await send(
+                agentSession,
+                'getDownloads',
+                {},
+                undefined,
+                onSendSession,
+              );
               if (dl.error) throw new Error('Download poll failed');
               const downloads =
                 (dl.result as { downloads?: DownloadEntry[] } | undefined)
@@ -2626,6 +2636,9 @@ export const runAgentCommands = async (
             }
           }
         }
+        const sessionUnavailable =
+          closeAfterRefusedFill ||
+          agentSession.ws.readyState !== agentSession.ws.OPEN;
         const message = fill.message ?? 'the secret was not filled';
         lastCategory = 'UNKNOWN';
         lastFailure = commandFailure({ code: fill.error }, 'UNKNOWN');
@@ -2636,11 +2649,11 @@ export const runAgentCommands = async (
               code: fill.error,
               prefix: failurePrefix,
               message,
-              recovery: closeAfterRefusedFill
+              recovery: sessionUnavailable
                 ? 'No later command in this call was sent. Do not submit the form. Start a new browser session before retrying.'
                 : REFUSED_FILL_RECOVERY + downloadRecovery,
             }),
-            closeAfterRefusedFill ? '' : sessionLine(agentSession, compliant),
+            sessionUnavailable ? '' : sessionLine(agentSession, compliant),
           ]
             .filter(Boolean)
             .join('\n\n'),
