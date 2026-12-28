@@ -3,6 +3,7 @@ import type { Content } from 'fastmcp';
 import { z } from 'zod';
 import { smartScrapeTimeout } from '../config.js';
 import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
+import { failureDetails } from '../lib/failure-details.js';
 import { profileField } from './schemas.js';
 import { ResponseCache } from '../lib/cache.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
@@ -19,6 +20,17 @@ import type {
   SmartScrapeResult,
   SmartScraperParams,
 } from '../@types/types.js';
+
+// Used only when a failed scrape has no classifiable HTTP status. Never emit
+// a response's reason verbatim: custom backends need not use this vocabulary.
+const scrapeFailureCodes = new Map([
+  ['not_found', 'NOT_FOUND'],
+  ['host_not_found', 'NAVIGATION_FAILED'],
+  ['network_error', 'NAVIGATION_FAILED'],
+  ['too_many_redirects', 'NAVIGATION_FAILED'],
+  ['too_large', 'RESPONSE_TOO_LARGE'],
+  ['timeout', 'TIMEOUT'],
+]);
 
 /**
  * Output formats that can be requested.
@@ -383,6 +395,14 @@ export function registerSmartScraperTool(
       cache_hit: result.cacheHit,
       ok: result.ok,
       status_code: result.statusCode,
+      ...(!result.ok &&
+      failureDetails({ status: result.statusCode }).error_code === 'UNKNOWN'
+        ? {
+            error_code:
+              scrapeFailureCodes.get(result.failureReason ?? '') ??
+              'SCRAPE_FAILED',
+          }
+        : {}),
       strategy: result.strategy,
       empty_result: !(
         result.json != null ||
