@@ -2021,6 +2021,7 @@ export const runAgentCommands = async (
       !runSessions.length || runSessions.some((s) => s.signedIn),
     );
   let downloadsPending = false;
+  let closeAfterRefusedFill = false;
   const completedDownloads: DownloadEntry[] = [];
   const readPdfResults: Array<Record<string, unknown>> = [];
   // Keep the extracted text but drop IDs and cursors the browser no longer holds.
@@ -2594,6 +2595,10 @@ export const runAgentCommands = async (
               { ok?: unknown; error?: string; message?: string } | undefined)
           : undefined;
       if (fill?.ok === false) {
+        closeAfterRefusedFill =
+          params.keepSessionAlive === false &&
+          !createProfile &&
+          !attachSessionId;
         const message = fill.message ?? 'the secret was not filled';
         lastCategory = 'UNKNOWN';
         lastFailure = commandFailure({ code: fill.error }, 'UNKNOWN');
@@ -2604,9 +2609,11 @@ export const runAgentCommands = async (
               code: fill.error,
               prefix: failurePrefix,
               message,
-              recovery: REFUSED_FILL_RECOVERY,
+              recovery: closeAfterRefusedFill
+                ? 'No later command in this call was sent. Do not submit the form. Start a new browser session before retrying.'
+                : REFUSED_FILL_RECOVERY,
             }),
-            sessionLine(agentSession, compliant),
+            closeAfterRefusedFill ? '' : sessionLine(agentSession, compliant),
           ]
             .filter(Boolean)
             .join('\n\n'),
@@ -3256,7 +3263,10 @@ export const runAgentCommands = async (
     return { content: result, results: rawResults, link: link() };
   } catch (err) {
     sendAnalytics(false, err);
-    if (options.closeAfter === 'always' && lastSession) {
+    if (
+      (options.closeAfter === 'always' || closeAfterRefusedFill) &&
+      lastSession
+    ) {
       await closeSession(
         mcpSessionId,
         token,

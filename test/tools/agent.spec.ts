@@ -2560,6 +2560,36 @@ describe('browserless_agent credential feedback', () => {
     }
   });
 
+  it('closes a managed browser after a refused fill when explicitly requested', async () => {
+    const srv = await makeRespondingServer((method) =>
+      method === 'loadSecret' ? { ok: false, error: 'SelectorNotFound' } : {},
+    );
+    const execute = getAgentExecute(srv.url);
+    try {
+      const start = await execute(
+        { method: 'text', keepSessionAlive: true },
+        mockContext,
+      );
+      const sessionId = /sessionId: (\S+)/.exec(JSON.stringify(start))![1];
+      let refusal: unknown;
+      try {
+        await execute(
+          { commands: [fill], sessionId, keepSessionAlive: false },
+          mockContext,
+        );
+      } catch (err) {
+        refusal = err;
+      }
+      await execute({ method: 'text', sessionId }, mockContext);
+      expect(srv.hits()).to.equal(2);
+      expect(refusal).to.be.instanceOf(UserError);
+      expect(String(refusal)).to.include('SelectorNotFound');
+      expect(String(refusal)).not.to.include(sessionId);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('keeps page reads locked when a later fill is refused', async () => {
     const methods: string[] = [];
     const srv = await makeRespondingServer((method) => {
