@@ -153,6 +153,12 @@ const snapshotStatsOf = (
 });
 const FATAL_CODES = new Set(['BROWSER_CRASHED']);
 const CAPTURE_BLOCKED_SUGGESTION = /^CaptureBlocked:/;
+const REFUSED_FILL_RECOVERY =
+  'No later command in this call was sent. Do not submit the form. Fix the cause above. ' +
+  'Take a new snapshot only if no earlier fill succeeded, otherwise page reads are locked. ' +
+  'If the selector no longer matches, use one built from the field type, such as ' +
+  "input[type='password']. Send this loadSecret again alone, and submit only after it returns ok: true. " +
+  'If the cause cannot be fixed from the page, stop and report it.';
 const SECRET_SAFE_METHODS = new Set([
   'click',
   'type',
@@ -2015,6 +2021,7 @@ export const runAgentCommands = async (
       !runSessions.length || runSessions.some((s) => s.signedIn),
     );
   let downloadsPending = false;
+  let closeAfterRefusedFill = false;
   const completedDownloads: DownloadEntry[] = [];
   const readPdfResults: Array<Record<string, unknown>> = [];
   // Keep the extracted text but drop IDs and cursors the browser no longer holds.
@@ -2151,6 +2158,10 @@ export const runAgentCommands = async (
         deferredCommands = commands.slice(commandIndex).map((c) => c.method);
         break;
       }
+      const failurePrefix =
+        commands.length > 1
+          ? `Batch failed at "${cmd.method}" (after ${results.map((r) => r.method).join(' → ') || 'start'}): `
+          : `${cmd.method} failed: `;
       const commandFailure = (err: unknown, category: ErrorCategory) => ({
         ...failureDetails(err, {
           // UNKNOWN defers to the error's structured code or status.
@@ -2421,11 +2432,6 @@ export const runAgentCommands = async (
             : classified.category;
         lastFailure = commandFailure(err, lastCategory);
 
-        const prefix =
-          commands.length > 1
-            ? `Batch failed at "${cmd.method}" (after ${results.map((r) => r.method).join(' → ') || 'start'}): `
-            : `${cmd.method} failed: `;
-
         const captureBlockedSuggestion =
           agentSession.secretVisible &&
           err.suggestion &&
@@ -2508,7 +2514,7 @@ export const runAgentCommands = async (
         const body = formatErrorMessage({
           category: classified.category,
           code: classified.category === 'UNKNOWN' ? err.code : undefined,
-          prefix,
+          prefix: failurePrefix,
           message: err.message,
           suggestion: usableDownloadRecovery ? undefined : suggestion,
           recovery: usableDownloadRecovery
@@ -2579,6 +2585,79 @@ export const runAgentCommands = async (
             kind: 'navigation',
             detail: (resp.result as { url?: string }).url ?? 'an error page',
           },
+        );
+      }
+
+      // loadSecret resolves with ok: false, so later commands would hide the refusal.
+      const fill =
+        cmd.method === 'loadSecret'
+          ? (resp.result as
+              { ok?: unknown; error?: string; message?: string } | undefined)
+          : undefined;
+      if (fill?.ok === false) {
+        closeAfterRefusedFill =
+          params.keepSessionAlive === false &&
+          !createProfile &&
+          !attachSessionId;
+        let downloadRecovery = '';
+        if (
+          closeAfterRefusedFill &&
+          options.extras &&
+          agentSession.ws.readyState === agentSession.ws.OPEN
+        ) {
+          if (agentSession.secretVisible) {
+            // Do not poll downloads while credential capture is locked.
+            closeAfterRefusedFill = false;
+            downloadRecovery =
+              ' The browser stayed open because download collection is locked after a successful fill.';
+          } else {
+            try {
+              const dl = await send(
+                agentSession,
+                'getDownloads',
+                {},
+                undefined,
+                onSendSession,
+              );
+              if (dl.error) throw new Error('Download poll failed');
+              const downloads =
+                (dl.result as { downloads?: DownloadEntry[] } | undefined)
+                  ?.downloads ?? [];
+              completedDownloads.push(
+                ...downloads.filter((d) => !d.inProgress),
+              );
+              closeAfterRefusedFill = !downloads.some((d) => d.inProgress);
+            } catch {
+              closeAfterRefusedFill = false;
+            }
+            if (!closeAfterRefusedFill) {
+              downloadRecovery =
+                ' The browser stayed open for download collection. Use getDownloads with this sessionId.';
+            }
+          }
+        }
+        const sessionUnavailable =
+          closeAfterRefusedFill ||
+          agentSession.ws.readyState !== agentSession.ws.OPEN;
+        const message = fill.message ?? 'the secret was not filled';
+        lastCategory = 'UNKNOWN';
+        lastFailure = commandFailure({ code: fill.error }, 'UNKNOWN');
+        throw new AgentRunError(
+          [
+            formatErrorMessage({
+              category: 'UNKNOWN',
+              code: fill.error,
+              prefix: failurePrefix,
+              message,
+              recovery: sessionUnavailable
+                ? 'No later command in this call was sent. Do not submit the form. Start a new browser session before retrying.'
+                : REFUSED_FILL_RECOVERY + downloadRecovery,
+            }),
+            sessionUnavailable ? '' : sessionLine(agentSession, compliant),
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          { kind: 'command', detail: message, code: fill.error },
         );
       }
 
@@ -3224,7 +3303,10 @@ export const runAgentCommands = async (
     return { content: result, results: rawResults, link: link() };
   } catch (err) {
     sendAnalytics(false, err);
-    if (options.closeAfter === 'always' && lastSession) {
+    if (
+      (options.closeAfter === 'always' || closeAfterRefusedFill) &&
+      lastSession
+    ) {
       await closeSession(
         mcpSessionId,
         token,
