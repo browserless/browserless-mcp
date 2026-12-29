@@ -6,7 +6,15 @@ const correlationSuffix = new RegExp(
   ` \\(requestId: (${requestIdPattern})\\)$`,
 );
 const correlationId = new RegExp(`^${requestIdPattern}$`);
-type Limit = 'shared_worker_queue' | 'plan_limit' | 'target_site' | 'unknown';
+export const isUpstreamRequestId = (value: unknown): value is string =>
+  typeof value === 'string' && correlationId.test(value);
+export const rateLimitScopes = [
+  'shared_worker_queue',
+  'plan_limit',
+  'target_site',
+  'unknown',
+] as const;
+type Limit = (typeof rateLimitScopes)[number];
 
 export function parseRetryAfterMs(
   header: string | null | undefined,
@@ -41,8 +49,7 @@ export class RateLimitError extends UserError {
     readonly retryAfter: number | null,
     requestId?: string,
   ) {
-    const id =
-      requestId && correlationId.test(requestId) ? requestId : undefined;
+    const id = isUpstreamRequestId(requestId) ? requestId : undefined;
     super(
       `RATE_LIMITED (HTTP ${status}; limit: ${limit}; retry_after: ${retryAfter === null ? 'unknown' : `${retryAfter}s`}${id ? `; request_id: ${id}` : ''}). ${guidance[limit]}`,
     );

@@ -95,6 +95,27 @@ describe('connector event properties', () => {
       });
   });
 
+  it('keeps rate-limit status and a worker correlation ID without publishing free text', () => {
+    const worker = {
+      success: false,
+      error_code: 'RATE_LIMITED',
+      rate_limit_scope: 'shared_worker_queue',
+      error_status_code: 429,
+      error_status_origin: 'api',
+      retry_after_seconds: 1,
+      upstream_request_id: 'a1a9c240-645d-415a-93fd-21c6e3111fac',
+    };
+    expect(
+      toConnectorEventProps({ ...worker, error_message: 'private body' }),
+    ).to.deep.equal({ ...worker, surface: 'connector' });
+    expect(
+      toConnectorEventProps({ ...worker, upstream_request_id: 'private body' }),
+    ).not.to.have.property('upstream_request_id');
+    expect(
+      toConnectorEventProps({ ...worker, error_status_code: 'private body' }),
+    ).not.to.have.property('error_status_code');
+  });
+
   it('truncates client attribution by code point before escaping unsafe characters', () => {
     expect(
       toConnectorEventProps({ client_name: 'a'.repeat(200) }).client_name,
