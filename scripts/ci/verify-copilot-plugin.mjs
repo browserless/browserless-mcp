@@ -99,6 +99,8 @@ assert.deepEqual(json('package.json').files, [
   'build/src/**/*.d.ts',
   'build/src/**/*.md',
   'build/src/**/*.html',
+  'build/src/**/*.svg',
+  'build/src/**/*.png',
   'bin/*',
   'scripts/*.mjs',
   'README.md',
