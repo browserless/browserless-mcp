@@ -314,6 +314,15 @@ describe('MCP Server Integration', () => {
       expect(guidanceText)
         .to.include('## Site recipes')
         .and.include('handoff_status');
+      const basicGuidance = await clients[0].readResource({
+        uri: 'browserless://docs/browser-agent',
+      });
+      const basicGuidanceText = basicGuidance.contents
+        .map((item) => ('text' in item ? item.text : ''))
+        .join('\n');
+      expect(basicGuidanceText)
+        .to.include('Do not call browserless_skill with site')
+        .and.not.include('{ site:');
       expect(enterprise.inputSchema).to.deep.equal(paid.inputSchema);
       const toolNames = async (client: Client) =>
         (await client.listTools()).tools.map(({ name }) => name).sort();

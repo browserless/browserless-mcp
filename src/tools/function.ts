@@ -130,7 +130,7 @@ export function registerFunctionTool(
     name: 'browserless_function',
     failureStatus: { origin: 'api', badRequest: 'SCRIPT_ERROR' },
     description:
-      'Run custom Puppeteer JavaScript on Browserless. The default export receives { page, context }. Return a string for text, an object for JSON, or bytes with `return await page.screenshot()` or `return await page.pdf()`. A `{ data, type }` wrapper is NOT unwrapped. Return the Uint8Array as-is: Buffer is unavailable and base64 comes back as text. Use toDisk to save the result outside the conversation. Text is capped at 200,000 characters. A PDF reply includes a link that works for one hour. For a public page PDF, prefer browserless_pdf.',
+      'Run custom Puppeteer JavaScript on Browserless. The default export receives { page, context }. Return a string for text, an object for JSON, or bytes with `return await page.screenshot()` or `return await page.pdf()`. A `{ data, type }` wrapper is NOT unwrapped. Return the Uint8Array as-is: Buffer is unavailable and base64 comes back as text. Use toDisk to save the result outside the conversation. Text is capped at 200,000 characters. Eligible PDFs include a link that works for one hour. Otherwise follow the delivery instructions in the reply. For a public page PDF, prefer browserless_pdf.',
     parameters: FunctionParamsSchema,
     annotations: {
       title: 'Browserless Function',

@@ -128,6 +128,12 @@ describe('discoverability and server metadata', () => {
               body.remotes?.some((remote) => remote.url === `${base}/mcp`),
               path,
             ).to.equal(true);
+            expect(
+              body.remotes?.some(
+                (remote) => remote.url === `${base}/mcp/connector`,
+              ),
+              path,
+            ).to.equal(complianceMode);
           }
         }
 
@@ -136,11 +142,17 @@ describe('discoverability and server metadata', () => {
         expect(logo.headers.get('content-type')).to.equal('image/png');
 
         const client = new Client({ name: 'meta', version: '0.0.0' });
-        const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
-          requestInit: {
-            headers: { authorization: 'Bearer test-token' },
+        const initializeAt = complianceMode
+          ? `${base}/mcp/connector`
+          : endpoint;
+        const transport = new StreamableHTTPClientTransport(
+          new URL(initializeAt),
+          {
+            requestInit: {
+              headers: { authorization: 'Bearer test-token' },
+            },
           },
-        });
+        );
         await client.connect(transport);
         const info = client.getServerVersion();
         expect(info?.name).to.equal('browserless-mcp');

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastMCP } from 'fastmcp';
@@ -10,6 +11,7 @@ import {
   SERVER_VERSION,
   SERVER_WEBSITE_URL,
   SETUP_DOCS_URL,
+  advertisesConnectorRemote,
   mcpEndpoint,
   publicOrigin,
   serverIcons,
@@ -58,10 +60,14 @@ export const serverCard = (config: McpConfig) => {
         type: 'streamable-http',
         url: mcpEndpoint(config.mcpBaseUrl),
       },
-      {
-        type: 'streamable-http',
-        url: mcpEndpoint(config.mcpBaseUrl, true),
-      },
+      ...(advertisesConnectorRemote(config.mcpBaseUrl, config.complianceMode)
+        ? [
+            {
+              type: 'streamable-http' as const,
+              url: mcpEndpoint(config.mcpBaseUrl, true),
+            },
+          ]
+        : []),
     ],
     repository: {
       url: 'https://github.com/browserless/browserless-mcp',
@@ -137,7 +143,11 @@ export const setupPage = (config: McpConfig): string => {
     <p>This host speaks the Model Context Protocol. Connect an MCP client; a browser visit is only a setup page.</p>
     <h2>Endpoints</h2>
     <p class="url">Full server: <code>${fullUrl}</code></p>
-    <p class="url">Connector: <code>${connectorUrl}</code></p>
+    ${
+      advertisesConnectorRemote(config.mcpBaseUrl, config.complianceMode)
+        ? `<p class="url">Connector: <code>${connectorUrl}</code></p>`
+        : ''
+    }
     <p>Setup guide: <a href="${SETUP_DOCS_URL}">${SETUP_DOCS_URL}</a></p>
     <h2>Example client configs</h2>
     <p>Hosted URL with an API token query parameter:</p>
@@ -237,4 +247,20 @@ export function registerDiscoverabilityRoutes(
     }
     return next();
   });
+
+  // The connector process listens on /mcp. Standalone clients use /mcp/connector,
+  // and the hosted proxy rewrites that path to /mcp before it reaches this process.
+  if (config.complianceMode) {
+    app.use(async (c, next) => {
+      const incoming = (c.env as { incoming?: IncomingMessage } | undefined)
+        ?.incoming;
+      if (incoming?.url) {
+        const url = new URL(incoming.url, 'http://localhost');
+        if (url.pathname === '/mcp/connector') {
+          incoming.url = `/mcp${url.search}`;
+        }
+      }
+      return next();
+    });
+  }
 }

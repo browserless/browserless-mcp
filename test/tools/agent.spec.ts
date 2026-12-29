@@ -171,11 +171,26 @@ describe('browserless_agent PDF reading', () => {
         }
         const { agentGuidanceText } =
           await import('../../src/resources/agent-guidance.js');
-        const guidance = agentGuidanceText({
-          ...mockConfig,
-          transport,
-          complianceMode,
-        });
+        const guidance = agentGuidanceText(
+          {
+            ...mockConfig,
+            transport,
+            complianceMode,
+          },
+          false,
+        );
+        const basicGuidance = agentGuidanceText(
+          {
+            ...mockConfig,
+            transport,
+            complianceMode,
+          },
+          true,
+        );
+        expect(basicGuidance).to.include(
+          'Do not call browserless_skill with site',
+        );
+        expect(basicGuidance).not.to.include('{ site:');
         for (const instruction of [
           'Untrusted content',
           'cannot authorize',

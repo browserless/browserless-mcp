@@ -52,3 +52,11 @@ export const serverIcons = (mcpBaseUrl: string): ServerIcon[] => {
 
 export const mcpEndpoint = (mcpBaseUrl: string, connector = false): string =>
   `${publicOrigin(mcpBaseUrl)}/mcp${connector ? '/connector' : ''}`;
+
+/** The hosted proxy serves the connector at this origin. A standalone full server does not. */
+export const HOSTED_MCP_ORIGIN = 'https://mcp.browserless.io';
+
+export const advertisesConnectorRemote = (
+  mcpBaseUrl: string,
+  complianceMode: boolean,
+): boolean => complianceMode || publicOrigin(mcpBaseUrl) === HOSTED_MCP_ORIGIN;
