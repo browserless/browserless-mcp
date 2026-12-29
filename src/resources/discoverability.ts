@@ -122,7 +122,7 @@ export const setupPage = (config: McpConfig): string => {
     body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0; background: #0b0d10; color: #f4f6f8; }
     main { max-width: 760px; margin: 0 auto; padding: 48px 24px 72px; }
     header { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; }
-    header img { height: 28px; width: auto; filter: brightness(0) invert(1); }
+    header img { width: 28px; height: 28px; filter: brightness(0) invert(1); }
     h1 { font-size: 1.8rem; margin: 0; }
     p, li { line-height: 1.55; color: #d5dbe3; }
     a { color: #8ec8ff; }
