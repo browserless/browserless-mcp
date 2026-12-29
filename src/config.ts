@@ -110,6 +110,8 @@ export function getConfig(): McpConfig & {
     browserlessToken: process.env.BROWSERLESS_TOKEN,
     browserlessApiUrl: process.env.BROWSERLESS_API_URL ?? DEFAULT_API_URL,
     allowedApiUrlHosts: parseCsv(process.env.MCP_ALLOWED_API_URL_HOSTS),
+    // Grant only verified native file hosts in code, never from the environment.
+    nativeFileAllowedHosts: [],
     apiServerUrl: process.env.BROWSERLESS_API_SERVER ?? DEFAULT_API_SERVER_URL,
     transport: (process.env.TRANSPORT as 'stdio' | 'httpStream') ?? 'stdio',
     uploadDirs: [

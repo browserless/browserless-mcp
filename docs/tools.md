@@ -2,7 +2,7 @@
 
 The main tools the server exposes, with full descriptions. The [README](../README.md#tools) has the short version.
 
-This table isn't complete yet. Other registered tools include `browserless_live_url` and `browserless_create_live_url` (see [Live URLs](live-urls.md)), `browserless_stage_file` (see [Connection details](connection.md#native-file-staging-disabled-by-default)), `browserless_performance_result`, `browserless_read_page`, `browserless_link_connect` and `browserless_link_checkout`. Which tools appear depends on the surface (full or compliant connector) and the transport.
+This table isn't complete yet. Other tools include `browserless_live_url` and `browserless_create_live_url` (see [Live URLs](live-urls.md)), `browserless_performance_result`, `browserless_read_page`, `browserless_link_connect` and `browserless_link_checkout`. Which tools appear depends on the surface (full or compliant connector) and the transport. `browserless_stage_file` also requires [trusted file hosts](connection.md#native-file-staging-disabled-by-default).
 
 ## Tools
 

@@ -1,8 +1,11 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
 import { FastMCP } from 'fastmcp';
+import { EventEmitter } from 'node:events';
+import type { ClientRequest, IncomingMessage } from 'node:http';
 import { createServer } from 'node:net';
 import https from 'node:https';
+import { PassThrough } from 'node:stream';
 import { rm } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -24,6 +27,7 @@ describe('browserless_stage_file', () => {
     transport: 'httpStream' as const,
     complianceMode: false,
     analyticsEnabled: false,
+    nativeFileAllowedHosts: ['files.example'],
   };
   const freePort = (): Promise<number> =>
     new Promise((resolve) => {
@@ -115,7 +119,7 @@ describe('browserless_stage_file', () => {
     });
   }
 
-  it('publishes native metadata and exact required pair over real HTTP; rejects missing fields and disabled downloads', async () => {
+  it('lists and stages native files from configured hosts over HTTP', async () => {
     const server = new FastMCP({ name: 'test', version: '1.0.0' });
     registerSurface(server, config);
     const client = new Client({ name: 'test', version: '1.0.0' });
@@ -144,7 +148,7 @@ describe('browserless_stage_file', () => {
         'mime_type',
         'file_name',
       );
-      const fetchFile = sinon.spy(https, 'request');
+      const fetchFile = sinon.stub(https, 'request');
       for (const file of [
         { download_url: 'https://example.com/file' },
         { file_id: 'file-1' },
@@ -166,11 +170,48 @@ describe('browserless_stage_file', () => {
         },
       });
       expect(result.isError).to.equal(true);
-      expect(JSON.stringify(result)).to.include(
-        'Native file download disabled',
-      );
+      expect(JSON.stringify(result)).to.include('Native file download failed');
       expect(JSON.stringify(result)).not.to.include('browserless-download://');
       expect(fetchFile.called).to.equal(false);
+
+      const response = Object.assign(new PassThrough(), {
+        statusCode: 200,
+        headers: {},
+        complete: true,
+      });
+      fetchFile.callsFake(((
+        options: https.RequestOptions,
+        onResponse: (response: IncomingMessage) => void,
+      ) => {
+        expect(options.hostname).to.equal('files.example');
+        return Object.assign(new EventEmitter(), {
+          end: () => {
+            onResponse(response as unknown as IncomingMessage);
+            response.end(Buffer.from('file'));
+          },
+        }) as unknown as ClientRequest;
+      }) as typeof https.request);
+      const staged = await client.callTool({
+        name: tool!.name,
+        arguments: {
+          file: {
+            download_url: 'https://files.example/file',
+            file_id: 'file-1',
+          },
+        },
+      });
+      expect(staged.isError).not.to.equal(true);
+      const { handle, size } = JSON.parse(
+        (staged.content as { text: string }[])[0].text,
+      );
+      const owner = downloadOwner(config.browserlessToken!);
+      try {
+        expect(size).to.equal(4);
+        expect(getDownload(handle, owner)).to.exist;
+      } finally {
+        const record = consumeDownload(handle, owner);
+        if (record) await rm(record.path, { force: true });
+      }
     } finally {
       await client.close();
       await server.stop();
