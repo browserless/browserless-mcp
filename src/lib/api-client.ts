@@ -312,11 +312,18 @@ function apiFetch<T>(
       }
       try {
         if (sharedTimeout && (res.status === 429 || res.status === 439)) {
-          throw apiRateLimit(
-            res.status,
-            await res.text(),
-            res.headers.get('retry-after'),
-          );
+          const body = await res.text().catch((error: unknown) => {
+            if (
+              controller.signal.aborted ||
+              opts.signal?.aborted ||
+              isAbortError(error)
+            ) {
+              throw error;
+            }
+            // A failed body read does not make a known 4xx safe to retry.
+            return '';
+          });
+          throw apiRateLimit(res.status, body, res.headers.get('retry-after'));
         }
         await throwIfProfileMissing(res, opts.profile);
         return await handle(res);

@@ -53,6 +53,33 @@ function capture(apiUrl: string, analytics?: AnalyticsHelper) {
 }
 
 describe('browserless_read_page', () => {
+  it('preserves the cancellation reason during a pending upgrade', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Caller deadline reached', 'TimeoutError');
+    const server = http.createServer();
+    server.on('upgrade', (_req, socket) => {
+      controller.abort(reason);
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve),
+    );
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string')
+        throw new Error('No TCP port');
+      const error: unknown = await capture(`http://127.0.0.1:${address.port}`)
+        .execute(
+          { url, format: 'text' },
+          { ...context, signal: controller.signal },
+        )
+        .catch((err: unknown) => err);
+      expect(error).to.equal(reason);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('surfaces the last worker refusal after one upgrade retry', async () => {
     const requestId = '5c3dcfc4-2cf5-4c8d-a27b-f0b2f576851b';
     const ws = await makeRejectingServer(

@@ -1454,7 +1454,7 @@ const connect = (
         } catch {
           /* ignore */
         }
-        reject(err);
+        reject(signal?.aborted ? signal.reason : err);
       } else {
         resolve(value!);
       }

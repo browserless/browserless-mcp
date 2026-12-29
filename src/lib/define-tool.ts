@@ -625,7 +625,7 @@ export function defineTool<P, R>(
           if (config.complianceMode && isAccountLimitMessage(error.message)) {
             throw new UserError(ACCOUNT_LIMIT_MESSAGE + hint);
           }
-          error.message += hint;
+          if (hint) error.message += hint;
         }
         throw error;
       }

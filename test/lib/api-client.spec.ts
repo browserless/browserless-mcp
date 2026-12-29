@@ -1628,6 +1628,27 @@ describe('createApiClient', () => {
       expect(fetchStub.callCount).to.equal(1);
     });
 
+    it('does not retry rate limits whose body cannot be read', async () => {
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      for (const [status, limit] of [
+        [429, 'unknown'],
+        [439, 'plan_limit'],
+      ] as const) {
+        const res = new Response(null, {
+          status,
+          headers: { 'Retry-After': '2' },
+        });
+        sinon.stub(res, 'text').rejects(new TypeError('terminated'));
+        fetchStub.resetHistory();
+        fetchStub.resolves(res);
+        const error: unknown = await client
+          .search({ query: 'test', timeout: 3000 })
+          .catch((err: unknown) => err);
+        expect(error).to.include({ apiStatus: status, limit, retryAfter: 2 });
+        expect(fetchStub.callCount).to.equal(1);
+      }
+    });
+
     it('bounds queued retries and releases capacity on cancellation', async () => {
       const clock = sinon.useFakeTimers({
         toFake: ['setTimeout', 'clearTimeout', 'Date'],

@@ -759,19 +759,21 @@ describe('browserless_smartscraper tool', () => {
     });
   }
 
-  for (const [status, reason] of [
+  for (const [status, reason, retryAfter] of [
     [404, 'not_found'],
     [403, 'forbidden'],
     [429, 'rate_limited'],
+    [429, 'rate_limited', '120'],
     [200, 'unknown'],
   ] as const) {
-    it(`reports safe failure analytics for target status ${status}`, async () => {
+    it(`reports safe failure analytics for target status ${status} (retry after ${retryAfter ?? 'unknown'})`, async () => {
       fetchStub.resolves(
         new Response(
           JSON.stringify(
             makeFailResponse({
               statusCode: status,
               message: 'secret-body',
+              ...(retryAfter && { headers: { 'retry-after': retryAfter } }),
             }),
           ),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -794,7 +796,7 @@ describe('browserless_smartscraper tool', () => {
       expect(err).to.be.instanceOf(UserError);
       if (status === 429) {
         expect((err as Error).message).to.include(
-          'limit: target_site; retry_after: unknown',
+          `limit: target_site; retry_after: ${retryAfter ? `${retryAfter}s` : 'unknown'}`,
         );
         expect(fetchStub.callCount).to.equal(1);
       } else {
@@ -807,7 +809,10 @@ describe('browserless_smartscraper tool', () => {
       expect(props).to.include({
         success: false,
         ...(status === 429
-          ? { rate_limit_scope: 'target_site' }
+          ? {
+              rate_limit_scope: 'target_site',
+              retry_after_seconds: retryAfter ? Number(retryAfter) : null,
+            }
           : { ok: false, status_code: status }),
         error_category: 'user_error',
         error_reason: reason,
