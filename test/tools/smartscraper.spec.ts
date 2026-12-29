@@ -111,7 +111,7 @@ describe('browserless_smartscraper tool', () => {
     return addToolSpy.firstCall.args[0].execute;
   }
 
-  for (const [label, formats, overrides, expected] of [
+  for (const [label, formats, overrides, expected, code] of [
     ['no content', ['markdown'], { markdown: null, content: null }, true],
     ['hidden text', ['screenshot'], {}, true],
     ['page text', ['markdown'], {}, false],
@@ -139,6 +139,21 @@ describe('browserless_smartscraper tool', () => {
       ['markdown'],
       { ok: false, statusCode: 403 },
       undefined,
+      'FORBIDDEN',
+    ],
+    [
+      'failed navigation with a successful HTTP status',
+      ['markdown'],
+      { ok: false, statusCode: 200, failureReason: 'host_not_found' },
+      undefined,
+      'NAVIGATION_FAILED',
+    ],
+    [
+      'unrecognized failure reason',
+      ['markdown'],
+      { ok: false, statusCode: 200, failureReason: 'private-reason-sentinel' },
+      undefined,
+      'SCRAPE_FAILED',
     ],
   ] as const) {
     it(`classifies ${label} in scrape analytics`, async () => {
@@ -154,6 +169,10 @@ describe('browserless_smartscraper tool', () => {
           if (expected !== undefined) throw error;
         });
       expect(fire.callCount).to.equal(1);
+      expect(fire.firstCall.args[2].error_code).to.equal(code);
+      expect(JSON.stringify(fire.firstCall.args[2])).not.to.include(
+        'private-reason-sentinel',
+      );
       if (expected === undefined)
         expect(fire.firstCall.args[2]).not.to.have.property('empty_result');
       else
