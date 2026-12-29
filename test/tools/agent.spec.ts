@@ -8001,7 +8001,7 @@ describe('saved-login notices through browserless_agent', () => {
           scenario === 'authenticated on an attached browser'
             ? {
                 ...mockContext,
-                session: { attachSessionId: 'existing-browser' },
+                session: { attachSessionId: 'saved-login-notice-browser' },
               }
             : mockContext;
         const opened = text(
@@ -8017,6 +8017,16 @@ describe('saved-login notices through browserless_agent', () => {
         const sessionId = opened.match(/sessionId:\s*(\S+)/)?.[1];
         expect(sessionId).to.be.a('string').and.not.empty;
         expect(opened).not.to.include('Saved login works. Keep it fresh:');
+        if (scenario === 'authenticated on an attached browser') {
+          const continued = text(
+            await execute(
+              { sessionId, commands: [report('authenticated')] },
+              mockContext,
+            ),
+          );
+          expect(continued).not.to.include('Saved login works. Keep it fresh:');
+          expect(srv.upgradeUrls()).to.have.length(1);
+        }
         const run = async (...commands: unknown[]) =>
           text(await execute({ sessionId, commands }, context));
         if (scenario === 'cross-host network wait') {
