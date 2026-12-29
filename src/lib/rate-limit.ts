@@ -25,7 +25,7 @@ export function parseRetryAfterMs(
   const ms = /^\d+$/.test(value)
     ? Number(value) * 1000
     : Date.parse(value) - now;
-  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
 }
 
 const guidance: Record<Limit, string> = {
@@ -42,18 +42,22 @@ const guidance: Record<Limit, string> = {
 export class RateLimitError extends UserError {
   readonly code = 'RATE_LIMITED';
   readonly requestId: string | undefined;
+  readonly retryAfter: number | null;
 
   constructor(
     readonly limit: Limit,
     readonly status: number,
-    readonly retryAfter: number | null,
+    readonly retryAfterMs: number | null,
     requestId?: string,
   ) {
     const id = isUpstreamRequestId(requestId) ? requestId : undefined;
+    const retryAfter =
+      retryAfterMs === null ? null : Math.ceil(retryAfterMs / 1000);
     super(
       `RATE_LIMITED (HTTP ${status}; limit: ${limit}; retry_after: ${retryAfter === null ? 'unknown' : `${retryAfter}s`}${id ? `; request_id: ${id}` : ''}). ${guidance[limit]}`,
     );
     this.requestId = id;
+    this.retryAfter = retryAfter;
   }
 
   get apiStatus(): number | undefined {
@@ -86,11 +90,7 @@ export function apiRateLimit(
   return new RateLimitError(
     limit,
     status,
-    delay === undefined
-      ? limit === 'shared_worker_queue'
-        ? 1
-        : null
-      : Math.ceil(delay / 1000),
+    delay ?? (limit === 'shared_worker_queue' ? 1000 : null),
     suffix?.[1],
   );
 }
@@ -111,7 +111,7 @@ export async function retryWorkerAdmission<T>(
     error.limit !== 'shared_worker_queue'
   )
     throw error;
-  const delay = (error.retryAfter ?? 1) * 1000;
+  const delay = error.retryAfterMs ?? 1_000;
   if (
     queuedRetries >= MAX_QUEUED_RETRIES ||
     delay > MAX_RETRY_DELAY_MS ||

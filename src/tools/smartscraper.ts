@@ -389,11 +389,10 @@ export function registerSmartScraperTool(
           const retryAfter = Object.entries(result.headers).find(
             ([name]) => name.toLowerCase() === 'retry-after',
           )?.[1];
-          const delay = parseRetryAfterMs(retryAfter);
           throw new RateLimitError(
             'target_site',
             429,
-            delay === undefined ? null : Math.ceil(delay / 1000),
+            parseRetryAfterMs(retryAfter) ?? null,
             result.requestId,
           );
         }

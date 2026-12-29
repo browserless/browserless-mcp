@@ -1733,9 +1733,45 @@ describe('createApiClient', () => {
       expect(fetchStub.callCount).to.equal(2);
     });
 
+    it('retries a worker refusal with a zero-second delay inside a subsecond budget', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      fetchStub.onFirstCall().resolves(
+        new Response(`Too many requests (requestId: ${requestId})`, {
+          status: 429,
+          headers: { 'Retry-After': '0' },
+        }),
+      );
+      fetchStub.onSecondCall().resolves(new Response('exported'));
+      const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+      const result = client
+        .exportPage({ url: 'https://example.com', timeout: 800 })
+        .catch((err: unknown) => err);
+      await clock.tickAsync(1);
+      expect(await result).to.include({ ok: true, data: 'exported' });
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
+    it('allows bounded HTTP transit after the worker execution budget', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      fetchStub.callsFake(async (_url: string, init: RequestInit) => {
+        await clock.tickAsync(5150);
+        init.signal?.throwIfAborted();
+        return new Response('exported');
+      });
+      const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+      expect(
+        await client.exportPage({ url: 'https://example.com', timeout: 5000 }),
+      ).to.include({ ok: true, data: 'exported' });
+      expect(fetchStub.callCount).to.equal(1);
+    });
+
     it('parses delta-seconds and HTTP-date Retry-After headers', () => {
       expect(parseRetryAfterMs('5')).to.equal(5000);
-      expect(parseRetryAfterMs('0')).to.equal(undefined);
+      expect(parseRetryAfterMs('0')).to.equal(0);
       expect(parseRetryAfterMs('')).to.equal(undefined);
       expect(parseRetryAfterMs(null)).to.equal(undefined);
       expect(parseRetryAfterMs('invalid')).to.equal(undefined);

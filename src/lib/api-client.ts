@@ -293,7 +293,8 @@ function apiFetch<T>(
         timedOut = true;
         controller.abort();
       },
-      timeout + (sharedTimeout ? 0 : 5000),
+      // The execution budget limits retry admission; allow the reply in transit.
+      timeout + 5000,
     );
     try {
       let res: Response;
