@@ -86,8 +86,7 @@ import {
 } from '../skills/sites.js';
 import {
   AgentToolParamsSchema,
-  basicAgentInputSchema,
-  basicAgentParameterReference,
+  basicAgentSurface,
   GenericCommandSchema,
   TypedAgentCommandSchema,
   isTypedAgentMethod,
@@ -1148,7 +1147,9 @@ export function registerAgentTools(
     const manifest = await agentCapabilities(config, apiUrl, token);
     const basic =
       manifest?.capabilities['enterprise-session-options']?.available === false;
-    return { manifest, basic };
+    const liveURL =
+      manifest?.capabilities['rest-live-viewer']?.available === true;
+    return { manifest, basic, liveURL };
   };
 
   // Compliant: drop circumvention/autologin recipes from the enum + omit the
@@ -1308,19 +1309,19 @@ export function registerAgentTools(
         sessionContinuityNote(config.transport)
       : baseDescription,
     ...(!compliant && {
-      surfaceForSession: async (session) =>
-        (
-          await discover(
-            session?.apiUrl ?? config.browserlessApiUrl,
-            session?.token ?? config.browserlessToken,
-          )
-        ).basic
-          ? { inputSchema: basicAgentInputSchema }
-          : undefined,
+      surfaceForSession: async (session) => {
+        const { basic, liveURL } = await discover(
+          session?.apiUrl ?? config.browserlessApiUrl,
+          session?.token ?? config.browserlessToken,
+        );
+        return basic
+          ? { inputSchema: basicAgentSurface(liveURL).inputSchema }
+          : undefined;
+      },
       describeForSession: async (session) => {
         const token = session?.token ?? config.browserlessToken;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
-        const { manifest, basic } = await discover(apiUrl, token);
+        const { manifest, basic, liveURL } = await discover(apiUrl, token);
         if (!manifest) return fullDescription;
         const available = (name: string) =>
           manifest.capabilities[name]?.available === true;
@@ -1352,8 +1353,12 @@ export function registerAgentTools(
             ? 'Use screenshot and viewport for visual inspection.'
             : basic &&
               'Use screenshot to capture the current page for visual inspection. Use viewport to resize before taking a screenshot.',
+          basic &&
+            liveURL &&
+            'When a person must do a step, run liveURL with interactable: true and specific plain-text instructions as the last command of its call with keepSessionAlive: true. Give the person the link, ask them to click Done and then reply. After the reply, call browserless_live_url with action status and the returned browserId and liveURLId. Continue in the same session with a fresh snapshot only when reason is userDone.',
         ].filter(Boolean);
-        if (basic) notes.push(`\n${basicAgentParameterReference}`);
+        if (basic)
+          notes.push(`\n${basicAgentSurface(liveURL).parameterReference}`);
         return [baseDescription, ...notes].join('\n');
       },
     }),

@@ -8,6 +8,7 @@ import {
   COMPLIANT_AGENT_METHODS,
   GenericCommandSchema,
   TypedAgentCommandSchema,
+  basicAgentSurface,
   isTypedAgentMethod,
   profileField,
 } from '../../src/tools/schemas.js';
@@ -1419,5 +1420,45 @@ describe('AgentParamsSchema click coordinates', () => {
 
   it('rejects an empty params object', () => {
     expect(parseClick({})).to.equal(false);
+  });
+});
+
+describe('open source agent surface', () => {
+  type Schema = {
+    properties: {
+      method: { enum: string[] };
+      commands: { items: { properties: { method: { enum: string[] } } } };
+    };
+  };
+
+  it('adds only liveURL when the endpoint has live URLs', () => {
+    const base = basicAgentSurface(false);
+    const live = basicAgentSurface(true);
+    const line =
+      '- liveURL { targetId?, timeout?, instructions?, interactable?, quality?, type? }';
+    expect(base.parameterReference).not.to.include('liveURL');
+    expect(live.parameterReference.split('\n')).to.include(line);
+    expect(
+      live.parameterReference.split('\n').filter((row) => row !== line),
+    ).to.deep.equal(base.parameterReference.split('\n'));
+
+    const { properties } = structuredClone(
+      live.inputSchema as unknown as Schema,
+    );
+    for (const { method } of [
+      properties,
+      properties.commands.items.properties,
+    ]) {
+      expect(method.enum).to.include('liveURL');
+      method.enum = method.enum.filter((name) => name !== 'liveURL');
+    }
+    expect({ ...live.inputSchema, properties }).to.deep.equal(base.inputSchema);
+  });
+
+  it('is computed once', () => {
+    for (const available of [true, false])
+      expect(basicAgentSurface(available)).to.equal(
+        basicAgentSurface(available),
+      );
   });
 });

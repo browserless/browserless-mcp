@@ -38,7 +38,7 @@ export function agentCapabilities(
 
 export async function isBasicAgentTarget(
   config: McpConfig,
-  session?: Pick<BrowserlessSession, 'apiUrl' | 'token'>,
+  session?: Partial<Pick<BrowserlessSession, 'apiUrl' | 'token'>>,
 ): Promise<boolean> {
   const manifest = await agentCapabilities(
     config,

@@ -174,7 +174,9 @@ describe('MCP Server Integration', () => {
                     snapshot: { available: true },
                     uploads: { available: true },
                     'enterprise-session-options': { available: false },
-                    'rest-live-viewer': { available: false },
+                    'rest-live-viewer': {
+                      available: url.pathname.startsWith('/oss-live/'),
+                    },
                   },
         }),
       );
@@ -203,7 +205,14 @@ describe('MCP Server Integration', () => {
       stdio: 'ignore',
     });
     const exited = once(child, 'exit');
-    const targets = ['oss', 'paid', 'legacy', 'enterprise', 'enterprise-v1'];
+    const targets = [
+      'oss',
+      'paid',
+      'legacy',
+      'enterprise',
+      'enterprise-v1',
+      'oss-live',
+    ];
     const clients = targets.map(
       (name) => new Client({ name, version: '0.0.0' }),
     );
@@ -224,30 +233,30 @@ describe('MCP Server Integration', () => {
           name: 'browserless_agent',
           arguments: { commands: [{ method: 'snapshot' }], ...params },
         });
-      const [oss, paid, legacy, enterprise, enterpriseV1] = await Promise.all(
-        clients.map(async (client, i) => {
-          await client.connect(
-            new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-              requestInit: {
-                headers: {
-                  Authorization: `Bearer ${'a'.repeat(24)}`,
-                  'x-browserless-api-url': `${api}/${targets[i]}`,
+      const [oss, paid, legacy, enterprise, enterpriseV1, ossLive] =
+        await Promise.all(
+          clients.map(async (client, i) => {
+            await client.connect(
+              new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+                requestInit: {
+                  headers: {
+                    Authorization: `Bearer ${'a'.repeat(24)}`,
+                    'x-browserless-api-url': `${api}/${targets[i]}`,
+                  },
                 },
-              },
-            }),
-          );
-          if (i === 0) {
-            expect(await callOss({ profile: 'unsupported' })).to.have.property(
-              'isError',
-              true,
+              }),
             );
-            expect(upgrades).to.have.length(0);
-          }
-          return (await client.listTools()).tools.find(
-            ({ name }) => name === 'browserless_agent',
-          )!;
-        }),
-      );
+            if (i === 0) {
+              expect(
+                await callOss({ profile: 'unsupported' }),
+              ).to.have.property('isError', true);
+              expect(upgrades).to.have.length(0);
+            }
+            return (await client.listTools()).tools.find(
+              ({ name }) => name === 'browserless_agent',
+            )!;
+          }),
+        );
       expect(oss.description)
         .to.include('uploadFile')
         .and.include('selector')
@@ -341,8 +350,51 @@ describe('MCP Server Integration', () => {
         'browserless_usage',
       ].sort();
       expect(await toolNames(clients[0])).to.deep.equal(basicTools);
-      for (const client of clients.slice(1))
+      for (const client of clients.slice(1, 5))
         expect(await toolNames(client)).to.deep.equal(fullTools);
+
+      const live = clients[5];
+      expect(await toolNames(live)).to.deep.equal(
+        [...basicTools, 'browserless_live_url'].sort(),
+      );
+      const { method: liveMethod } = ossLive.inputSchema.properties as {
+        method: { enum: string[] };
+      };
+      expect(liveMethod.enum).to.have.members([
+        ...ossFields.method.enum,
+        'liveURL',
+      ]);
+      expect(ossLive.description)
+        .to.include('- liveURL { targetId?, timeout?, instructions?,')
+        .and.include('browserless_live_url with action status');
+      expect(oss.description).not.to.match(/live_?url/i);
+      const liveTool = async (client: Client) =>
+        (await client.listTools()).tools.find(
+          ({ name }) => name === 'browserless_live_url',
+        )!;
+      const basicLiveTool = await liveTool(live);
+      expect(basicLiveTool.inputSchema).to.have.property(
+        'additionalProperties',
+        false,
+      );
+      expect(basicLiveTool.description).not.to.match(
+        /handoff|widget|inline|mint|follow|plan|steps/i,
+      );
+      expect((await liveTool(clients[3])).description).to.include(
+        'Action handoff is the inline human handoff',
+      );
+      const callLive = async (name: string, args: Record<string, unknown>) =>
+        JSON.stringify(await live.callTool({ name, arguments: args }));
+      for (const action of ['handoff', 'handoff_status'])
+        expect(
+          await callLive('browserless_live_url', { action, sessionId: 's:x' }),
+        ).to.include(
+          `Action \\"${action}\\" is not available on this endpoint. Run the browserless_agent liveURL command and give the person its link.`,
+        );
+      expect(
+        await callLive('browserless_create_live_url', { browserId: 'fixture' }),
+      ).to.include('not available on this endpoint');
+      expect(toolRequests).to.deep.equal([]);
       const showDescription = async (client: Client) =>
         (await client.listTools()).tools.find(
           ({ name }) => name === 'browserless_show',
