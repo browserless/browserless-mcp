@@ -67,6 +67,7 @@ import {
   fallbackCodeCategory,
 } from '../lib/failure-details.js';
 import { defineTool, type ToolRunContext } from '../lib/define-tool.js';
+import { RateLimitError } from '../lib/rate-limit.js';
 import {
   isPaymentStage,
   markFired,
@@ -1495,6 +1496,7 @@ export const runAgentCommands = async (
     userId,
     uiEnabled,
     viewOwner,
+    signal,
   }: ToolRunContext<AgentToolParams>,
   config: McpConfig,
   options: AgentRunOptions,
@@ -2043,6 +2045,16 @@ export const runAgentCommands = async (
   };
   // Retain accepted reports even if a later command restarts the browser.
   const savedLoginNotices = new Map<string | undefined, string>();
+  const reader = options.toolName === 'browserless_read_page';
+  const connectBudget = Math.min(config.requestTimeout, 30_000);
+  const connectTimeout = reader
+    ? AbortSignal.timeout(connectBudget)
+    : undefined;
+  const admission = connectTimeout && {
+    deadline: Date.now() + connectBudget,
+    signal: signal ? AbortSignal.any([signal, connectTimeout]) : connectTimeout,
+    retry: config.maxRetries > 0,
+  };
   const runCommands = async (
     isRetry: boolean,
     retryPersona: PersonaOptions = persona,
@@ -2072,10 +2084,13 @@ export const runAgentCommands = async (
         onSession,
         userId,
         options.toolName,
+        admission && { ...admission, retry: admission.retry && !isRetry },
       );
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
         throw new UserError(connErr.message);
+      if (connErr instanceof RateLimitError || admission?.signal.aborted)
+        throw connErr;
       // No retry when the server gave a definitive 4xx — re-attempting
       // with the same (bad token / wrong profile / unsupported params)
       // will just produce the same response and waste time.
@@ -2565,6 +2580,13 @@ export const runAgentCommands = async (
         });
       }
 
+      if (
+        reader &&
+        cmd.method === 'goto' &&
+        (resp.result as { status?: number } | null | undefined)?.status === 429
+      ) {
+        throw new RateLimitError('target_site', 429, null);
+      }
       const navFailure = classifyNavigationResult(cmd.method, resp.result);
       if (navFailure) {
         lastCategory = navFailure.category;

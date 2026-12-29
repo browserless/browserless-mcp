@@ -1,4 +1,5 @@
 import type { ErrorCategory } from '../@types/types.js';
+import { RateLimitError } from './rate-limit.js';
 
 export type FailureCategory =
   ErrorCategory | 'RATE_LIMITED' | 'NO_RESULTS' | 'RESPONSE_TOO_LARGE';
@@ -78,6 +79,9 @@ export const failureFields = [
   'error_message',
   'error_status_code',
   'error_status_origin',
+  'rate_limit_scope',
+  'retry_after_seconds',
+  'upstream_request_id',
   'failed_method',
   'failed_command_index',
   'retryable',
@@ -124,13 +128,15 @@ export function failureDetails(
   const reason = reasons[category];
   const source =
     options.source ??
-    (err.apiStatus !== undefined
-      ? 'api'
-      : code === 'INVALID_PARAMS' || code === 'UNKNOWN_METHOD'
-        ? 'validation'
-        : code === 'RESPONSE_TOO_LARGE'
-          ? 'script'
-          : 'unknown');
+    (error instanceof RateLimitError && error.limit === 'target_site'
+      ? 'target_website'
+      : err.apiStatus !== undefined
+        ? 'api'
+        : code === 'INVALID_PARAMS' || code === 'UNKNOWN_METHOD'
+          ? 'validation'
+          : code === 'RESPONSE_TOO_LARGE'
+            ? 'script'
+            : 'unknown');
   return {
     error_reason: reason,
     error_source: source,
@@ -143,6 +149,13 @@ export function failureDetails(
     // A failure without a published code reports its category name, so every
     // failed event carries a stable code; `UNKNOWN` covers anything unmapped.
     error_code: code ?? category,
+    ...(error instanceof RateLimitError
+      ? {
+          rate_limit_scope: error.limit,
+          retry_after_seconds: error.retryAfter,
+          ...(error.requestId ? { upstream_request_id: error.requestId } : {}),
+        }
+      : {}),
     ...(typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {}),
     ...(status === undefined
       ? {}

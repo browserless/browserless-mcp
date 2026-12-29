@@ -5,6 +5,7 @@ import WebSocket from 'ws';
 import { z } from 'zod';
 import { createSkillState } from '../skills/index.js';
 import { hashToken, isMeaningfulBody } from './utils.js';
+import { apiRateLimit, retryWorkerAdmission } from './rate-limit.js';
 import {
   diagnosticPreview,
   diagnosticString,
@@ -1105,6 +1106,7 @@ const UPGRADE_BODY_READ_TIMEOUT_MS = 10_000;
 const readUpgradeError = (
   res: IncomingMessage,
   profile: string | undefined,
+  signal?: AbortSignal,
 ): Promise<UpgradeError> =>
   new Promise((resolve) => {
     const chunks: Buffer[] = [];
@@ -1112,6 +1114,7 @@ const readUpgradeError = (
     let truncated = false;
     let timedOut = false;
     let settled = false;
+    const onAbort = () => res.destroy();
 
     const readTimeout = setTimeout(() => {
       if (settled) return;
@@ -1151,6 +1154,7 @@ const readUpgradeError = (
       if (settled) return;
       settled = true;
       clearTimeout(readTimeout);
+      signal?.removeEventListener('abort', onAbort);
       res.off('data', onData);
       res.off('end', finish);
       res.off('error', onError);
@@ -1174,6 +1178,8 @@ const readUpgradeError = (
     res.on('error', onError);
     // `res.destroy()` can fire 'close' without 'end' or 'error'; settle here too.
     res.on('close', finish);
+    if (signal?.aborted) res.destroy();
+    else signal?.addEventListener('abort', onAbort, { once: true });
   });
 
 /** Result of POST /profile: a tracked, non-headless creation session. */
@@ -1320,8 +1326,10 @@ const connect = (
   persona?: PersonaOptions,
   handle?: string,
   mcpTool = AGENT_TOOL_NAME,
+  signal?: AbortSignal,
 ): Promise<WebSocket> =>
   new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const wsUrl = buildAgentWsUrl(
       apiUrl,
       token,
@@ -1344,7 +1352,7 @@ const connect = (
     };
     if (source) headers['x-browserless-mcp-source'] = source;
     if (handle) headers['x-browserless-agent-session'] = handle;
-    const ws = new WebSocket(wsUrl, { headers });
+    const ws = new WebSocket(wsUrl, { headers, signal });
     const requests = new Map<number, PendingResponse>();
     pendingResponses.set(ws, requests);
     let terminated = false;
@@ -1464,13 +1472,21 @@ const connect = (
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      readUpgradeError(res, profile).then((err) => {
+      readUpgradeError(res, profile, signal).then((err) => {
         try {
           ws.terminate();
         } catch {
           /* ignore */
         }
-        reject(err);
+        const retryAfter = res.headers['retry-after'];
+        reject(
+          signal?.aborted
+            ? signal.reason
+            : mcpTool === 'browserless_read_page' &&
+                (err.statusCode === 429 || err.statusCode === 439)
+              ? apiRateLimit(err.statusCode, err.body, retryAfter)
+              : err,
+        );
       });
     });
 
@@ -1568,6 +1584,7 @@ export const getOrCreateSession = async (
   onSession?: (reused: boolean, ageMs: number) => void,
   userId?: string,
   mcpTool = AGENT_TOOL_NAME,
+  admission?: { deadline: number; signal: AbortSignal; retry: boolean },
 ): Promise<ActiveSession> => {
   if (
     compliant &&
@@ -1822,23 +1839,34 @@ export const getOrCreateSession = async (
       creationSessionId = created.id;
       attachApiUrl = creationAttachBase(created.connect, apiUrl) ?? apiUrl;
     }
-    const ws = await connect(
-      attachApiUrl,
-      token,
-      effectiveProxy,
-      effectiveProfile,
-      creationSessionId,
-      compliant,
-      source,
-      integrationId,
-      allowedDomains,
-      createProfile ? undefined : effectiveOs,
-      humanlike,
-      record,
-      createProfile ? undefined : effectivePersona,
-      handle,
-      mcpTool,
-    );
+    const open = () =>
+      connect(
+        attachApiUrl,
+        token,
+        effectiveProxy,
+        effectiveProfile,
+        creationSessionId,
+        compliant,
+        source,
+        integrationId,
+        allowedDomains,
+        createProfile ? undefined : effectiveOs,
+        humanlike,
+        record,
+        createProfile ? undefined : effectivePersona,
+        handle,
+        mcpTool,
+        admission?.signal,
+      );
+    const ws = await open().catch((error: unknown) => {
+      if (!admission?.retry) throw error;
+      return retryWorkerAdmission(
+        error,
+        open,
+        admission.deadline,
+        admission.signal,
+      );
+    });
     const session: ActiveSession = {
       ws,
       msgId: 0,

@@ -36,8 +36,16 @@ import type {
   StripeLinkConnectionResponse,
 } from '../@types/types.js';
 import { retryWithBackoff } from './retry.js';
+import {
+  apiRateLimit,
+  parseRetryAfterMs,
+  RateLimitError,
+  retryWorkerAdmission,
+} from './rate-limit.js';
 import { ResponseCache } from './cache.js';
 import { DEFAULT_API_SERVER_URL, smartScrapeTimeout } from '../config.js';
+
+export { parseRetryAfterMs } from './rate-limit.js';
 
 /**
  * Thrown when an API call references a profile that does not exist for the
@@ -99,11 +107,8 @@ interface ApiFetchOptions<T> {
   /** Sent as the Accept header when set. */
   accept?: string;
   timeout: number;
-  /**
-   * Share `timeout` across retries: each attempt gets only the time left, and
-   * a retry is skipped when it would start with less than half of it left.
-   */
-  sharedTimeout?: boolean;
+  /** Classify rate limits and share the timeout. True permits replay of a worker refusal. */
+  rateLimitRecovery?: boolean;
   /** If set, a 404 response throws ProfileNotFoundError. */
   profile?: string;
   /**
@@ -176,27 +181,6 @@ const LIGHTHOUSE_DEVICE_SETTINGS: Record<
 };
 
 const MAX_RETRY_AFTER_MS = 10_000;
-
-/**
- * Parse an HTTP Retry-After header (delta-seconds or HTTP-date) into milliseconds.
- * Returns undefined when missing, malformed, or in the past.
- */
-export function parseRetryAfterMs(
-  header: string | null | undefined,
-  now = Date.now(),
-): number | undefined {
-  if (!header) return undefined;
-  const trimmed = header.trim();
-  if (!trimmed) return undefined;
-  if (/^\d+$/.test(trimmed)) {
-    const seconds = Number(trimmed);
-    return seconds > 0 ? seconds * 1000 : undefined;
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isNaN(dateMs)) return undefined;
-  const delta = dateMs - now;
-  return delta > 0 ? delta : undefined;
-}
 
 /** Deadline aborts surface as AbortError (or TimeoutError on some runtimes). */
 const isAbortError = (error: unknown): boolean =>
@@ -276,7 +260,7 @@ function apiFetch<T>(
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) query.set(k, String(v));
   }
-  let deadline: number | undefined;
+  const sharedTimeout = opts.rateLimitRecovery !== undefined;
   const method = opts.method ?? 'POST';
   const headers: Record<string, string> = {
     ...(opts.body !== undefined
@@ -292,64 +276,80 @@ function apiFetch<T>(
   };
   const handle = opts.handleResponse ?? defaultHandleResponse<T>;
 
-  return retryWithBackoff(
-    async () => {
-      opts.signal?.throwIfAborted();
-      const timeout =
-        opts.sharedTimeout && deadline !== undefined
-          ? Math.max(deadline - Date.now(), 1)
-          : opts.timeout;
-      deadline ??= Date.now() + opts.timeout;
-      if (opts.sharedTimeout) query.set('timeout', String(timeout));
-      const url = `${config.browserlessApiUrl}${opts.path}?${query.toString()}`;
-      const controller = new AbortController();
-      let timedOut = false;
-      const timeoutId = setTimeout(() => {
+  let attempts = 0;
+  let deadline = 0;
+  const attempt = async () => {
+    opts.signal?.throwIfAborted();
+    const now = Date.now();
+    if (attempts++ === 0) deadline = now + opts.timeout;
+    const timeout = sharedTimeout ? deadline - now : opts.timeout;
+    if (timeout <= 0) throw deadlineTimeoutError(opts.timeout);
+    if (sharedTimeout) query.set('timeout', String(timeout));
+    const url = `${config.browserlessApiUrl}${opts.path}?${query.toString()}`;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(
+      () => {
         timedOut = true;
         controller.abort();
-      }, timeout + 5000);
+      },
+      timeout + (sharedTimeout ? 0 : 5000),
+    );
+    try {
+      let res: Response;
       try {
-        let res: Response;
-        try {
-          res = await fetch(url, {
-            ...init,
-            signal: opts.signal
-              ? AbortSignal.any([controller.signal, opts.signal])
-              : controller.signal,
-          });
-        } catch (error) {
-          if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
-            throw deadlineTimeoutError(opts.timeout);
-          }
-          throw error;
+        res = await fetch(url, {
+          ...init,
+          signal: opts.signal
+            ? AbortSignal.any([controller.signal, opts.signal])
+            : controller.signal,
+        });
+      } catch (error) {
+        if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
+          throw deadlineTimeoutError(opts.timeout);
         }
-        try {
-          await throwIfProfileMissing(res, opts.profile);
-          return await handle(res);
-        } catch (error) {
-          // The deadline also aborts body reads inside response handlers.
-          if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
-            throw deadlineTimeoutError(opts.timeout);
-          }
-          if (error instanceof Error && !res.ok) {
-            const attached = (error as { retryAfterMs?: unknown }).retryAfterMs;
-            const retryAfterMs =
-              typeof attached === 'number'
-                ? undefined
-                : parseRetryAfterMs(res.headers.get('retry-after'));
-            Object.assign(error, {
-              apiStatus: res.status,
-              ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-            });
-          }
-          throw error;
-        }
-      } finally {
-        clearTimeout(timeoutId);
+        throw error;
       }
-    },
-    {
-      maxRetries: opts.maxRetries ?? config.maxRetries,
+      try {
+        if (sharedTimeout && (res.status === 429 || res.status === 439)) {
+          throw apiRateLimit(
+            res.status,
+            await res.text(),
+            res.headers.get('retry-after'),
+          );
+        }
+        await throwIfProfileMissing(res, opts.profile);
+        return await handle(res);
+      } catch (error) {
+        // The deadline also aborts body reads inside response handlers.
+        if (timedOut && !opts.signal?.aborted && isAbortError(error)) {
+          throw deadlineTimeoutError(opts.timeout);
+        }
+        if (
+          error instanceof Error &&
+          !(error instanceof RateLimitError) &&
+          !res.ok
+        ) {
+          const attached = (error as { retryAfterMs?: unknown }).retryAfterMs;
+          const retryAfterMs =
+            typeof attached === 'number'
+              ? undefined
+              : parseRetryAfterMs(res.headers.get('retry-after'));
+          Object.assign(error, {
+            apiStatus: res.status,
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+          });
+        }
+        throw error;
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+  const maxRetries = opts.maxRetries ?? config.maxRetries;
+  const run = () =>
+    retryWithBackoff(attempt, {
+      maxRetries,
       baseDelayMs: 1000,
       signal: opts.signal,
       getDelayMs: (error) => {
@@ -360,15 +360,20 @@ function apiFetch<T>(
         return undefined;
       },
       shouldWait: (delayMs) =>
-        !opts.sharedTimeout ||
-        (deadline ?? 0) - Date.now() - delayMs >= opts.timeout / 2,
+        !sharedTimeout || deadline - Date.now() - delayMs >= opts.timeout / 2,
       shouldRetry: (error) =>
         !opts.signal?.aborted &&
+        !(error instanceof RateLimitError) &&
         // Deadline timeouts are never retried, even by custom predicates.
         !(error as { apiTimedOut?: boolean }).apiTimedOut &&
         (opts.shouldRetry ?? defaultShouldRetry)(error),
-    },
-  );
+    });
+  return opts.rateLimitRecovery
+    ? run().catch((error: unknown) => {
+        if (attempts > maxRetries) throw error;
+        return retryWorkerAdmission(error, attempt, deadline, opts.signal);
+      })
+    : run();
 }
 
 /** Read a Response as text or base64-encoded binary based on its content type. */
@@ -661,7 +666,7 @@ export function createApiClient(
         timeout,
         profile: params.profile,
         signal,
-        sharedTimeout: true,
+        rateLimitRecovery: !hasActions,
         ...(hasActions ? { maxRetries: 0 } : {}),
       });
       if (
@@ -698,7 +703,10 @@ export function createApiClient(
       });
     },
 
-    async exportPage(params: ExportRequest): Promise<GenericApiResult> {
+    async exportPage(
+      params: ExportRequest,
+      signal?: AbortSignal,
+    ): Promise<GenericApiResult> {
       const timeout = params.timeout ?? config.requestTimeout;
       return apiFetch<GenericApiResult>(config, {
         path: '/export',
@@ -712,6 +720,8 @@ export function createApiClient(
         }),
         timeout,
         profile: params.profile,
+        signal,
+        rateLimitRecovery: true,
         handleResponse: readGeneric,
       });
     },
@@ -877,7 +887,10 @@ export function createApiClient(
       }
     },
 
-    async search(params: SearchRequest): Promise<SearchResponse> {
+    async search(
+      params: SearchRequest,
+      signal?: AbortSignal,
+    ): Promise<SearchResponse> {
       const timeout = params.timeout ?? config.requestTimeout;
       try {
         return await apiFetch<SearchResponse>(config, {
@@ -895,6 +908,8 @@ export function createApiClient(
             scrapeOptions: params.scrapeOptions,
           }),
           timeout,
+          signal,
+          rateLimitRecovery: true,
           handleResponse: async (res) => {
             const parsed = await defaultHandleResponse<SearchResponse>(res);
             if (

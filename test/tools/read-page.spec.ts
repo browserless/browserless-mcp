@@ -53,6 +53,65 @@ function capture(apiUrl: string, analytics?: AnalyticsHelper) {
 }
 
 describe('browserless_read_page', () => {
+  it('surfaces the last worker refusal after one upgrade retry', async () => {
+    const requestId = '5c3dcfc4-2cf5-4c8d-a27b-f0b2f576851b';
+    const ws = await makeRejectingServer(
+      429,
+      `Too many requests (requestId: ${requestId})`,
+    );
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    try {
+      const error: unknown = await capture(ws.url, analytics)
+        .execute({ url, format: 'text' }, context)
+        .catch((error: unknown) => error);
+      expect(error).to.include({
+        limit: 'shared_worker_queue',
+        retryAfter: 1,
+        requestId,
+      });
+      expect(ws.hits()).to.equal(2);
+      expect(fire.callCount).to.equal(1);
+      expect(fire.firstCall.args[2]).to.include({
+        error_code: 'RATE_LIMITED',
+        error_status_code: 429,
+        error_status_origin: 'api',
+        rate_limit_scope: 'shared_worker_queue',
+        upstream_request_id: requestId,
+      });
+    } finally {
+      await ws.close();
+      fire.restore();
+    }
+  });
+
+  it('reports target-site 429s without replaying the navigation', async () => {
+    const methods: string[] = [];
+    const ws = await makeRespondingServer((method) => {
+      methods.push(method);
+      return method === 'goto' ? { url, status: 429 } : { text: 'Slow down' };
+    });
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    try {
+      const error: unknown = await capture(ws.url, analytics)
+        .execute({ url, format: 'text' }, context)
+        .catch((error: unknown) => error);
+      expect(error).to.include({ limit: 'target_site', retryAfter: null });
+      expect(methods).to.deep.equal(['goto']);
+      expect(fire.callCount).to.equal(1);
+      expect(fire.firstCall.args[2]).to.include({
+        error_code: 'RATE_LIMITED',
+        error_status_code: 429,
+        error_status_origin: 'target_website',
+        rate_limit_scope: 'target_site',
+      });
+    } finally {
+      await ws.close();
+      fire.restore();
+    }
+  });
+
   for (const [format, content, empty] of [
     ['text', '', true],
     ['text', 'Visible text', false],

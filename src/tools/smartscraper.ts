@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { smartScrapeTimeout } from '../config.js';
 import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
 import { failureDetails } from '../lib/failure-details.js';
+import { RateLimitError } from '../lib/rate-limit.js';
 import { profileField } from './schemas.js';
 import { ResponseCache } from '../lib/cache.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
@@ -383,7 +384,11 @@ export function registerSmartScraperTool(
         }
       }, PROGRESS_INTERVAL_MS);
       try {
-        return await client.smartScrape(request, signal);
+        const result = await client.smartScrape(request, signal);
+        if (!result.ok && result.statusCode === 429) {
+          throw new RateLimitError('target_site', 429, null, result.requestId);
+        }
+        return result;
       } finally {
         clearInterval(heartbeat);
       }

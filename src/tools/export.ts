@@ -126,7 +126,7 @@ export function registerExportTool(
       `token. Create the profile with Browserless.saveProfile in a ` +
       `live session first, or omit the profile parameter to export ` +
       `the page anonymously.`,
-    run: async ({ client, params, log }) => {
+    run: async ({ client, params, log, signal }) => {
       // Defense-in-depth (parity with the agent allowlist): the `.pick().strict()`
       // schema already rejects `includeResources`, but guard run() too so a future
       // schema regression can't forward bulk asset capture to the backend.
@@ -145,15 +145,18 @@ export function registerExportTool(
           'gotoOptions.referer is not available on this endpoint.',
         );
       }
-      const response = await client.exportPage({
-        url: params.url,
-        gotoOptions: params.gotoOptions,
-        bestAttempt: params.bestAttempt,
-        includeResources: params.includeResources,
-        waitForTimeout: params.waitForTimeout,
-        timeout: params.timeout,
-        profile: params.profile,
-      });
+      const response = await client.exportPage(
+        {
+          url: params.url,
+          gotoOptions: params.gotoOptions,
+          bestAttempt: params.bestAttempt,
+          includeResources: params.includeResources,
+          waitForTimeout: params.waitForTimeout,
+          timeout: params.timeout,
+          profile: params.profile,
+        },
+        signal,
+      );
       log.debug(
         `Export response: ok=${response.ok}, status=${response.statusCode}, ` +
           `contentType=${response.contentType}, size=${response.size}`,
