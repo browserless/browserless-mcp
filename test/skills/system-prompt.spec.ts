@@ -6,6 +6,7 @@ import {
   COMPLIANT_AGENT_SYSTEM_PROMPT,
   SKILL_TOOL_DESCRIPTION,
   SERVER_INSTRUCTIONS,
+  CONNECTOR_SERVER_INSTRUCTIONS,
   serverInstructions,
 } from '../../src/skills/system-prompt.js';
 
@@ -46,7 +47,14 @@ describe('profile import discovery', () => {
     expect(text).to.match(/If the task needs sign-in[^\n]+profile-import/);
     expect(text.split('\n').filter(Boolean).length).to.be.at.most(10);
     expect(text.length).to.be.at.most(1200);
-    expect(serverInstructions(true)).to.equal(undefined);
+    expect(serverInstructions(true)).to.equal(CONNECTOR_SERVER_INSTRUCTIONS);
+    expect(CONNECTOR_SERVER_INSTRUCTIONS).to.include('authorized');
+    expect(CONNECTOR_SERVER_INSTRUCTIONS).not.to.match(
+      /browserless_agent|browserless_skill|browserless_profiles|profile-import|loadSecret/i,
+    );
+    expect(CONNECTOR_SERVER_INSTRUCTIONS).to.include('Do not');
+    expect(CONNECTOR_SERVER_INSTRUCTIONS).to.include('CAPTCHAs');
+    expect(CONNECTOR_SERVER_INSTRUCTIONS.length).to.be.at.most(1200);
     expect(SKILL_TOOL_DESCRIPTION).to.include('**profile-import**');
   });
 });

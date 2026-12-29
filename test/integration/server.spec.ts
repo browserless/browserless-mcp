@@ -302,7 +302,16 @@ describe('MCP Server Integration', () => {
         .and.include('activate: false');
       expect(enterprise.description).not.to.include('## Command parameters');
       expect(legacy.inputSchema).to.deep.equal(paid.inputSchema);
-      expect(enterprise.description)
+      expect(enterprise.description).to.include(
+        'browserless://docs/browser-agent',
+      );
+      const guidance = await clients[3].readResource({
+        uri: 'browserless://docs/browser-agent',
+      });
+      const guidanceText = guidance.contents
+        .map((item) => ('text' in item ? item.text : ''))
+        .join('\n');
+      expect(guidanceText)
         .to.include('## Site recipes')
         .and.include('handoff_status');
       expect(enterprise.inputSchema).to.deep.equal(paid.inputSchema);

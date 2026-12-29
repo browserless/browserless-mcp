@@ -351,7 +351,11 @@ export function registerPerformanceTool(
           : definition.format(result, params, ctx),
     },
   );
-  const reference = z.object({ auditRef: z.uuid() });
+  const reference = z.object({
+    auditRef: z
+      .uuid()
+      .describe('Exact auditRef returned by browserless_performance.'),
+  });
   defineTool(server, config, analytics, {
     name: 'browserless_performance_result',
     description: PERFORMANCE_RESULT_DESCRIPTION,

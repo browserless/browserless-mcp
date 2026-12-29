@@ -2,6 +2,7 @@ import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { z } from 'zod';
 import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
+import { structuredResult } from '../lib/tool-output.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { isCompliant, COMPLIANT_MAP_DESCRIPTION } from './compliance.js';
 import type { MapParams, MapResponse, McpConfig } from '../@types/types.js';
@@ -113,6 +114,14 @@ export function registerMapTool(
         'Use the search parameter to order results by relevance to a query. ' +
         'Useful for site audits and content discovery.',
     parameters: compliant ? CompliantMapParamsSchema : MapParamsSchema,
+    outputSchema: z
+      .object({
+        links: z
+          .array(z.unknown())
+          .optional()
+          .describe('Discovered page URLs.'),
+      })
+      .passthrough(),
     annotations: {
       title: 'Browserless Map',
       readOnlyHint: true,
@@ -195,7 +204,10 @@ export function registerMapTool(
           .filter(Boolean)
           .join('\n'),
       });
-      return blocks;
+      return structuredResult(blocks, {
+        url: params.url,
+        links: response.links ?? [],
+      });
     },
   });
 }

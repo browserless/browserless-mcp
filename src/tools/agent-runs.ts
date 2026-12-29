@@ -18,11 +18,32 @@ import { replayViews } from '../lib/view-store.js';
 import { isCompliant } from './compliance.js';
 
 const params = z.object({
-  action: z.enum(['list', 'get']),
-  runId: z.string().regex(AGENT_RUN_ID).optional(),
-  limit: z.number().int().min(1).max(20).optional(),
-  cursor: z.string().max(512).optional(),
-  status: z.enum(AGENT_RUN_STATUSES).optional(),
+  action: z
+    .enum(['list', 'get'])
+    .describe('list returns recent runs; get opens one run by runId.'),
+  runId: z
+    .string()
+    .regex(AGENT_RUN_ID)
+    .optional()
+    .describe(
+      'Hosted agent run id, required for action get. Starts with run_.',
+    ),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(20)
+    .optional()
+    .describe('Maximum runs to return for list, from 1 to 20. Default 10.'),
+  cursor: z
+    .string()
+    .max(512)
+    .optional()
+    .describe('Opaque cursor from the previous list page.'),
+  status: z
+    .enum(AGENT_RUN_STATUSES)
+    .optional()
+    .describe('Filter list results by run status.'),
 });
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 
@@ -85,7 +106,7 @@ export function registerAgentRunsTool(
   defineTool(server, config, analytics, {
     name: 'browserless_agent_runs',
     description:
-      'Read hosted agent runs (/agent/run) for the account behind the current key. Use list for recent runs newest first, or get to open a run by its run_… ID. These are not MCP session IDs or browser session IDs. Read-only: never starts, continues, cancels or repeats a run. MCP Apps clients receive a viewRef to pass to browserless_show for the inline timeline when available. Show at most one run timeline per chat turn; summarize other requested runs in text and offer to open them in separate turns. Do not claim those runs were displayed inline.',
+      'Read hosted agent runs for the current account. Use list for recent runs, or get with a run_ ID. These are not MCP session IDs or browser session IDs. Read-only: never starts, continues, cancels or repeats a run. MCP Apps clients receive a viewRef for browserless_show. Show at most one run timeline per chat turn.',
     collectPrompt: false,
     parameters: params,
     annotations: {

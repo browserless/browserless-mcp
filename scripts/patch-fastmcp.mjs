@@ -88,6 +88,18 @@ const patch = ({ name, dist, files, from, to, previous, required = true }) => {
   }
 };
 
+// FastMCP 4.30 advertises title, websiteUrl, and icons, but not the MCP
+// 2025-11-25 serverInfo.description field. Read it from a process global so
+// every session Server gets the same description as the HTTP metadata.
+patch({
+  name: 'serverInfo.description',
+  dist: dirname(fastmcpEntry),
+  files: /\.(cjs|js)$/,
+  from: '...websiteUrl !== void 0 ? { websiteUrl } : {}',
+  to: '...websiteUrl !== void 0 ? { websiteUrl } : {},\n        ...globalThis.__browserlessMcpServerDescription ? { description: globalThis.__browserlessMcpServerDescription } : {}',
+  required: false,
+});
+
 patch({
   name: 'tools.listChanged',
   dist: dirname(fastmcpEntry),

@@ -2,6 +2,7 @@ import { FastMCP, UserError } from 'fastmcp';
 import type { Content } from 'fastmcp';
 import { z } from 'zod';
 import { defineTool } from '../lib/define-tool.js';
+import { structuredResult } from '../lib/tool-output.js';
 import { isCompliant, COMPLIANT_SEARCH_DESCRIPTION } from './compliance.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import {
@@ -143,6 +144,12 @@ export function registerSearchTool(
     parameters: (compliant
       ? CompliantSearchParamsSchema
       : SearchParamsSchema) as z.ZodType<SearchParams>,
+    outputSchema: z
+      .object({
+        success: z.boolean().describe('Whether the search succeeded.'),
+        data: z.unknown().optional().describe('Search hits grouped by source.'),
+      })
+      .passthrough(),
     annotations: {
       title: 'Browserless Search',
       readOnlyHint: true,
@@ -293,7 +300,12 @@ export function registerSearchTool(
           '---',
         ].join('\n'),
       });
-      return blocks;
+      return structuredResult(blocks, {
+        success: response.success,
+        query: params.query,
+        data: response.data,
+        totalResults: response.totalResults,
+      });
     },
   });
 }

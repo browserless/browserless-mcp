@@ -563,12 +563,33 @@ export const DEFAULT_LIVE_URL_INSTRUCTIONS =
 export const LiveURLInstructionsSchema = z.union([
   z.string(),
   z.object({
-    layout: z.enum(['modal', 'panel']).optional(),
-    format: z.enum(['text', 'markdown']).optional(),
-    title: z.string().trim().max(80).optional(),
-    summary: z.string().optional(),
-    steps: z.array(z.string().trim().min(1).max(300)).max(10).optional(),
-    currentStep: z.number().int().min(1).max(10).optional(),
+    layout: z
+      .enum(['modal', 'panel'])
+      .optional()
+      .describe('Instruction card layout: modal or panel.'),
+    format: z
+      .enum(['text', 'markdown'])
+      .optional()
+      .describe('Instruction text format.'),
+    title: z
+      .string()
+      .trim()
+      .max(80)
+      .optional()
+      .describe('Instruction card title.'),
+    summary: z.string().optional().describe('Short instruction summary.'),
+    steps: z
+      .array(z.string().trim().min(1).max(300))
+      .max(10)
+      .optional()
+      .describe('Ordered instruction steps.'),
+    currentStep: z
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .optional()
+      .describe('1-based current instruction step.'),
   }),
 ]);
 
@@ -1049,9 +1070,17 @@ const CreateProfileSchema = z
       .describe(
         'Name to save the profile under. Reused as the saveProfile name.',
       ),
-    proxy: CreateProfileProxySchema.optional(),
-    browser: z.enum(['chrome', 'chromium', 'stealth']).optional(),
-    stealth: z.boolean().optional(),
+    proxy: CreateProfileProxySchema.optional().describe(
+      'Optional proxy used while creating the profile.',
+    ),
+    browser: z
+      .enum(['chrome', 'chromium', 'stealth'])
+      .optional()
+      .describe('Browser engine used to create the profile.'),
+    stealth: z
+      .boolean()
+      .optional()
+      .describe('Enable stealth mode while creating the profile.'),
   })
   .describe(
     'Open this session in profile-creation mode. The MCP tool POSTs /profile ' +

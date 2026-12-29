@@ -30,14 +30,11 @@ const currentStepSchema = z.number().int().min(1).max(10);
 const instructionsFormatSchema = z.enum(['text', 'markdown']);
 
 export const LiveURLParamsSchema = z.object({
-  action: z.enum([
-    'create',
-    'status',
-    'close',
-    'pages',
-    'handoff',
-    'handoff_status',
-  ]),
+  action: z
+    .enum(['create', 'status', 'close', 'pages', 'handoff', 'handoff_status'])
+    .describe(
+      'pages lists tabs; create mints a link; status and close use liveURLId; handoff and handoff_status run an inline human handoff.',
+    ),
   browserId: z
     .string()
     .trim()
@@ -86,7 +83,12 @@ export const LiveURLParamsSchema = z.object({
     .describe(
       'For pages: return a liveURL per tab. New links are view-only; existing links keep their permissions and may be interactive. Check interactable before sharing.',
     ),
-  interactable: z.boolean().optional(),
+  interactable: z
+    .boolean()
+    .optional()
+    .describe(
+      'For create: true lets the person click and type. Default false (view-only).',
+    ),
   timeout: z
     .number()
     .int()
@@ -95,20 +97,63 @@ export const LiveURLParamsSchema = z.object({
     .describe(
       "Link lifetime in ms; server caps it at your plan's maximum session time, remaining browser time, and 15 minutes.",
     ),
-  quality: z.number().int().min(1).max(100).optional(),
-  type: z.enum(['jpeg', 'png']).optional(),
-  resizable: z.boolean().optional(),
-  showBrowserInterface: z.boolean().optional(),
+  quality: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('For create: JPEG quality from 1 to 100. Default 70.'),
+  type: z
+    .enum(['jpeg', 'png'])
+    .optional()
+    .describe('For create: stream image format. Default jpeg.'),
+  resizable: z
+    .boolean()
+    .optional()
+    .describe('For create: allow the viewer to resize the browser viewport.'),
+  showBrowserInterface: z
+    .boolean()
+    .optional()
+    .describe(
+      'For create: show the browser chrome. Default true, or false when targetId is set.',
+    ),
   instructions: LiveURLInstructionsSchema.optional().describe(
     'Tell the person what to do, for example: Sign in, then click Done. Interactive creates and handoffs default to a generic instruction when omitted. An empty string disables the card for create; inline handoff requires nonblank plain text.',
   ),
-  instructionsTitle: z.string().trim().max(80).optional(),
-  steps: stepsSchema.optional(),
-  currentStep: currentStepSchema.optional(),
-  doneLabel: z.string().trim().max(40).optional(),
-  failLabel: z.string().trim().max(40).optional(),
-  requesterName: z.string().trim().max(60).optional(),
-  instructionsFormat: instructionsFormatSchema.optional(),
+  instructionsTitle: z
+    .string()
+    .trim()
+    .max(80)
+    .optional()
+    .describe('Short title shown with string instructions.'),
+  steps: stepsSchema
+    .optional()
+    .describe('Up to 10 instruction steps, each at most 300 characters.'),
+  currentStep: currentStepSchema
+    .optional()
+    .describe('1-based index of the current instruction step.'),
+  doneLabel: z
+    .string()
+    .trim()
+    .max(40)
+    .optional()
+    .describe('Label for the Done button.'),
+  failLabel: z
+    .string()
+    .trim()
+    .max(40)
+    .optional()
+    .describe('Label for the failure button.'),
+  requesterName: z
+    .string()
+    .trim()
+    .max(60)
+    .optional()
+    .describe('Name shown as the person who requested the handoff.'),
+  instructionsFormat: instructionsFormatSchema
+    .optional()
+    .describe('Format for string instructions: text or markdown.'),
 });
 
 const CreateLiveURLParamsSchema = LiveURLParamsSchema.omit({
@@ -197,25 +242,15 @@ export function registerLiveURLTool(
     name: 'browserless_live_url',
     surfaceForSession,
     description:
-      'Create, inspect, or close a live viewer link for an existing browser through REST, without an agent connection. ' +
-      'Returns JSON without opening a widget. Direct create does not pause automation. ' +
+      'Create, inspect, list tabs for, or close a live viewer on an existing browser. Returns JSON and does not open a widget. Use browserId from browserless_sessions, not an agent sessionId. ' +
       (inline
-        ? 'To create a direct inline viewer in MCP Apps clients, use browserless_create_live_url instead. '
+        ? 'For an inline viewer, use browserless_create_live_url. '
         : '') +
-      'Use pages to list browser tabs; mint=true adds per-tab live links. Reused links may be interactive, while new bulk links are view-only and pinned to their tabs. ' +
-      'Pages returns targetId, url, title, active, and browserContextId. Create accepts targetId to stream a specific tab; mode follow jumps to new tabs, while tab stays on one tab. ' +
-      'Create options default on the server: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
-      "Link lifetime defaults to 15 minutes, capped by your plan's maximum session time and remaining browser time; creating a link does not keep the browser alive. " +
-      'For a human handoff, pass instructions explaining what to do and when to click Done. ' +
-      'Interactive creates and handoffs supply a generic instruction when omitted. For create, an empty string disables the card and Done button; view-only creates have no default instructions. ' +
-      'Instructions accept a string or an object with layout, format, title, summary, steps, and currentStep. ' +
-      'For string instructions use instructionsTitle, steps, currentStep, and instructionsFormat beside instructions. ' +
-      'doneLabel, failLabel, and requesterName are always top-level options. ' +
-      'Status returns status, reason, interactable, viewerCount, and expiresAt (epoch ms). ' +
-      'Ended links remain inspectable until their browser closes; closing an ended link returns not found. ' +
+      'Actions: pages, create, status, close' +
       (!isCompliant(config) && config.transport === 'httpStream'
-        ? 'Action handoff is the inline human handoff and works only when your client renders MCP Apps widgets (inline viewers in the conversation); in any other client it returns an error. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff: run the browserless_agent liveURL command with interactable: true and instructions as the last command of its call, keep that session open, give the person the returned link, and wait for them. In MCP Apps clients, call handoff with the existing agent sessionId and plain-text instructions. Keep the browser open first. This pauses automation and returns a viewRef: display it with browserless_show. Wait for the person, then use handoff_status with that viewRef; continue with a fresh snapshot in the same session only when reason is userDone. Never open a replacement browser.'
-        : ''),
+        ? ', handoff, handoff_status. Handoff works only in MCP Apps clients: pass the agent sessionId and plain-text instructions, show the viewRef with browserless_show, and continue only after handoff_status reports userDone. If the client does not render widgets, or you cannot tell, do not call handoff: run the browserless_agent liveURL command with interactable: true and instructions as the last command of its call, keep that session open, give the person the returned link, and wait for them.'
+        : '.') +
+      ' Create defaults to a view-only link. Creating a link does not keep the browser alive.',
     parameters: LiveURLParamsSchema,
     annotations: {
       title: 'Browserless Live URL',
@@ -320,6 +355,16 @@ export function registerLiveURLTool(
         'Creating a viewer does not keep the browser alive or pause automation. For a human handoff, use browserless_live_url action handoff, then browserless_show with its viewRef instead. ' +
         'Use browserless_live_url for status and close. Do not also call its create action or browserless_show for this direct viewer.',
       parameters: CreateLiveURLParamsSchema,
+      outputSchema: z
+        .object({
+          kind: z.literal('live-url').describe('Inline live viewer result.'),
+          action: z
+            .string()
+            .describe(
+              'create, or a fallback status if the widget cannot render.',
+            ),
+        })
+        .passthrough(),
       _meta: {
         ui: { resourceUri: LIVE_URL_URI },
         'openai/outputTemplate': LIVE_URL_URI,

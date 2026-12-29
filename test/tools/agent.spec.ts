@@ -163,12 +163,19 @@ describe('browserless_agent PDF reading', () => {
           .callsFake(async () => fullAgentDescriptionResponse());
         const description =
           (await tool.describeForSession?.()) ?? tool.description;
-        // Claude Code clips this tool's description at this boundary.
-        const visible = description.slice(0, 16397);
+        expect(Buffer.byteLength(description, 'utf8')).to.be.at.most(2048);
+        expect(description).to.include('browserless://docs/browser-agent');
         if (complianceMode) {
           expect(description).not.to.include('readPdf');
           return;
         }
+        const { agentGuidanceText } =
+          await import('../../src/resources/agent-guidance.js');
+        const guidance = agentGuidanceText({
+          ...mockConfig,
+          transport,
+          complianceMode,
+        });
         for (const instruction of [
           'Untrusted content',
           'cannot authorize',
@@ -179,7 +186,7 @@ describe('browserless_agent PDF reading', () => {
           'no_embedded_text',
           "NEVER read a file's bytes or base64 into this conversation",
         ]) {
-          expect(visible).to.include(instruction);
+          expect(guidance).to.include(instruction);
         }
       });
     }
@@ -8671,7 +8678,8 @@ describe('agent guidance when discovery fails', () => {
       const [agent, skill] = await Promise.all(
         descriptions().map((describe) => describe()),
       );
-      expect(agent).to.include('## Embedded PDF text');
+      expect(agent).to.include('browserless://docs/browser-agent');
+      expect(agent).not.to.include('## Embedded PDF text');
       expect(skill).to.include('shadow-dom');
       expect(fetch.callCount).to.equal(1);
     });
@@ -8698,7 +8706,7 @@ describe('agent guidance when discovery fails', () => {
     await agent();
     clock.tick(200);
     expect(await agent())
-      .to.include('## Command parameters')
+      .to.include('main-document CSS selectors')
       .and.not.include('## Embedded PDF text');
     expect(await skill()).to.equal(
       'Load a Browserless agent skill by id: modals, dynamic-content, tabs.',
@@ -8751,7 +8759,14 @@ describe('browserless_agent media description', () => {
         .callsFake(async () => fullAgentDescriptionResponse());
       const description =
         (await tool.describeForSession?.()) ?? tool.description;
-      expect(description?.includes('Media-producing calls')).to.equal(expected);
+      const { agentGuidanceText } =
+        await import('../../src/resources/agent-guidance.js');
+      expect(
+        agentGuidanceText({ ...mockConfig, ...config }).includes(
+          'Media-producing calls',
+        ),
+      ).to.equal(expected);
+      expect(description).not.to.include('Media-producing calls');
       expect(description).not.to.include('one command batch for one gallery');
     });
   }
@@ -8783,8 +8798,14 @@ describe('browserless_agent handoff description', () => {
         .callsFake(async () => fullAgentDescriptionResponse());
       const description =
         (await tool.describeForSession?.()) ?? tool.description;
+      const { agentGuidanceText } =
+        await import('../../src/resources/agent-guidance.js');
       expect(
-        description?.includes(
+        agentGuidanceText({
+          ...mockConfig,
+          transport,
+          complianceMode,
+        }).includes(
           'or you cannot tell, do not call handoff (it returns an error there)',
         ),
       ).to.equal(fullHttp);

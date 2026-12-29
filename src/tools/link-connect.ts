@@ -7,6 +7,7 @@ import type {
   StripeLinkAction,
   StripeLinkConnectionResponse,
 } from '../@types/types.js';
+import { structuredResult } from '../lib/tool-output.js';
 
 export const StripeLinkConnectParamsSchema = z
   .object({
@@ -39,6 +40,16 @@ export function registerStripeLinkConnectTool(
         'to obtain that URL — the status instruction alone has no link. Never ' +
         'ask the user for raw card details.',
       parameters: StripeLinkConnectParamsSchema,
+      outputSchema: z.object({
+        status: z
+          .enum(['connected', 'not_connected'])
+          .describe('Whether Stripe Link is connected.'),
+        authorization_url: z
+          .string()
+          .optional()
+          .describe('Stripe authorization URL from the connect action.'),
+        instruction: z.string().describe('What the user should do next.'),
+      }),
       annotations: {
         title: 'Browserless Stripe Link Connection',
         readOnlyHint: false,
@@ -70,12 +81,16 @@ export function registerStripeLinkConnectTool(
         action: params.action,
         status: result.status,
       }),
-      format: (result) => [
-        {
-          type: 'text' as const,
-          text: JSON.stringify(result, null, 2),
-        },
-      ],
+      format: (result) =>
+        structuredResult(
+          [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+          result,
+        ),
     },
   );
 }
