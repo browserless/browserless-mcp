@@ -49,19 +49,26 @@ describe('browserless_screenshot tool', () => {
     await fileLinks.clear();
   });
 
-  function register(overrides: Partial<McpConfig> = {}) {
+  function register(
+    overrides: Partial<McpConfig> = {},
+    analytics?: AnalyticsHelper,
+  ) {
     const server = new FastMCP({ name: 'test', version: '1.0.0' });
     const addTool = sinon.spy(server, 'addTool');
-    registerSurface(server, {
-      ...getConfig(),
-      transport: 'httpStream',
-      browserlessToken: token,
-      browserlessApiUrl: 'https://api.example.com',
-      mcpBaseUrl: 'https://mcp.example',
-      complianceMode: false,
-      maxRetries: 0,
-      ...overrides,
-    });
+    registerSurface(
+      server,
+      {
+        ...getConfig(),
+        transport: 'httpStream',
+        browserlessToken: token,
+        browserlessApiUrl: 'https://api.example.com',
+        mcpBaseUrl: 'https://mcp.example',
+        complianceMode: false,
+        maxRetries: 0,
+        ...overrides,
+      },
+      analytics,
+    );
     const tool = addTool.args
       .map(([entry]) => entry)
       .find(({ name }) => name === 'browserless_screenshot');
@@ -283,17 +290,21 @@ describe('browserless_screenshot tool', () => {
   });
 
   it('returns an error when an oversized attachment also cannot be linked', async () => {
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
     respond(png(8001));
     await assert.rejects(
-      register({ mcpBaseUrl: 'http://example.com' }).call(),
+      register({ mcpBaseUrl: 'http://example.com' }, analytics).call(),
       /too large to attach.*no public address/,
     );
+    assert.equal(fire.lastCall.args[2].error_code, 'RESPONSE_TOO_LARGE');
     sinon.stub(fileLinks, 'put').resolves(undefined);
     respond(png(8001));
     await assert.rejects(
-      register().call(),
+      register({}, analytics).call(),
       /too large to attach.*couldn't store/,
     );
+    assert.equal(fire.lastCall.args[2].error_code, 'SERVER_ERROR');
     respond(png());
     const { content } = await register().call();
     assert.match(content[0].text!, /couldn't store the screenshot/);
@@ -329,6 +340,29 @@ describe('browserless_screenshot tool', () => {
       name: 'UserError',
       message: /Screenshot failed \(status 400\)/,
     });
+  });
+
+  it('reports bounded codes for HTTP, invalid image, and transfer failures', async () => {
+    const analytics = new AnalyticsHelper(false);
+    const fire = sinon.stub(analytics, 'fireToolRequest');
+    const { call } = register({}, analytics);
+    for (const [body, type, status, code] of [
+      ['body-sentinel', 'text/plain', 429, 'RATE_LIMITED'],
+      ['body-sentinel', 'image/png', 200, 'INVALID_RESPONSE'],
+      [
+        png(100, 50, 50 * 1024 * 1024 + 1),
+        'image/png',
+        200,
+        'RESPONSE_TOO_LARGE',
+      ],
+    ] as const) {
+      respond(body, type, status);
+      await assert.rejects(call(), UserError);
+      const props = fire.lastCall.args[2];
+      assert.equal(props.success, false);
+      assert.equal(props.error_code, code);
+      assert.ok(!JSON.stringify(props).includes('body-sentinel'));
+    }
   });
 
   it('stores nothing when the upstream fails with a server error', async () => {

@@ -32,6 +32,7 @@ const codeCategories: Partial<Record<string, FailureCategory>> = {
   SELECTOR_NOT_FOUND: 'SELECTOR_MISS',
   BROWSER_CRASHED: 'SESSION_LOST',
   NAVIGATION_TIMEOUT: 'TIMEOUT',
+  INVALID_RESPONSE: 'SERVER_ERROR',
 };
 
 const statusCategories: Partial<Record<number, FailureCategory>> = {

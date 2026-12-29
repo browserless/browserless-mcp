@@ -1,6 +1,6 @@
 import { FastMCP, UserError, type Content } from 'fastmcp';
 import { z } from 'zod';
-import type { McpConfig } from '../@types/types.js';
+import type { GenericApiResult, McpConfig } from '../@types/types.js';
 import type { AnalyticsHelper } from '../lib/analytics.js';
 import { assertHttpScheme, defineTool } from '../lib/define-tool.js';
 import {
@@ -99,7 +99,12 @@ export function registerScreenshotTool(
     },
     validateUrl: (params) => assertHttpScheme(params.url),
     connectorAttachments: true,
-    analyticsProps: (params) => ({ url: params.url }),
+    failureStatus: { origin: 'api' },
+    analyticsProps: (params, result: GenericApiResult) => ({
+      url: params.url,
+      ok: result.ok,
+      status_code: result.statusCode,
+    }),
     analyticsErrorProps: (params) => ({ url: params.url }),
     run: ({ client, params }) => client.screenshot(params),
     async format(result, params, context) {
@@ -108,16 +113,25 @@ export function registerScreenshotTool(
           `Screenshot failed (status ${result.statusCode}): ${result.data}`,
         );
       const mimeType = params.fullPage ? 'image/jpeg' : 'image/png';
-      const imageError = `Screenshot failed: the server returned ${result.contentType}, not a readable image.`;
+      const imageError = () =>
+        Object.assign(
+          new UserError(
+            `Screenshot failed: the server returned ${result.contentType}, not a readable image.`,
+          ),
+          { code: 'INVALID_RESPONSE' },
+        );
       if (result.contentType.split(';', 1)[0].trim().toLowerCase() !== mimeType)
-        throw new UserError(imageError);
+        throw imageError();
       const body = Buffer.from(result.data, 'base64');
       if (body.length > FILE_TRANSFER_MAX_BYTES)
-        throw new UserError(
-          `The screenshot is ${megabytes(body.length)} MB, over the 50 MB limit.`,
+        throw Object.assign(
+          new UserError(
+            `The screenshot is ${megabytes(body.length)} MB, over the 50 MB limit.`,
+          ),
+          { code: 'RESPONSE_TOO_LARGE' },
         );
       const size = imageSize(body, mimeType);
-      if (!size) throw new UserError(imageError);
+      if (!size) throw imageError();
       const filename =
         new URL(params.url).hostname.replace(/[^A-Za-z0-9._-]/g, '_') +
         (params.fullPage ? '.jpg' : '.png');
@@ -152,8 +166,11 @@ export function registerScreenshotTool(
           );
           pointer = ' Use the link above.';
         } else if (!attach) {
-          throw new UserError(
-            `The screenshot is too large to attach (${megabytes(body.length)} MB, ${dims}), and the server couldn't store it for a link right now. Try again later.`,
+          throw Object.assign(
+            new UserError(
+              `The screenshot is too large to attach (${megabytes(body.length)} MB, ${dims}), and the server couldn't store it for a link right now. Try again later.`,
+            ),
+            { code: 'SERVER_ERROR' },
           );
         } else {
           lines.push(
@@ -162,8 +179,11 @@ export function registerScreenshotTool(
         }
       }
       if (!attach && !pointer)
-        throw new UserError(
-          `The screenshot is too large to attach (${megabytes(body.length)} MB, ${dims}), and this server has no public address for file links. Set MCP_BASE_URL to the server's https address.`,
+        throw Object.assign(
+          new UserError(
+            `The screenshot is too large to attach (${megabytes(body.length)} MB, ${dims}), and this server has no public address for file links. Set MCP_BASE_URL to the server's https address.`,
+          ),
+          { code: 'RESPONSE_TOO_LARGE' },
         );
       if (!attach)
         lines.push(
