@@ -727,6 +727,14 @@ export interface ProfileSummary {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  stateUpdatedAt?: string | null;
+  domainAuth?: Array<{
+    domain: string;
+    lastSignIn?: {
+      outcome: 'authenticated' | 'login_required' | 'challenge';
+      observedAt: string;
+    } | null;
+  }>;
 }
 
 export type StripeLinkAction = 'status' | 'connect' | 'disconnect';
@@ -917,4 +925,6 @@ export interface ProfileAuthState {
   targetHosts: Map<string, string>;
   activeTargetId?: string | null;
   activeHost?: string;
+  /** The browser recommended saving the profile and no save has worked since. */
+  saveDue?: boolean;
 }

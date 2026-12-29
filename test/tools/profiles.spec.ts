@@ -82,6 +82,7 @@ describe('browserless_profiles tool', () => {
         'empty_result',
         profiles.length === 0,
       );
+      expect(fire.firstCall.args[2]).to.have.property('site_filter', false);
     });
   }
 
@@ -128,9 +129,12 @@ describe('browserless_profiles tool', () => {
       text: string;
     };
     expect(text.text).to.include('Saved Profiles (2)');
-    expect(text.text).to.include('github');
-    expect(text.text).to.include('vanta');
-    expect(text.text).to.include('never used');
+    expect(text.text).to.include(
+      '- github — sites not recorded — saved 2026-07-10, last used: 2026-07-14 (12 cookies, 3 origins)',
+    );
+    expect(text.text).to.include(
+      '- vanta — sites not recorded — saved 2026-07-11, last used: never used (0 cookies, 1 origins)',
+    );
   });
 
   it('passes limit/offset as query params', async () => {
@@ -144,6 +148,150 @@ describe('browserless_profiles tool', () => {
     const [url] = fetchStub.firstCall.args;
     expect(url).to.include('limit=5');
     expect(url).to.include('offset=10');
+  });
+
+  describe('sites', () => {
+    const profile = (
+      name: string,
+      domain?: string,
+      stateUpdatedAt?: string,
+    ) => ({
+      name,
+      cookieCount: 2,
+      originCount: 0,
+      updatedAt: '2026-12-29T00:00:00.000Z',
+      stateUpdatedAt,
+      domainAuth: domain
+        ? [
+            {
+              domain,
+              lastSignIn: {
+                outcome: 'login_required',
+                observedAt: '2026-12-21T00:00:00.000Z',
+              },
+            },
+          ]
+        : undefined,
+    });
+
+    for (const site of [
+      'shop.com',
+      'https://www.shop.com/login',
+      'WWW.shop.com',
+    ]) {
+      it(`matches whole domain labels and orders saved dates for ${site}`, async () => {
+        fetchStub.resolves(
+          jsonResponse([
+            profile('old', 'shop.com', '2026-12-01T00:00:00.000Z'),
+            profile('unrelated', 'myshop.com'),
+            profile('new', 'www.shop.com', '2026-12-22T00:00:00.000Z'),
+            profile('legacy'),
+          ]),
+        );
+        const execute = getToolExecute(
+          new FastMCP({ name: 'test', version: '0.1.0' }),
+        );
+        const result = await execute({ site }, mockContext);
+        const { text } = (result as { content: [{ text: string }] }).content[0];
+        expect(fetchStub.firstCall.args[0]).to.include('limit=1000');
+        expect(text).to.include(
+          'www.shop.com (last seen signed out 2026-12-21)',
+        );
+        expect(text).to.include('saved 2026-12-22');
+        expect(text).to.match(/- new[^\n]+\n- old/);
+        expect(text).to.include('legacy');
+        expect(text).not.to.match(/unrelated|expired|expiring|valid/);
+      });
+    }
+
+    it('caps the site list, ranks the requested site and results first, and hides child domains', async () => {
+      const observedAt = '2026-12-21T00:00:00.000Z';
+      fetchStub.resolves(
+        jsonResponse([
+          {
+            ...profile('multi'),
+            domainAuth: [
+              ...Array.from({ length: 6 }, (_, i) => ({
+                domain: `other${i}.com`,
+              })),
+              {
+                domain: 'verify.com',
+                lastSignIn: { outcome: 'challenge', observedAt },
+              },
+              {
+                domain: 'account.com',
+                lastSignIn: { outcome: 'authenticated', observedAt },
+              },
+              { domain: 'www.shop.com' },
+              { domain: 'shop.com' },
+            ],
+          },
+        ]),
+      );
+      const execute = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+      );
+      const result = await execute({ site: 'shop.com' }, mockContext);
+      const { text } = (result as { content: [{ text: string }] }).content[0];
+      expect(text).to.include(
+        '- multi — shop.com, verify.com (last seen blocked by a check 2026-12-21), account.com (last seen signed in 2026-12-21), other0.com, other1.com, +4 more sites —',
+      );
+      expect(text).not.to.include('www.shop.com');
+    });
+
+    it('paginates after filtering and sorting by saved date', async () => {
+      fetchStub.resolves(
+        jsonResponse([
+          profile('old', 'shop.com', '2026-12-01T00:00:00.000Z'),
+          profile('middle', 'shop.com', '2026-12-22T00:00:00.000Z'),
+          profile('newest', 'shop.com'),
+        ]),
+      );
+      const execute = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+      );
+      const result = await execute(
+        { site: 'shop.com', offset: 1, limit: 1 },
+        mockContext,
+      );
+      const { text } = (result as { content: [{ text: string }] }).content[0];
+      const { searchParams } = new URL(fetchStub.firstCall.args[0]);
+      expect(searchParams.get('limit')).to.equal('1000');
+      expect(searchParams.has('offset')).to.equal(false);
+      expect(text)
+        .to.include('- middle —')
+        .and.not.to.match(/- (old|newest) —/);
+    });
+
+    for (const site of ['shop.com', 'not a URL']) {
+      it(`keeps unknown coverage distinct from having no profiles for ${site}`, async () => {
+        fetchStub.resolves(
+          jsonResponse([
+            profile('other', 'other.com'),
+            ...Array.from({ length: 21 }, (_, i) => profile(`legacy-${i}`)),
+          ]),
+        );
+        const server = new FastMCP({ name: 'test', version: '0.1.0' });
+        const spy = sinon.spy(server, 'addTool');
+        const analytics = new AnalyticsHelper(false);
+        const fire = sinon.stub(analytics, 'fireToolRequest');
+        registerProfilesTool(server, mockConfig, analytics);
+        const result = await spy.firstCall.args[0].execute(
+          { site },
+          mockContext,
+        );
+        const { text } = (result as { content: [{ text: string }] }).content[0];
+        expect(text)
+          .to.include('No saved profile lists the requested site')
+          .and.include('keeps its login only in page storage')
+          .and.include('Call again without `site`')
+          .and.include('legacy-19, +1 more')
+          .and.not.to.match(/No saved profiles for this token|legacy-20/);
+        const props = fire.firstCall.args[2];
+        expect(props).to.have.property('site_filter', true);
+        expect(JSON.stringify(props)).not.to.include(site);
+      });
+    }
   });
 
   it('reports an empty list clearly', async () => {

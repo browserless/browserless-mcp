@@ -30,6 +30,7 @@ import {
   nextProfileAuthState,
   reportedProfileHost,
   savedLoginNotice,
+  savedLoginSaveNotice,
   SAVED_LOGIN_REMINDER,
   SKILL_OUTCOME_NOT_RECORDED as skillNotRecorded,
 } from '../../src/tools/agent.js';
@@ -7241,6 +7242,34 @@ describe('nextProfileAuthState', () => {
   const pending = (s: ReturnType<typeof nextProfileAuthState>) =>
     s?.pendingHosts.values().next().value;
 
+  describe('save-back state', () => {
+    const observed = (outcome: string, saveRecommended?: true) => ({
+      ...report('shop.example.com', { outcome }),
+      result: { recorded: true, saveRecommended },
+    });
+    const recommended = observed('authenticated', true);
+    const save = (ok: boolean) => ({ method: 'saveProfile', result: { ok } });
+    for (const [name, commands, saveDue] of [
+      ['nothing reported', [], undefined],
+      ['recommended', [recommended], true],
+      ['old server', [observed('authenticated')], false],
+      ['signed out', [recommended, observed('login_required')], false],
+      ['unknown result', [recommended, observed('unknown')], true],
+      ['successful save', [recommended, save(true)], false],
+      ['failed save', [recommended, save(false)], true],
+      ['recommended again', [recommended, save(true), recommended], true],
+    ] as const) {
+      it(`tracks whether to save after ${name}`, () => {
+        const navigated = nextProfileAuthState(undefined, true, [
+          goto('https://shop.example.com'),
+        ]);
+        const state = nextProfileAuthState(navigated, true, [...commands]);
+        expect(state).to.exist;
+        expect(state?.saveDue).to.equal(saveDue);
+      });
+    }
+  });
+
   it('arms on the first navigation to a site', () => {
     expect(
       pending(nextProfileAuthState(undefined, true, [goto('https://a.com/x')])),
@@ -7884,6 +7913,15 @@ describe('savedLoginNotice', () => {
   });
 });
 
+describe('savedLoginSaveNotice', () => {
+  it('encodes the exact profile name as a valid JSON argument', () => {
+    const profile = 'shop "work" \\ account';
+    expect(savedLoginSaveNotice(profile)).to.include(
+      '`{ "method": "saveProfile", "params": { "name": "shop \\"work\\" \\\\ account", "overwrite": true } }`',
+    );
+  });
+});
+
 describe('saved-login notices through browserless_agent', () => {
   afterEach(() => sinon.restore());
   beforeEach(async () => {
@@ -7905,6 +7943,7 @@ describe('saved-login notices through browserless_agent', () => {
     'challenge',
     'unknown',
     'authenticated',
+    'authenticated without recommendation',
     'after login',
     'rejected',
     'second report',
@@ -7933,7 +7972,11 @@ describe('saved-login notices through browserless_agent', () => {
           return { url: 'https://api.example.net/data', status: 200 };
         // The retry must preserve the earlier acceptance even if replay declines it.
         if (method === 'reportProfileAuthentication')
-          return { recorded: scenario !== 'rejected' && clicks === 0 };
+          return {
+            recorded: scenario !== 'rejected' && clicks === 0,
+            ...(scenario === 'authenticated' ? { saveRecommended: true } : {}),
+          };
+        if (method === 'saveProfile') return { ok: true };
         if (method === 'evaluate' && scenario === 'error') {
           return new AgentErrorFrame({
             code: 'INVALID_PARAMS',
@@ -7960,17 +8003,19 @@ describe('saved-login notices through browserless_agent', () => {
             mockContext,
           ),
         );
-        const sessionId = opened.match(/sessionId:\s*(\S+)/)![1];
+        const sessionId = opened.match(/sessionId:\s*(\S+)/)?.[1];
+        expect(sessionId).to.be.a('string').and.not.empty;
+        expect(opened).not.to.include('Saved login works. Keep it fresh:');
         const run = async (...commands: unknown[]) =>
           text(await execute({ sessionId, commands }, mockContext));
         if (scenario === 'cross-host network wait') {
           await run({ method: 'waitForResponse', params: {} });
         }
-        const outcome = ['challenge', 'unknown', 'authenticated'].includes(
-          scenario,
-        )
-          ? scenario
-          : 'login_required';
+        const outcome = scenario.startsWith('authenticated')
+          ? 'authenticated'
+          : ['challenge', 'unknown'].includes(scenario)
+            ? scenario
+            : 'login_required';
         const evaluate = {
           method: 'evaluate',
           params: { content: 'document.title' },
@@ -7994,8 +8039,27 @@ describe('saved-login notices through browserless_agent', () => {
                 report(outcome, scenario === 'after login'),
                 last,
               );
-        const notices = /Saved login (expired|blocked|not confirmed):/g;
-        if (['authenticated', 'after login', 'rejected'].includes(scenario)) {
+        const notices = /Saved login (did not work|blocked|not confirmed):/g;
+        const saveMarker = 'Saved login works. Keep it fresh:';
+        if (scenario === 'authenticated') {
+          expect(first).to.include(saveMarker);
+          expect(first).to.include(
+            '`{ "method": "saveProfile", "params": { "name": "shop-login", "overwrite": true } }`',
+          );
+          const saved = await run({
+            method: 'saveProfile',
+            params: { name: 'shop-login', overwrite: true },
+          });
+          expect(saved).not.to.include(saveMarker);
+        } else {
+          expect(first)
+            .not.to.include(saveMarker)
+            .and.not.to.include('"method": "saveProfile"');
+        }
+        if (
+          outcome === 'authenticated' ||
+          ['after login', 'rejected'].includes(scenario)
+        ) {
           expect(first).not.to.match(notices);
           return;
         }
@@ -8004,13 +8068,17 @@ describe('saved-login notices through browserless_agent', () => {
             ? 'blocked'
             : outcome === 'unknown'
               ? 'not confirmed'
-              : 'expired';
+              : 'did not work';
         expect(first.match(notices)).to.deep.equal([`Saved login ${marker}:`]);
         expect(first)
           .to.include('shop.example.com')
           .and.include('"shop-login"');
-        if (marker === 'expired') {
-          expect(first).to.include('the first page was signed out');
+        if (marker === 'did not work') {
+          expect(first)
+            .to.include('the first page was signed out')
+            .and.include(
+              'call browserless_profiles with `site` once and try one other profile that fits the same account',
+            );
         }
         if (scenario === 'cross-host network wait') {
           expect(first).not.to.include('api.example.net');
@@ -8021,6 +8089,7 @@ describe('saved-login notices through browserless_agent', () => {
               'If the user expected signed-in access for this task and',
             )
             .and.include('Log in or Sign in link')
+            .and.include('may not work any more')
             .and.include('Otherwise continue the task');
         else
           expect(first)
@@ -8038,7 +8107,9 @@ describe('saved-login notices through browserless_agent', () => {
         if (scenario === 'second site') {
           target = 'T2';
           const second = await run({ method: 'snapshot' }, report(), evaluate);
-          expect(second.match(notices)).to.deep.equal(['Saved login expired:']);
+          expect(second.match(notices)).to.deep.equal([
+            'Saved login did not work:',
+          ]);
           expect(second).to.include(
             'If the user expects this profile to be signed in to other.example.com',
           );

@@ -76,6 +76,32 @@ describe('skills/registry', () => {
     expect(renderSkill('auth-profile', false)).to.include('profile-import');
   });
 
+  it('guides site-based profile reuse without assuming login expiry', () => {
+    const reuse = renderSkill('auth-profile', false).split(
+      '## Recipe — creating',
+    )[0];
+    expect(reuse)
+      .to.include('`site`')
+      .and.include('last seen signed in')
+      .and.include('newest saved')
+      .and.include('The dates are hints')
+      .and.include('Save the login back')
+      .and.not.to.match(/expir/i);
+    expect(SERVER_INSTRUCTIONS).to.include(
+      'browserless_profiles with `site` first',
+    );
+  });
+
+  it('passes save advice on after autonomous login and confirms imported profile names', () => {
+    expect(renderSkill('autonomous-login', false)).to.include(
+      'Saved login works',
+    );
+    expect(renderSkill('profile-import', false))
+      .to.include('browserless_profiles` with `site`')
+      .and.include('confirm the exact saved profile name')
+      .and.not.to.include('not host or origin metadata');
+  });
+
   it('keeps credentials out of profile recipes and installation examples', () => {
     const texts = [
       SERVER_INSTRUCTIONS,

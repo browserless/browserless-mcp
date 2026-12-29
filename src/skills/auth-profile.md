@@ -7,11 +7,9 @@ already signed in.
 
 ## Recipe — reusing an existing profile
 
-Before creating a new profile, call `browserless_profiles` to list the profiles
-already saved for this token. If one matches the site you need, reuse it by
-passing its `name` as `profile` to the tool you're running — no new login
-needed. Only fall through to the creation recipe below when no suitable profile
-exists.
+Call `browserless_profiles` with `site` before creating a profile. If several fit, match the account in the name first. Ask the user if the names do not settle it and the choice matters. Then prefer a profile last seen signed in, then the newest saved.
+
+The dates are hints. Sites that keep their login only in page storage are not listed, so check without `site` before creating a profile. Opening a profile is the only way to check whether it still signs in: pass its name as `profile`. If your pick opens signed out, try one other profile for the same account before asking for a new login.
 
 Set `keepSessionAlive: true` on the initial existing-profile call so the browser
 stays open for the required next-batch saved-login report.
@@ -32,6 +30,8 @@ otherwise `unknown`. If the saved login turns out to be dead and you log in
 again, load `autonomous-login` and let it report with `newLoginActivity: true`.
 Pass `sessionId` on every follow-up call, including reports and `close`;
 the session handle retains the profile, so repeating `profile` is optional.
+
+**Save the login back.** When a result says "Saved login works", send the given `saveProfile` command with the same name before `close`, without asking again. Do this even if the saved login worked from the start. Skip it if the user asked you not to change the profile or the browser is now signed in to a different account. Without that message, do not save over the profile unless the user asks.
 
 ## Recipe — creating a profile
 
@@ -67,8 +67,9 @@ the session handle retains the profile, so repeating `profile` is optional.
    ```
    Pass the same `name` you opened the session with. If a profile with that
    name already exists in your account, `saveProfile` refuses to replace it
-   by default (`ok: false`) and leaves the saved login unchanged. Use a
-   different name to keep a separate profile. To replace the saved login,
+   by default (`ok: false`) and leaves the saved login unchanged. Saving over a
+   profile from a session that did not open it replaces the whole profile.
+   Use a different name for a different account. To replace the saved login,
    first confirm that this session is signed in to the intended site and
    account and that replacement is intended. **Replacement cannot be undone.**
    Only then retry in the same session with:
