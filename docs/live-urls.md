@@ -73,7 +73,9 @@ cross-field constraints; deployments must support rich REST instructions.
 Open-source Browserless has live URLs when it runs with `ENABLE_LIVE_URL=true`.
 The server then lists `browserless_live_url` with a smaller set of options and
 adds the `liveURL` method to `browserless_agent`. Without the setting, both are
-absent.
+absent. Older Browserless versions ignore the setting. If the tool is missing,
+check that `GET /chromium/agent/capabilities` reports `rest-live-viewer` as
+available, and update Browserless if it does not.
 
 | Option         | `browserless_live_url` default      | `liveURL` default                   |
 | -------------- | ----------------------------------- | ----------------------------------- |

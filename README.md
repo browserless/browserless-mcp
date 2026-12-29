@@ -273,7 +273,7 @@ On open source, the server reads `GET /chromium/agent/capabilities`, sees that C
 
 - It lists only the tools open source can serve: `browserless_agent`, `browserless_skill`, `browserless_function`, `browserless_pdf`, `browserless_performance`, `browserless_performance_result`, `browserless_show` and `browserless_view_data`.
 - `browserless_agent` offers 32 basic methods, with a shorter description that ends in a `## Command parameters` list. Other methods, such as `solve`, return `UNKNOWN_METHOD`.
-- When Browserless runs with `ENABLE_LIVE_URL=true`, it also lists `browserless_live_url` and the `liveURL` agent method, so your AI client can hand a step to a person. Without that setting both are absent. See [live URLs with open-source Browserless](docs/live-urls.md#open-source-browserless).
+- When Browserless runs with `ENABLE_LIVE_URL=true`, it also lists `browserless_live_url` and the `liveURL` agent method, so your AI client can hand a step to a person. Without that setting, or on an older Browserless version, both are absent. See [live URLs with open-source Browserless](docs/live-urls.md#open-source-browserless).
 - `browserless_skill` offers `modals`, `dynamic-content` and `tabs`.
 - Options such as `proxy`, `profile`, `record`, `os`, `emulationOs` and `humanlike: true` are refused before a browser starts.
 - The account tools (`browserless_account`, `_usage`, `_sessions` and `_logs`) are hidden, because they call the account API at `BROWSERLESS_API_SERVER`, which doesn't know a self-hosted token.
