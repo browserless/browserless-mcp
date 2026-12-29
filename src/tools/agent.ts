@@ -106,6 +106,7 @@ import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
   CONTENT_TRUST_RULE,
+  HOSTED_AGENT_SYSTEM_PROMPT,
   SELF_CHECK_DIRECTIVE,
   SKILL_TOOL_DESCRIPTION,
   fileTransferModeNote,
@@ -1297,8 +1298,7 @@ export function registerAgentTools(
     },
   });
 
-  const fullDescription =
-    AGENT_SYSTEM_PROMPT +
+  const fullDescriptionSuffix =
     fileTransferModeNote(config.transport, config.mcpBaseUrl) +
     SELF_CHECK_DIRECTIVE +
     sessionContinuityNote(config.transport) +
@@ -1335,6 +1335,10 @@ export function registerAgentTools(
         const token = session?.token ?? config.browserlessToken;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
         const { manifest, basic } = await discover(apiUrl, token);
+        const fullDescription =
+          (isHostedAutologin(session?.source, session?.attachSessionId)
+            ? HOSTED_AGENT_SYSTEM_PROMPT
+            : AGENT_SYSTEM_PROMPT) + fullDescriptionSuffix;
         if (!manifest) return fullDescription;
         const available = (name: string) =>
           manifest.capabilities[name]?.available === true;

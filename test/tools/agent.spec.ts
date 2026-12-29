@@ -680,6 +680,41 @@ describe('browserless_skill tool', () => {
     });
   }
 
+  for (const manifest of [true, false]) {
+    it(`aligns the hosted tool description and guide with manifest=${manifest}`, async () => {
+      sinon
+        .stub(globalThis, 'fetch')
+        .callsFake(async () =>
+          manifest
+            ? fullAgentDescriptionResponse()
+            : new Response(null, { status: 404 }),
+        );
+      const tools = addToolSpy.getCalls().map(({ args }) => args[0]);
+      const session = {
+        token: mockConfig.browserlessToken!,
+        apiUrl: mockConfig.browserlessApiUrl,
+        source: 'autologin',
+        attachSessionId: 'browser',
+      };
+      const agent = tools.find((tool) => tool.name === 'browserless_agent');
+      const skill = tools.find((tool) => tool.name === 'browserless_skill');
+      const description = await agent.describeForSession(session);
+      const result = await skill.execute(
+        { id: 'autonomous-login' },
+        { ...mockContext, session },
+      );
+
+      for (const text of [description, result.content[0].text]) {
+        expect(text).to.include('the server checks');
+        expect(text).to.include('do not go through the tabs first');
+        expect(text).to.include(
+          'If your task gives no steps for `clearSecrets`, do not send it',
+        );
+      }
+      expect(description).not.to.include('gone from all tabs');
+    });
+  }
+
   it('advertises and loads profile import on the full surface', async () => {
     const tool = addToolSpy
       .getCalls()
