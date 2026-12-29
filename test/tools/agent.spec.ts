@@ -7943,6 +7943,7 @@ describe('saved-login notices through browserless_agent', () => {
     'challenge',
     'unknown',
     'authenticated',
+    'authenticated on an attached browser',
     'authenticated without recommendation',
     'after login',
     'rejected',
@@ -7974,7 +7975,10 @@ describe('saved-login notices through browserless_agent', () => {
         if (method === 'reportProfileAuthentication')
           return {
             recorded: scenario !== 'rejected' && clicks === 0,
-            ...(scenario === 'authenticated' ? { saveRecommended: true } : {}),
+            ...(scenario === 'authenticated' ||
+            scenario === 'authenticated on an attached browser'
+              ? { saveRecommended: true }
+              : {}),
           };
         if (method === 'saveProfile') return { ok: true };
         if (method === 'evaluate' && scenario === 'error') {
@@ -7993,6 +7997,13 @@ describe('saved-login notices through browserless_agent', () => {
       });
       try {
         const execute = getAgentExecute(srv.url);
+        const context =
+          scenario === 'authenticated on an attached browser'
+            ? {
+                ...mockContext,
+                session: { attachSessionId: 'existing-browser' },
+              }
+            : mockContext;
         const opened = text(
           await execute(
             {
@@ -8000,14 +8011,14 @@ describe('saved-login notices through browserless_agent', () => {
               keepSessionAlive: true,
               commands: [{ method: 'snapshot' }],
             },
-            mockContext,
+            context,
           ),
         );
         const sessionId = opened.match(/sessionId:\s*(\S+)/)?.[1];
         expect(sessionId).to.be.a('string').and.not.empty;
         expect(opened).not.to.include('Saved login works. Keep it fresh:');
         const run = async (...commands: unknown[]) =>
-          text(await execute({ sessionId, commands }, mockContext));
+          text(await execute({ sessionId, commands }, context));
         if (scenario === 'cross-host network wait') {
           await run({ method: 'waitForResponse', params: {} });
         }

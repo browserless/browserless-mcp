@@ -239,6 +239,32 @@ describe('browserless_profiles tool', () => {
       expect(text).not.to.include('www.shop.com');
     });
 
+    it('displays a sign-in result recorded only on a child domain', async () => {
+      fetchStub.resolves(
+        jsonResponse([
+          {
+            ...profile('shop-login'),
+            domainAuth: [
+              { domain: 'shop.com' },
+              {
+                domain: 'www.shop.com',
+                lastSignIn: {
+                  outcome: 'authenticated',
+                  observedAt: '2026-12-21T00:00:00.000Z',
+                },
+              },
+            ],
+          },
+        ]),
+      );
+      const execute = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+      );
+      const result = await execute({ site: 'www.shop.com' }, mockContext);
+      const { text } = (result as { content: [{ text: string }] }).content[0];
+      expect(text).to.include('last seen signed in 2026-12-21');
+    });
+
     it('paginates after filtering and sorting by saved date', async () => {
       fetchStub.resolves(
         jsonResponse([
@@ -261,6 +287,21 @@ describe('browserless_profiles tool', () => {
       expect(text)
         .to.include('- middle —')
         .and.not.to.match(/- (old|newest) —/);
+    });
+
+    it('reports an exhausted page separately from a site with no matches', async () => {
+      fetchStub.resolves(jsonResponse([profile('shop-login', 'shop.com')]));
+      const execute = getToolExecute(
+        new FastMCP({ name: 'test', version: '0.1.0' }),
+      );
+      const result = await execute(
+        { site: 'shop.com', offset: 1 },
+        mockContext,
+      );
+      const { text } = (result as { content: [{ text: string }] }).content[0];
+      expect(text)
+        .to.include('No more matching profiles')
+        .and.not.to.include('No saved profile lists the requested site');
     });
 
     for (const site of ['shop.com', 'not a URL']) {

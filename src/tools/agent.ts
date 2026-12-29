@@ -3016,6 +3016,7 @@ export const runAgentCommands = async (
         ? SAVED_LOGIN_REMINDER
         : '',
       options.extras &&
+      !attachSessionId &&
       agentSession.profile &&
       agentSession.profileAuth?.saveDue &&
       keepAlive &&

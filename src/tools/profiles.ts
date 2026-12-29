@@ -55,6 +55,7 @@ export function registerProfilesTool(
     {
       profiles: ProfileSummary[];
       unrecorded: ProfileSummary[];
+      hasMatches: boolean;
       host?: string;
     }
   >(server, config, analytics, {
@@ -87,19 +88,20 @@ export function registerProfilesTool(
           // Unparseable site text has no matches.
         }
       }
-      const profiles = host
+      const matches = host
         ? all
             .filter((p) =>
               p.domainAuth?.some(({ domain }) => matchesSite(domain, host)),
             )
             .sort((a, b) => savedAt(b).localeCompare(savedAt(a)))
-            .slice(offset, offset + limit)
         : site
           ? []
           : all;
+      const profiles = site ? matches.slice(offset, offset + limit) : matches;
       log.debug(`Listed ${profiles.length} profile(s)`);
       return {
         profiles,
+        hasMatches: matches.length > 0,
         host,
         unrecorded: site ? all.filter((p) => !p.domainAuth?.length) : [],
       };
@@ -109,7 +111,7 @@ export function registerProfilesTool(
       empty_result: profiles.length === 0,
       site_filter: Boolean(params.site),
     }),
-    format: ({ profiles, host, unrecorded }, { site }) => {
+    format: ({ profiles, hasMatches, host, unrecorded }, { site }) => {
       if (!site && profiles.length === 0) {
         return [
           {
@@ -122,11 +124,18 @@ export function registerProfilesTool(
         .map((p) => {
           const domains = p.domainAuth ?? [];
           const rank = ({ domain, lastSignIn }: (typeof domains)[number]) =>
-            host && matchesSite(domain, host) ? 0 : lastSignIn ? 1 : 2;
+            (host && matchesSite(domain, host) ? 0 : 2) + Number(!lastSignIn);
           const sites = domains
             .filter(
-              ({ domain }) =>
-                !domains.some((p) => domain.endsWith(`.${p.domain}`)),
+              ({ domain, lastSignIn }) =>
+                !domains.some(
+                  (parent) =>
+                    domain.endsWith(`.${parent.domain}`) &&
+                    (!lastSignIn ||
+                      (parent.lastSignIn?.outcome === lastSignIn.outcome &&
+                        parent.lastSignIn.observedAt ===
+                          lastSignIn.observedAt)),
+                ),
             )
             .sort((a, b) => rank(a) - rank(b));
           const shown = sites
@@ -148,7 +157,9 @@ export function registerProfilesTool(
           text: [
             list
               ? `## Saved Profiles (${profiles.length})\n\n${list}`
-              : 'No saved profile lists the requested site. A site that keeps its login only in page storage is never listed. Call again without `site` before creating a new profile.',
+              : hasMatches
+                ? 'No more matching profiles for the requested site.'
+                : 'No saved profile lists the requested site. A site that keeps its login only in page storage is never listed. Call again without `site` before creating a new profile.',
             maybe.length
               ? `Profiles without recorded sites may also hold it: ${maybe.join(', ')}.`
               : '',
