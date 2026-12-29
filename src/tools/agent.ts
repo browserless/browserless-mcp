@@ -2027,6 +2027,14 @@ export const runAgentCommands = async (
   }
 
   let lastSession: ActiveSession | undefined;
+  const saveNotice = (session: ActiveSession): string =>
+    options.extras &&
+    keepAlive &&
+    !session.creationSessionId &&
+    session.profile &&
+    session.profileAuth?.saveDue
+      ? savedLoginSaveNotice(session.profile)
+      : '';
   // A retry keeps downloads from the browser it replaced, so every one counts.
   const runSessions: ActiveSession[] = [];
   const link = () =>
@@ -3015,14 +3023,7 @@ export const runAgentCommands = async (
       !closedDuringBatch
         ? SAVED_LOGIN_REMINDER
         : '',
-      options.extras &&
-      !agentSession.creationSessionId &&
-      agentSession.profile &&
-      agentSession.profileAuth?.saveDue &&
-      keepAlive &&
-      !closedDuringBatch
-        ? savedLoginSaveNotice(agentSession.profile)
-        : '',
+      !closedDuringBatch ? saveNotice(agentSession) : '',
       siteNotice,
       repeatWarning,
       deferredCommands.length
@@ -3347,13 +3348,17 @@ export const runAgentCommands = async (
     if (err instanceof Error && savedLoginNotices.size) {
       err.message += `\n\n${[...savedLoginNotices.values()].join('\n\n')}`;
     }
-    if (
-      options.extras &&
-      err instanceof Error &&
-      lastSession?.profileAuth?.pendingHosts.size &&
-      keepAlive
-    ) {
-      // Only the exact browser that survived can accept a follow-up report.
+    const followUpNotices =
+      lastSession && options.extras && keepAlive
+        ? [
+            lastSession.profileAuth?.pendingHosts.size
+              ? SAVED_LOGIN_REMINDER
+              : '',
+            saveNotice(lastSession),
+          ].filter(Boolean)
+        : [];
+    if (err instanceof Error && lastSession && followUpNotices.length) {
+      // Only the exact browser that survived can accept a follow-up command.
       try {
         if (
           getActiveSessionByHandle(
@@ -3363,13 +3368,13 @@ export const runAgentCommands = async (
             userId,
           ) === lastSession
         ) {
-          err.message += `\n\n${SAVED_LOGIN_REMINDER}`;
+          err.message += `\n\n${followUpNotices.join('\n\n')}`;
           if (!err.message.includes(`sessionId: ${lastSession.handle}`)) {
             err.message += `\n\n${sessionLine(lastSession, compliant)}`;
           }
         }
       } catch {
-        // No surviving browser to report against.
+        // No surviving browser for the follow-up commands.
       }
     }
     if (

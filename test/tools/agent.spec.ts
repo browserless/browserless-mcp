@@ -7937,6 +7937,77 @@ describe('saved-login notices through browserless_agent', () => {
     params: { outcome, newLoginActivity, checkpointId: 'first-page' },
   });
 
+  for (const survives of [true, false]) {
+    it(`offers save after a failed command only if the recommending browser survives (${survives})`, async () => {
+      let sessionId: string;
+      const srv = await makeRespondingServer((method) => {
+        if (method === 'snapshot')
+          return {
+            url: 'https://shop.example.com/',
+            title: 'Shop',
+            elements: [],
+            time: 0,
+            activeTargetId: 'T1',
+          };
+        if (method === 'reportProfileAuthentication')
+          return { recorded: true, saveRecommended: true };
+        if (method === 'evaluate') {
+          if (!survives)
+            getActiveSessionByHandle(
+              sessionId,
+              srv.url,
+              'test-token',
+            ).ws.terminate();
+          return new AgentErrorFrame({
+            code: 'INVALID_PARAMS',
+            message: 'evaluation failed',
+          });
+        }
+        return {};
+      });
+      try {
+        const execute = getAgentExecute(srv.url);
+        const opened = text(
+          await execute(
+            {
+              profile: 'shop-login',
+              keepSessionAlive: true,
+              commands: [{ method: 'snapshot' }],
+            },
+            mockContext,
+          ),
+        );
+        sessionId = opened.match(/sessionId:\s*(\S+)/)![1];
+        const message = await Promise.resolve(
+          execute(
+            {
+              sessionId,
+              commands: [
+                report('authenticated'),
+                { method: 'evaluate', params: { content: 'document.title' } },
+              ],
+            },
+            mockContext,
+          ),
+        ).then(
+          () => {
+            throw new Error('expected the batch to fail');
+          },
+          (error: Error) => error.message,
+        );
+        expect(message.includes('"method": "saveProfile"')).to.equal(survives);
+        if (survives) {
+          expect(message)
+            .to.include(`sessionId: ${sessionId}`)
+            .and.include('evaluation failed');
+          await execute({ sessionId, method: 'close' }, mockContext);
+        }
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+
   for (const scenario of [
     'evaluate',
     'close',
