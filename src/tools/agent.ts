@@ -2860,6 +2860,12 @@ export const runAgentCommands = async (
     // Nothing user-facing ran (only close and/or outcome reports), so
     // there is no page result to format.
     if (reportable.length === 0) {
+      const reminder =
+        !closedDuringBatch &&
+        agentSession.ws.readyState === agentSession.ws.OPEN &&
+        commands.some((cmd) => cmd.method === 'reportOutcome')
+          ? saveNotice(agentSession)
+          : '';
       return [
         {
           type: 'text' as const,
@@ -2867,7 +2873,7 @@ export const runAgentCommands = async (
             ? 'Browser session closed.'
             : !keepAlive && !createProfile && !attachSessionId
               ? oneShotClosedNotice(agentSession.handle, verdict !== undefined)
-              : 'Done.',
+              : ['Done.', reminder].filter(Boolean).join('\n\n'),
         },
       ];
     }

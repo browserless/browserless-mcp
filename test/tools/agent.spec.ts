@@ -7937,6 +7937,65 @@ describe('saved-login notices through browserless_agent', () => {
     params: { outcome, newLoginActivity, checkpointId: 'first-page' },
   });
 
+  it('drops pending save advice when a reconnect replaces the browser', async () => {
+    const peer = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await once(peer, 'listening');
+    const address = peer.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Missing port');
+    let connections = 0;
+    peer.on('connection', (ws) => {
+      connections++;
+      ws.on('message', (data) => {
+        const { id, method } = JSON.parse(data.toString());
+        const result =
+          method === 'snapshot'
+            ? {
+                url: 'https://shop.example.com/',
+                elements: [],
+                activeTargetId: 'T1',
+              }
+            : method === 'reportProfileAuthentication'
+              ? { recorded: true, saveRecommended: true }
+              : { downloads: [] };
+        ws.send(JSON.stringify({ id, result }));
+        // Close with the reply, before the automatic download poll.
+        if (method === 'evaluate' && connections === 1) ws.close();
+      });
+    });
+    try {
+      const execute = getAgentExecute(`http://127.0.0.1:${address.port}`);
+      const opened = text(
+        await execute(
+          {
+            profile: 'shop-login',
+            keepSessionAlive: true,
+            commands: [{ method: 'snapshot' }, report('authenticated')],
+          },
+          mockContext,
+        ),
+      );
+      expect(opened).to.include('"method": "saveProfile"');
+      const sessionId = opened.match(/sessionId:\s*(\S+)/)![1];
+      const reconnected = text(
+        await execute(
+          {
+            sessionId,
+            commands: [
+              { method: 'evaluate', params: { content: 'document.title' } },
+            ],
+          },
+          mockContext,
+        ),
+      );
+      expect(connections).to.equal(2);
+      expect(reconnected).not.to.include('"method": "saveProfile"');
+    } finally {
+      peer.clients.forEach((ws) => ws.terminate());
+      await new Promise<void>((resolve) => peer.close(() => resolve()));
+    }
+  });
+
   for (const survives of [true, false]) {
     it(`offers save after a failed command only if the recommending browser survives (${survives})`, async () => {
       let sessionId: string;
@@ -8138,11 +8197,17 @@ describe('saved-login notices through browserless_agent', () => {
           expect(first).to.include(
             '`{ "method": "saveProfile", "params": { "name": "shop-login", "overwrite": true } }`',
           );
+          const reportOutcome = {
+            method: 'reportOutcome',
+            params: { success: true },
+          };
+          expect(await run(reportOutcome)).to.include(saveMarker);
           const saved = await run({
             method: 'saveProfile',
             params: { name: 'shop-login', overwrite: true },
           });
           expect(saved).not.to.include(saveMarker);
+          expect(await run(reportOutcome)).not.to.include(saveMarker);
         } else {
           expect(first)
             .not.to.include(saveMarker)

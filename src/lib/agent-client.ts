@@ -1973,6 +1973,8 @@ export const send = async (
         session.ws = ws;
         session.msgId = 0;
         session.mediaPageUrl = undefined;
+        if (!session.creationSessionId && session.profileAuth)
+          session.profileAuth.saveDue = false;
         createdAt.set(session, Date.now());
 
         const key = [...sessions.entries()].find(([, s]) => s === session)?.[0];
