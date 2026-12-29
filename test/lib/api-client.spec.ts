@@ -1591,6 +1591,32 @@ describe('createApiClient', () => {
         headers: { 'Retry-After': '1' },
       });
 
+    it('does not cache a target-site throttle in a successful API response', async () => {
+      fetchStub.onFirstCall().resolves(
+        new Response(
+          JSON.stringify({
+            ...mockSuccessResponse,
+            ok: false,
+            statusCode: 429,
+          }),
+        ),
+      );
+      fetchStub
+        .onSecondCall()
+        .resolves(new Response(JSON.stringify(mockSuccessResponse)));
+      const client = createApiClient(mockConfig);
+      const request = { url: 'https://example.com/throttled' };
+      expect(await client.smartScrape(request)).to.include({
+        ok: false,
+        statusCode: 429,
+      });
+      expect(await client.smartScrape(request)).to.include({
+        ok: true,
+        cacheHit: false,
+      });
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
     it('retries a worker admission refusal within the export deadline', async () => {
       const clock = sinon.useFakeTimers({
         toFake: ['setTimeout', 'clearTimeout', 'Date'],

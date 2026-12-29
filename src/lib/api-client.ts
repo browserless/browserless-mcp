@@ -678,6 +678,7 @@ export function createApiClient(
       });
       if (
         !bypassCache &&
+        result.statusCode !== 429 &&
         !(formats.includes('json') && result.json == null) &&
         !(formats.includes('summary') && !result.summary)
       ) {
