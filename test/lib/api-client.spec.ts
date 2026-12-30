@@ -1584,9 +1584,194 @@ describe('createApiClient', () => {
   });
 
   describe('resilience and recovery', () => {
+    const requestId = 'a1a9c240-645d-415a-93fd-21c6e3111fac';
+    const workerRefusal = () =>
+      new Response(`Too many requests (requestId: ${requestId})`, {
+        status: 429,
+        headers: { 'Retry-After': '1' },
+      });
+
+    it('does not cache a target-site throttle in a successful API response', async () => {
+      fetchStub.onFirstCall().resolves(
+        new Response(
+          JSON.stringify({
+            ...mockSuccessResponse,
+            ok: false,
+            statusCode: 429,
+          }),
+        ),
+      );
+      fetchStub
+        .onSecondCall()
+        .resolves(new Response(JSON.stringify(mockSuccessResponse)));
+      const client = createApiClient(mockConfig);
+      const request = { url: 'https://example.com/throttled' };
+      expect(await client.smartScrape(request)).to.include({
+        ok: false,
+        statusCode: 429,
+      });
+      expect(await client.smartScrape(request)).to.include({
+        ok: true,
+        cacheHit: false,
+      });
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
+    it('retries a worker admission refusal within the export deadline', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      fetchStub.onFirstCall().callsFake(async () => workerRefusal());
+      fetchStub.onSecondCall().resolves(new Response('exported'));
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      const pending = client.exportPage({
+        url: 'https://example.com',
+        timeout: 5000,
+      });
+      const observed = pending.catch((error: unknown) => error);
+      await clock.tickAsync(999);
+      expect(fetchStub.callCount).to.equal(1);
+      await clock.tickAsync(1);
+      expect(await observed).to.deep.include({ ok: true, data: 'exported' });
+      expect(fetchStub.callCount).to.equal(2);
+      expect(
+        new URL(fetchStub.secondCall.args[0]).searchParams.get('timeout'),
+      ).to.equal('4000');
+    });
+
+    it('preserves worker status and correlation when the retry cannot fit', async () => {
+      fetchStub.callsFake(async () => workerRefusal());
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      const error: unknown = await client
+        .search({ query: 'test', timeout: 900 })
+        .catch((error: unknown) => error);
+      expect(error).to.include({
+        apiStatus: 429,
+        limit: 'shared_worker_queue',
+        requestId,
+        retryAfter: 1,
+      });
+      expect(fetchStub.callCount).to.equal(1);
+    });
+
+    it('does not retry rate limits whose body cannot be read', async () => {
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      for (const [status, limit] of [
+        [429, 'unknown'],
+        [439, 'plan_limit'],
+      ] as const) {
+        const res = new Response(null, {
+          status,
+          headers: { 'Retry-After': '2' },
+        });
+        sinon.stub(res, 'text').rejects(new TypeError('terminated'));
+        fetchStub.resetHistory();
+        fetchStub.resolves(res);
+        const error: unknown = await client
+          .search({ query: 'test', timeout: 3000 })
+          .catch((err: unknown) => err);
+        expect(error).to.include({ apiStatus: status, limit, retryAfter: 2 });
+        expect(fetchStub.callCount).to.equal(1);
+      }
+    });
+
+    it('bounds queued retries and releases capacity on cancellation', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      fetchStub.callsFake(async () => workerRefusal());
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      const controller = new AbortController();
+      const search = (signal?: AbortSignal) =>
+        client
+          .search({ query: 'test', timeout: 5000 }, signal)
+          .catch((error: unknown) => error);
+      const queued = Array.from({ length: 16 }, () =>
+        search(controller.signal),
+      );
+      await clock.tickAsync(0);
+      const overflow = await search();
+      expect(overflow).to.include({ limit: 'shared_worker_queue', requestId });
+      expect(fetchStub.callCount).to.equal(17);
+      controller.abort();
+      expect(await Promise.all(queued)).to.deep.equal(
+        Array(16).fill(controller.signal.reason),
+      );
+
+      const accepted = search();
+      await clock.tickAsync(1000);
+      expect(await accepted).to.include({
+        limit: 'shared_worker_queue',
+        requestId,
+      });
+      await clock.tickAsync(2000);
+      expect(fetchStub.callCount).to.equal(19); // One retry, even when it is refused again.
+    });
+
+    it('never retries a plan limit or an action-bearing scrape', async () => {
+      const client = createApiClient({ ...mockConfig, maxRetries: 3 });
+      fetchStub
+        .onFirstCall()
+        .resolves(
+          new Response(
+            `{"error":"Account live-browser concurrency limit reached. (requestId: ${requestId})"}`,
+            { status: 429 },
+          ),
+        );
+      fetchStub.onSecondCall().callsFake(async () => workerRefusal());
+      const plan: unknown = await client
+        .search({ query: 'test' })
+        .catch((error: unknown) => error);
+      expect(plan).to.include({ limit: 'plan_limit', requestId });
+      const action: unknown = await client
+        .smartScrape({
+          url: 'https://example.com',
+          actions: [{ type: 'scroll' }],
+        })
+        .catch((error: unknown) => error);
+      expect(action).to.include({ limit: 'shared_worker_queue', requestId });
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
+    it('retries a worker refusal with a zero-second delay inside a subsecond budget', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      fetchStub.onFirstCall().resolves(
+        new Response(`Too many requests (requestId: ${requestId})`, {
+          status: 429,
+          headers: { 'Retry-After': '0' },
+        }),
+      );
+      fetchStub.onSecondCall().resolves(new Response('exported'));
+      const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+      const result = client
+        .exportPage({ url: 'https://example.com', timeout: 800 })
+        .catch((err: unknown) => err);
+      await clock.tickAsync(1);
+      expect(await result).to.include({ ok: true, data: 'exported' });
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
+    it('allows bounded HTTP transit after the worker execution budget', async () => {
+      const clock = sinon.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      });
+      fetchStub.callsFake(async (_url: string, init: RequestInit) => {
+        await clock.tickAsync(5150);
+        init.signal?.throwIfAborted();
+        return new Response('exported');
+      });
+      const client = createApiClient({ ...mockConfig, maxRetries: 1 });
+      expect(
+        await client.exportPage({ url: 'https://example.com', timeout: 5000 }),
+      ).to.include({ ok: true, data: 'exported' });
+      expect(fetchStub.callCount).to.equal(1);
+    });
+
     it('parses delta-seconds and HTTP-date Retry-After headers', () => {
       expect(parseRetryAfterMs('5')).to.equal(5000);
-      expect(parseRetryAfterMs('0')).to.equal(undefined);
+      expect(parseRetryAfterMs('0')).to.equal(0);
       expect(parseRetryAfterMs('')).to.equal(undefined);
       expect(parseRetryAfterMs(null)).to.equal(undefined);
       expect(parseRetryAfterMs('invalid')).to.equal(undefined);
@@ -1613,8 +1798,8 @@ describe('createApiClient', () => {
         await client.search({ query: 'test' });
         expect.fail('should have thrown');
       } catch (err) {
-        expect((err as Error).message).to.equal(
-          'Server error 429: Too Many Requests (retry after 7s)',
+        expect((err as Error).message).to.include(
+          'limit: unknown; retry_after: 7s',
         );
         expect(fetchStub.callCount).to.equal(1);
       }

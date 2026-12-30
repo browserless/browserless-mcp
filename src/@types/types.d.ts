@@ -885,10 +885,13 @@ export interface ApiClient {
   ): Promise<SmartScrapeResult>;
   runFunction(params: FunctionRequest): Promise<GenericApiResult>;
   download(params: DownloadRequest): Promise<GenericApiResult>;
-  exportPage(params: ExportRequest): Promise<GenericApiResult>;
+  exportPage(
+    params: ExportRequest,
+    signal?: AbortSignal,
+  ): Promise<GenericApiResult>;
   pdf(params: PdfRequest): Promise<GenericApiResult>;
   screenshot(params: ScreenshotRequest): Promise<GenericApiResult>;
-  search(params: SearchRequest): Promise<SearchResponse>;
+  search(params: SearchRequest, signal?: AbortSignal): Promise<SearchResponse>;
   map(params: MapRequest): Promise<MapResponse>;
   performance(
     params: PerformanceRequest,

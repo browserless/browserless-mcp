@@ -8,6 +8,7 @@ import {
   escapeDiagnosticString,
 } from './diagnostic-string.js';
 import { djb2 } from './utils.js';
+import { isUpstreamRequestId, rateLimitScopes } from './rate-limit.js';
 
 export const CONNECTOR_EVENT_FIELDS: readonly string[] = Object.freeze([
   'tool',
@@ -61,6 +62,36 @@ export function toConnectorEventProps(
     const value = out[field];
     if (typeof value === 'string') {
       out[field] = escapeDiagnosticString(diagnosticPreview(value, 128));
+    }
+  }
+  // Keep the upstream worker event joinable without admitting session IDs
+  // or arbitrary upstream error fields into consented connector analytics.
+  const scope = rateLimitScopes.find(
+    (value) => value === props.rate_limit_scope,
+  );
+  const status = props.error_status_code;
+  if (
+    out.success === false &&
+    out.error_code === 'RATE_LIMITED' &&
+    scope &&
+    (status === 429 || (scope === 'plan_limit' && status === 439))
+  ) {
+    out.error_status_code = status;
+    out.error_status_origin =
+      scope === 'target_site' ? 'target_website' : 'api';
+    out.rate_limit_scope = scope;
+    const delay = props.retry_after_seconds;
+    if (
+      delay === null ||
+      (typeof delay === 'number' && Number.isSafeInteger(delay) && delay >= 0)
+    ) {
+      out.retry_after_seconds = delay;
+    }
+    if (
+      scope === 'shared_worker_queue' &&
+      isUpstreamRequestId(props.upstream_request_id)
+    ) {
+      out.upstream_request_id = props.upstream_request_id;
     }
   }
   out.surface = 'connector';
