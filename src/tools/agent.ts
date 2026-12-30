@@ -2047,21 +2047,34 @@ export const runAgentCommands = async (
   const savedLoginNotices = new Map<string | undefined, string>();
   const reader = options.toolName === 'browserless_read_page';
   const connectBudget = Math.min(config.requestTimeout, 30_000);
-  const connectTimeout = reader
-    ? AbortSignal.timeout(connectBudget)
-    : undefined;
-  const admission = connectTimeout && {
-    deadline: Date.now() + connectBudget,
-    signal: signal ? AbortSignal.any([signal, connectTimeout]) : connectTimeout,
-    retry: config.maxRetries > 0,
+  const connectionBudget = (retry: boolean) => {
+    const timeout = AbortSignal.timeout(connectBudget);
+    return {
+      deadline: Date.now() + connectBudget,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      retry,
+    };
   };
+  const initialAdmission = reader
+    ? connectionBudget(config.maxRetries > 0)
+    : undefined;
   const runCommands = async (
     isRetry: boolean,
     retryPersona: PersonaOptions = persona,
+    reconnectAfterCommand = false,
   ): Promise<Content[]> => {
     onSession(false, 0);
     lastFailure = undefined;
     lastCategory = undefined;
+    let admission = initialAdmission && {
+      ...initialAdmission,
+      retry: initialAdmission.retry && !isRetry,
+    };
+    // Time spent running page commands does not count against a new handshake.
+    if (reader && reconnectAfterCommand) {
+      signal?.throwIfAborted();
+      admission = connectionBudget(false);
+    }
     let agentSession;
     try {
       agentSession = await getOrCreateSession(
@@ -2084,7 +2097,7 @@ export const runAgentCommands = async (
         onSession,
         userId,
         options.toolName,
-        admission && { ...admission, retry: admission.retry && !isRetry },
+        admission,
       );
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
@@ -2374,7 +2387,7 @@ export const runAgentCommands = async (
           log.warn(
             `agent: ${cmd.method} failed (first attempt, retrying once): ${escapeDiagnosticString(errMessage)}`,
           );
-          return runCommands(true, agentSession.persona ?? retryPersona);
+          return runCommands(true, agentSession.persona ?? retryPersona, true);
         }
         const classified = classifyAgentError({
           err: { message: errMessage },
@@ -2436,7 +2449,11 @@ export const runAgentCommands = async (
             agentSession,
           );
           if (!isRetry && !vaultWriteSent) {
-            return runCommands(true, agentSession.persona ?? retryPersona);
+            return runCommands(
+              true,
+              agentSession.persona ?? retryPersona,
+              true,
+            );
           }
         }
 

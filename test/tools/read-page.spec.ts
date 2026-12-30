@@ -31,7 +31,7 @@ const elements = [
   { role: 'button', name: 'Press me', selector: '#b' },
   { role: 'textbox', placeholder: 'Search here', selector: '#q' },
 ];
-function capture(apiUrl: string, analytics?: AnalyticsHelper) {
+function capture(apiUrl: string, analytics?: AnalyticsHelper, maxRetries = 1) {
   const server = new FastMCP({ name: 'test', version: '0.1.0' });
   const spy = sinon.spy(server, 'addTool');
   registerSurface(
@@ -42,6 +42,8 @@ function capture(apiUrl: string, analytics?: AnalyticsHelper) {
       browserlessToken: 'test-token',
       browserlessApiUrl: apiUrl,
       complianceMode: true,
+      requestTimeout: 30_000,
+      maxRetries,
     },
     analytics,
   );
@@ -53,6 +55,192 @@ function capture(apiUrl: string, analytics?: AnalyticsHelper) {
 }
 
 describe('browserless_read_page', () => {
+  describe('connection recovery', () => {
+    const timeout = new DOMException(
+      'Connection deadline reached',
+      'TimeoutError',
+    );
+    const busy = {
+      status: 429,
+      body: 'Too many requests (requestId: 5c3dcfc4-2cf5-4c8d-a27b-f0b2f576851b)',
+    };
+    const page = (method: string) =>
+      method === 'text' ? { text: 'Recovered page' } : { url, status: 200 };
+
+    function clockConnectionBudget() {
+      const clock = sinon.useFakeTimers({ toFake: ['Date'] });
+      // Node's AbortSignal.timeout is independent of the fake clock.
+      const deadlines: Array<{ at: number; controller: AbortController }> = [];
+      const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+      const stub = sinon.stub(AbortSignal, 'timeout').callsFake((ms) => {
+        if (ms !== 30_000) return originalTimeout(ms);
+        const controller = new AbortController();
+        deadlines.push({ at: Date.now() + ms, controller });
+        return controller.signal;
+      });
+      return {
+        advance(ms: number) {
+          clock.tick(ms);
+          for (const deadline of deadlines) {
+            if (deadline.at <= Date.now()) deadline.controller.abort(timeout);
+          }
+        },
+        restore() {
+          stub.restore();
+          clock.restore();
+        },
+      };
+    }
+
+    for (const failure of ['drop', 'crash'] as const) {
+      for (const [elapsed, failures] of [
+        [32_000, 1],
+        [2_000, 1],
+        [32_000, 2],
+      ] as const) {
+        it(`handles a ${failure} after ${elapsed}ms with at most one reconnect (${failures} failures)`, async () => {
+          const time = clockConnectionBudget();
+          let navigations = 0;
+          const ws = await makeRespondingServer((method, _params, socket) => {
+            if (method !== 'goto' || ++navigations > failures)
+              return page(method);
+            if (navigations === 1) time.advance(elapsed);
+            if (failure === 'crash') {
+              return new AgentErrorFrame({
+                code: 'BROWSER_CRASHED',
+                message: 'Browser crashed',
+              });
+            }
+            socket.terminate();
+            return undefined;
+          });
+          try {
+            const result = await capture(ws.url)
+              .execute({ url, format: 'text' }, context)
+              .catch((error: unknown) => error);
+            if (failures === 1) {
+              expect(result).to.have.property('content');
+              expect(JSON.stringify(result)).to.include('Recovered page');
+            } else {
+              expect(result).to.be.instanceOf(Error);
+            }
+            expect(ws.hits()).to.equal(2);
+          } finally {
+            time.restore();
+            await ws.close();
+          }
+        });
+      }
+    }
+
+    for (const scenario of [
+      'initial timeout',
+      'reconnect timeout',
+      'cancel before reconnect',
+      'cancel pending reconnect',
+      'busy reconnect',
+    ] as const) {
+      it(`preserves the connection bounds for ${scenario}`, async () => {
+        const time = clockConnectionBudget();
+        const caller = new AbortController();
+        const cancelled = new DOMException('Cancelled by caller', 'AbortError');
+        const ws = await makeRespondingServer(
+          (method, _params, socket) => {
+            if (method !== 'goto') return page(method);
+            time.advance(32_000);
+            if (scenario === 'cancel before reconnect') caller.abort(cancelled);
+            socket.terminate();
+            return undefined;
+          },
+          (attempt) => {
+            if (scenario === 'initial timeout') {
+              time.advance(30_000);
+              return false;
+            }
+            if (attempt === 1) return;
+            if (scenario === 'busy reconnect') return busy;
+            if (scenario === 'reconnect timeout') time.advance(30_000);
+            else caller.abort(cancelled);
+            return false;
+          },
+        );
+        try {
+          const result = await capture(ws.url)
+            .execute(
+              { url, format: 'text' },
+              { ...context, signal: caller.signal },
+            )
+            .catch((error: unknown) => error);
+          if (scenario === 'busy reconnect') {
+            expect(result).to.include({ limit: 'shared_worker_queue' });
+          } else {
+            expect(result).to.equal(
+              scenario.startsWith('cancel') ? cancelled : timeout,
+            );
+          }
+          expect(ws.hits()).to.equal(
+            scenario === 'initial timeout' ||
+              scenario === 'cancel before reconnect'
+              ? 1
+              : 2,
+          );
+        } finally {
+          time.restore();
+          await ws.close();
+        }
+      });
+    }
+
+    for (const scenario of [
+      'retry succeeds',
+      'deadline too close',
+      'retries disabled',
+      'cancel while waiting',
+    ] as const) {
+      it(`shares the initial admission budget when ${scenario}`, async () => {
+        const time = clockConnectionBudget();
+        const caller = new AbortController();
+        const cancelled = new DOMException(
+          'Cancelled while waiting',
+          'AbortError',
+        );
+        let cancel: ReturnType<typeof setTimeout> | undefined;
+        const ws = await makeRespondingServer(page, (attempt) => {
+          if (attempt !== 1) return;
+          if (scenario === 'deadline too close') time.advance(29_500);
+          if (scenario === 'cancel while waiting') {
+            cancel = setTimeout(() => caller.abort(cancelled), 50);
+          }
+          return busy;
+        });
+        try {
+          const result = await capture(
+            ws.url,
+            undefined,
+            scenario === 'retries disabled' ? 0 : 1,
+          )
+            .execute(
+              { url, format: 'text' },
+              { ...context, signal: caller.signal },
+            )
+            .catch((error: unknown) => error);
+          if (scenario === 'retry succeeds') {
+            expect(JSON.stringify(result)).to.include('Recovered page');
+          } else if (scenario === 'cancel while waiting') {
+            expect(result).to.equal(cancelled);
+          } else {
+            expect(result).to.include({ limit: 'shared_worker_queue' });
+          }
+          expect(ws.hits()).to.equal(scenario === 'retry succeeds' ? 2 : 1);
+        } finally {
+          clearTimeout(cancel);
+          time.restore();
+          await ws.close();
+        }
+      });
+    }
+  });
+
   it('preserves the cancellation reason during a pending upgrade', async () => {
     const controller = new AbortController();
     const reason = new DOMException('Caller deadline reached', 'TimeoutError');
