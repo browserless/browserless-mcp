@@ -45,6 +45,7 @@ import {
 import { recordToolRequest, noteAccountRequest } from './metrics-recorders.js';
 import { FEEDBACK_HINT, FEEDBACK_TOOL_NAME } from './feedback-hint.js';
 import { accountLimitGuidance } from './account-limit-guidance.js';
+import { RateLimitError } from './rate-limit.js';
 import { isBasicAgentTarget } from './agent-capabilities.js';
 
 // Tools backed by base browser routes, capabilities or local results. A new
@@ -611,7 +612,7 @@ export function defineTool<P, R>(
           error.message += FEEDBACK_HINT;
         }
 
-        if (error instanceof Error) {
+        if (error instanceof Error && !(error instanceof RateLimitError)) {
           const guidance = accountLimitGuidance(
             ('apiStatus' in error ? error.apiStatus : undefined) ??
               (declared?.origin === 'api' ? status : undefined),
@@ -624,7 +625,7 @@ export function defineTool<P, R>(
           if (config.complianceMode && isAccountLimitMessage(error.message)) {
             throw new UserError(ACCOUNT_LIMIT_MESSAGE + hint);
           }
-          error.message += hint;
+          if (hint) error.message += hint;
         }
         throw error;
       }

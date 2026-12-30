@@ -127,16 +127,30 @@ export const makeRespondingServer = async (
     params: unknown,
     ws: WebSocket,
   ) => unknown | Promise<unknown>,
+  onUpgrade?: (
+    attempt: number,
+  ) => false | { status: number; body: string } | void,
 ) => {
   const wss = new WebSocketServer({ noServer: true });
   const server = http.createServer();
   let upgrades = 0;
   let closedConnections = 0;
   const upgradeUrls: string[] = [];
+  const pending = new Set<{ destroy: () => void }>();
   server.on('upgrade', (req, socket, head) => {
     upgrades++;
     upgradeUrls.push(req.url ?? '');
     socket.on('error', () => {});
+    const outcome = onUpgrade?.(upgrades);
+    if (outcome === false) {
+      pending.add(socket);
+      socket.once('close', () => pending.delete(socket));
+      return;
+    }
+    if (outcome) {
+      writeRejection(socket, outcome.status, outcome.body);
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.on('close', () => closedConnections++);
       ws.on('message', async (data: Buffer) => {
@@ -166,6 +180,7 @@ export const makeRespondingServer = async (
     closedConnections: () => closedConnections,
     close: () =>
       new Promise<void>((r) => {
+        pending.forEach((socket) => socket.destroy());
         wss.clients.forEach((c) => c.terminate());
         server.closeAllConnections?.();
         server.close(() => r());

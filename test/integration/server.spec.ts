@@ -355,7 +355,6 @@ describe('MCP Server Integration', () => {
         'browserless_search',
         'browserless_sessions',
         'browserless_smartscraper',
-        'browserless_stage_file',
         'browserless_usage',
       ].sort();
       expect(await toolNames(clients[0])).to.deep.equal(basicTools);
@@ -616,15 +615,15 @@ describe('MCP Server Integration', () => {
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
         } else {
-          expect(names).to.have.length(27);
+          expect(names).to.have.length(26);
           expect(names).not.to.include('browserless_read_page');
+          expect(names).not.to.include('browserless_stage_file');
           expect(names).to.include.members([
             ...connectorNames.filter(
               (name) => name !== 'browserless_read_page',
             ),
             'browserless_agent_runs',
             'browserless_create_live_url',
-            'browserless_stage_file',
             'browserless_show',
             'browserless_view_data',
           ]);

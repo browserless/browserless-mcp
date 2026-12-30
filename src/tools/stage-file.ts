@@ -16,12 +16,13 @@ export function registerStageFileTool(
   server: FastMCP,
   config: McpConfig,
   analytics?: AnalyticsHelper,
-  download: (url: string) => Promise<Buffer> = (url) => downloadNativeFile(url),
+  download: (url: string) => Promise<Buffer> = (url) =>
+    downloadNativeFile(url, config.nativeFileAllowedHosts),
 ): void {
   defineTool(server, config, analytics, {
     name: 'browserless_stage_file',
     description:
-      'Stage a native client file for browserless_agent uploadFile. Pass the returned handle as files: [{ handle }]; it is reusable by the same token until expiry. Native downloads are disabled pending verification of trusted file hosts.',
+      'Stage a native client file from a trusted file host for browserless_agent uploadFile. Pass the returned handle as files: [{ handle }]; it is reusable by the same token until expiry.',
     outputSchema: z.object({
       handle: z
         .string()

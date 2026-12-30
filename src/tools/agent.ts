@@ -67,6 +67,7 @@ import {
   fallbackCodeCategory,
 } from '../lib/failure-details.js';
 import { defineTool, type ToolRunContext } from '../lib/define-tool.js';
+import { RateLimitError } from '../lib/rate-limit.js';
 import {
   isPaymentStage,
   markFired,
@@ -252,13 +253,17 @@ export const secretVisibleAfter = (
   return visible;
 };
 
+const isHostedAutologin = (source?: string, attachSessionId?: string) =>
+  source === 'autologin' && attachSessionId !== undefined;
+
 const appendSkills = (
   base: string,
   ids: ReadonlyArray<SkillId>,
   compliant: boolean,
+  hosted: boolean,
 ): string => {
   if (ids.length === 0) return base;
-  return `${base}\n\n${renderSkills(ids, compliant)}`;
+  return `${base}\n\n${renderSkills(ids, compliant, hosted)}`;
 };
 
 // Reply extras: auto-injected skill bodies (de-fanged when compliant) + the
@@ -269,8 +274,9 @@ export const buildSurfaceExtras = (
   triggered: ReadonlyArray<SkillId>,
   currentUrl: string | undefined,
   sitesSurfaced: Set<string>,
+  hosted = false,
 ): { skills: string; siteNotice: string } => ({
-  skills: triggered.length > 0 ? renderSkills(triggered, compliant) : '',
+  skills: renderSkills(triggered, compliant, hosted),
   siteNotice: compliant ? '' : siteRecipeNotice(currentUrl, sitesSurfaced),
 });
 
@@ -1206,8 +1212,17 @@ export function registerAgentTools(
       destructiveHint: false,
       openWorldHint: false,
     },
-    run: async ({ params, analytics, mcpSource, token, apiUrl, sessionId }) => {
+    run: async ({
+      params,
+      analytics,
+      mcpSource,
+      token,
+      apiUrl,
+      sessionId,
+      attachSessionId,
+    }) => {
       const id = params.id ?? '';
+      const hosted = isHostedAutologin(mcpSource.source, attachSessionId);
       if (
         !compliant &&
         (params.site !== undefined || !basicSkills.has(id)) &&
@@ -1253,10 +1268,10 @@ export function registerAgentTools(
           ? (loadSiteSkill(id, { token, mcpSessionId: sessionId }) ?? undefined)
           : undefined;
       const body = compliant
-        ? renderSkill(id as SkillId, true)
+        ? renderSkill(id as SkillId, true, hosted)
         : params.site !== undefined
           ? renderSiteSkillList(siteHost || params.site)
-          : renderSkill(id as SkillId, false) || loaded?.body || '';
+          : renderSkill(id as SkillId, false, hosted) || loaded?.body || '';
       analytics?.fireSkill(token, {
         ...buildSkillEventProps(params, body, loaded),
         api_url: apiUrl,
@@ -1502,12 +1517,14 @@ export const runAgentCommands = async (
     userId,
     uiEnabled,
     viewOwner,
+    signal,
   }: ToolRunContext<AgentToolParams>,
   config: McpConfig,
   options: AgentRunOptions,
   basicTarget = false,
 ): Promise<AgentRunResult> => {
   const compliant = isCompliant(config);
+  const hosted = isHostedAutologin(mcpSource.source, attachSessionId);
   const { oneShotClosedNotice } = options.replies;
   const sessionLine: AgentRunReplies['sessionLine'] = (session, compliant) =>
     options.replies.sessionLine(session, compliant, basicTarget);
@@ -2050,13 +2067,36 @@ export const runAgentCommands = async (
   };
   // Retain accepted reports even if a later command restarts the browser.
   const savedLoginNotices = new Map<string | undefined, string>();
+  const reader = options.toolName === 'browserless_read_page';
+  const connectBudget = Math.min(config.requestTimeout, 30_000);
+  const connectionBudget = (retry: boolean) => {
+    const timeout = AbortSignal.timeout(connectBudget);
+    return {
+      deadline: Date.now() + connectBudget,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      retry,
+    };
+  };
+  const initialAdmission = reader
+    ? connectionBudget(config.maxRetries > 0)
+    : undefined;
   const runCommands = async (
     isRetry: boolean,
     retryPersona: PersonaOptions = persona,
+    reconnectAfterCommand = false,
   ): Promise<Content[]> => {
     onSession(false, 0);
     lastFailure = undefined;
     lastCategory = undefined;
+    let admission = initialAdmission && {
+      ...initialAdmission,
+      retry: initialAdmission.retry && !isRetry,
+    };
+    // Time spent running page commands does not count against a new handshake.
+    if (reader && reconnectAfterCommand) {
+      signal?.throwIfAborted();
+      admission = connectionBudget(false);
+    }
     let agentSession;
     try {
       agentSession = await getOrCreateSession(
@@ -2079,10 +2119,13 @@ export const runAgentCommands = async (
         onSession,
         userId,
         options.toolName,
+        admission,
       );
     } catch (connErr: unknown) {
       if (connErr instanceof HumanHandoffActiveError)
         throw new UserError(connErr.message);
+      if (connErr instanceof RateLimitError || admission?.signal.aborted)
+        throw connErr;
       // No retry when the server gave a definitive 4xx — re-attempting
       // with the same (bad token / wrong profile / unsupported params)
       // will just produce the same response and waste time.
@@ -2366,7 +2409,7 @@ export const runAgentCommands = async (
           log.warn(
             `agent: ${cmd.method} failed (first attempt, retrying once): ${escapeDiagnosticString(errMessage)}`,
           );
-          return runCommands(true, agentSession.persona ?? retryPersona);
+          return runCommands(true, agentSession.persona ?? retryPersona, true);
         }
         const classified = classifyAgentError({
           err: { message: errMessage },
@@ -2428,7 +2471,11 @@ export const runAgentCommands = async (
             agentSession,
           );
           if (!isRetry && !vaultWriteSent) {
-            return runCommands(true, agentSession.persona ?? retryPersona);
+            return runCommands(
+              true,
+              agentSession.persona ?? retryPersona,
+              true,
+            );
           }
         }
 
@@ -2554,7 +2601,9 @@ export const runAgentCommands = async (
         if (options.extras) markFired(agentSession.skillState, triggered);
 
         const errorText = [
-          options.extras ? appendSkills(body, triggered, compliant) : body,
+          options.extras
+            ? appendSkills(body, triggered, compliant, hosted)
+            : body,
           fatal ? '' : sessionLine(agentSession, compliant),
           ...downloadRecovery
             .filter((content) => content.type === 'text')
@@ -2572,6 +2621,13 @@ export const runAgentCommands = async (
         });
       }
 
+      if (
+        reader &&
+        cmd.method === 'goto' &&
+        (resp.result as { status?: number } | null | undefined)?.status === 429
+      ) {
+        throw new RateLimitError('target_site', 429, null);
+      }
       const navFailure = classifyNavigationResult(cmd.method, resp.result);
       if (navFailure) {
         lastCategory = navFailure.category;
@@ -2973,13 +3029,14 @@ export const runAgentCommands = async (
     }
     const { skills: renderedSkills, siteNotice } =
       options.extras && basicTarget
-        ? { skills: renderSkills(triggered, compliant), siteNotice: '' }
+        ? { skills: renderSkills(triggered, compliant, hosted), siteNotice: '' }
         : options.extras
           ? buildSurfaceExtras(
               compliant,
               triggered,
               currentUrl,
               agentSession.skillState.sitesSurfaced,
+              hosted,
             )
           : { skills: '', siteNotice: '' };
     if (siteNotice && currentUrl) {

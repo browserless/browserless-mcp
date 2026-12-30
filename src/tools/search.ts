@@ -156,25 +156,28 @@ export function registerSearchTool(
       destructiveHint: false,
       openWorldHint: true,
     },
-    run: async ({ client, params, log }) => {
+    run: async ({ client, params, log, signal }) => {
       // Defense-in-depth (parity with the agent allowlist): the `.pick().strict()`
       // schema already rejects `scrapeOptions`, but guard run() too so a future
       // schema regression can't forward per-result scraping to the backend.
       if (compliant && params.scrapeOptions !== undefined) {
         throw new UserError('scrapeOptions is not available on this endpoint.');
       }
-      const response = await client.search({
-        query: params.query,
-        limit: params.limit,
-        lang: params.lang,
-        country: params.country,
-        location: params.location,
-        tbs: params.tbs,
-        sources: params.sources,
-        categories: params.categories,
-        scrapeOptions: params.scrapeOptions,
-        timeout: params.timeout,
-      });
+      const response = await client.search(
+        {
+          query: params.query,
+          limit: params.limit,
+          lang: params.lang,
+          country: params.country,
+          location: params.location,
+          tbs: params.tbs,
+          sources: params.sources,
+          categories: params.categories,
+          scrapeOptions: params.scrapeOptions,
+          timeout: params.timeout,
+        },
+        signal,
+      );
       log.debug(
         `Search response: success=${response.success}, totalResults=${response.totalResults}`,
       );

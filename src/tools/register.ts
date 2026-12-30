@@ -61,7 +61,10 @@ export function registerSurface(
     {
       surface: 'full',
       register: () => {
-        if (config.transport === 'httpStream')
+        if (
+          config.transport === 'httpStream' &&
+          config.nativeFileAllowedHosts?.length
+        )
           registerStageFileTool(server, config, analytics);
       },
     },

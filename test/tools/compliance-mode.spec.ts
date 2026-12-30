@@ -45,6 +45,7 @@ import { PERFORMANCE_AUDIT_TTL_MS } from '../../src/lib/performance-audits.js';
 const baseConfig: McpConfig = {
   browserlessToken: 'test-token',
   browserlessApiUrl: 'https://api.example.com',
+  nativeFileAllowedHosts: ['files.example'],
   transport: 'stdio',
   port: 8080,
   requestTimeout: 30000,
@@ -445,7 +446,7 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 27 tools', () => {
+  it('full HTTP with trusted hosts adds file staging, handoff reader, and direct viewer', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
     expect(http).to.have.length(27);
@@ -1352,6 +1353,12 @@ describe('compliance mode — compliant tool surface', () => {
           'f',
         ),
       ).to.not.throw();
+      expect(() =>
+        validateMarkers(
+          '<!-- hosted-omit -->x<!-- /hosted-omit --><!-- hosted-only -->y<!-- /hosted-only -->',
+          'f',
+        ),
+      ).to.not.throw();
     });
 
     it('every shipped skill body passes (regression: files stay well-formed)', () => {
@@ -1363,6 +1370,22 @@ describe('compliance mode — compliant tool surface', () => {
     const bad: ReadonlyArray<[string, string, RegExp]> = [
       ['unclosed', '<!-- compliant-omit -->\nx', /unclosed/i],
       ['close without open', 'x\n<!-- /compliant-omit -->', /unbalanced/i],
+      ['unclosed hosted', '<!-- hosted-omit -->x', /unclosed/i],
+      [
+        'mismatched hosted',
+        '<!-- hosted-omit -->x<!-- /compliant-omit -->',
+        /unbalanced/i,
+      ],
+      [
+        'nested hosted',
+        '<!-- compliant-omit --><!-- hosted-omit -->x<!-- /hosted-omit --><!-- /compliant-omit -->',
+        /nested/i,
+      ],
+      [
+        'misspelled hosted',
+        '<!-- hosted-omt -->x<!-- /hosted-omt -->',
+        /malformed/i,
+      ],
       [
         'mismatched kind',
         '<!-- compliant-omit -->\nx\n<!-- /compliant-only -->',

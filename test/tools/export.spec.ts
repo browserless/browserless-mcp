@@ -139,19 +139,23 @@ describe('browserless_export tool', () => {
           (error: unknown) => error,
         );
       expect(err).to.be.instanceOf(UserError);
-      const guidance =
-        status === 429
-          ? '\n\nUpgrade your Browserless plan for higher limits: https://www.browserless.io/pricing'
-          : '';
-      expect((err as Error).message).to.equal(
-        `Export failed (status ${status}): secret-body${guidance}`,
-      );
+      if (status === 429) {
+        expect((err as Error).message).to.include(
+          'limit: unknown; retry_after: unknown',
+        );
+        expect((err as Error).message).not.to.include('secret-body');
+      } else {
+        expect((err as Error).message).to.equal(
+          `Export failed (status ${status}): secret-body`,
+        );
+      }
       expect(fire.calledOnce).to.be.true;
       const props = fire.firstCall.args[2];
       expect(props).to.include({
         success: false,
-        ok: false,
-        status_code: status,
+        ...(status === 429
+          ? { rate_limit_scope: 'unknown' }
+          : { ok: false, status_code: status }),
         error_category: category,
         error_reason: reason,
         error_code: code,

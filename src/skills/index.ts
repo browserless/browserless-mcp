@@ -374,21 +374,20 @@ const COMPLIANT_OMIT_BLOCK =
 const COMPLIANT_ONLY_BLOCK =
   /<!-- compliant-only -->[\s\S]*?<!-- \/compliant-only -->\n*/g;
 const MARKER_LINE = /[ \t]*<!-- \/?compliant-(?:omit|only) -->\n?/g;
+const HOSTED_OMIT_BLOCK = /<!-- hosted-omit -->[\s\S]*?<!-- \/hosted-omit -->/g;
+const HOSTED_ONLY_BLOCK = /<!-- hosted-only -->[\s\S]*?<!-- \/hosted-only -->/g;
+// Inline markers preserve the whitespace around them.
+const HOSTED_MARKER = /<!-- \/?hosted-(?:omit|only) -->/g;
 
-// The strippers match only exact, balanced markers; a malformed one would
-// silently leave a prohibited block in the compliant render. Validate at load, fail closed.
-const VALID_MARKER = /^<!-- \/?compliant-(?:omit|only) -->$/;
-const SUSPECT_MARKER = /<!--[^>]*compliant[^>]*-->/gi;
-const MARKER_TOKEN = /<!-- (\/?)compliant-(omit|only) -->/g;
+// A malformed marker can silently leave a block in the wrong render.
+const VALID_MARKER = /^<!-- \/?(?:compliant|hosted)-(?:omit|only) -->$/;
+const SUSPECT_MARKER = /<!--[^>]*(?:compliant|hosted)[^>]*-->/gi;
+const MARKER_TOKEN = /<!-- (\/?)((?:compliant|hosted)-(?:omit|only)) -->/g;
 
 export const validateMarkers = (body: string, path: string): void => {
-  // Any comment mentioning "compliant" must be an exact marker — catches typos
-  // and stray spacing the strippers would silently skip over.
   for (const m of body.match(SUSPECT_MARKER) ?? []) {
     if (!VALID_MARKER.test(m)) {
-      throw new Error(
-        `skill ${path}: malformed compliant marker ${JSON.stringify(m)}`,
-      );
+      throw new Error(`skill ${path}: malformed marker ${JSON.stringify(m)}`);
     }
   }
   // Markers must be balanced, matched by kind, and never nested.
@@ -396,26 +395,32 @@ export const validateMarkers = (body: string, path: string): void => {
   for (const [, slash, kind] of body.matchAll(MARKER_TOKEN)) {
     if (slash === '') {
       if (open.length) {
-        throw new Error(`skill ${path}: nested compliant-${kind} marker`);
+        throw new Error(`skill ${path}: nested ${kind} marker`);
       }
       open.push(kind);
     } else if (open.pop() !== kind) {
-      throw new Error(`skill ${path}: unbalanced compliant-${kind} close`);
+      throw new Error(`skill ${path}: unbalanced ${kind} close`);
     }
   }
   if (open.length) {
-    throw new Error(`skill ${path}: unclosed compliant-${open[0]} marker`);
+    throw new Error(`skill ${path}: unclosed ${open[0]} marker`);
   }
 };
 
 // Fail closed at boot rather than leak a mis-marked block per render.
 skills.forEach((skill) => validateMarkers(skill.body, skill.path));
 
-export const renderSkill = (id: SkillId, compliant: boolean): string => {
+export const renderSkill = (
+  id: SkillId,
+  compliant: boolean,
+  hosted = false,
+): string => {
   const skill = skills.find((s) => s.id === id);
   if (!skill) return '';
   const body = skill.body
     .replace(compliant ? COMPLIANT_OMIT_BLOCK : COMPLIANT_ONLY_BLOCK, '')
+    .replace(hosted ? HOSTED_OMIT_BLOCK : HOSTED_ONLY_BLOCK, '')
+    .replace(HOSTED_MARKER, '')
     .replace(MARKER_LINE, '')
     .trimEnd();
   return [
@@ -428,8 +433,9 @@ export const renderSkill = (id: SkillId, compliant: boolean): string => {
 export const renderSkills = (
   ids: ReadonlyArray<SkillId>,
   compliant: boolean,
+  hosted = false,
 ): string =>
   ids
-    .map((id) => renderSkill(id, compliant))
+    .map((id) => renderSkill(id, compliant, hosted))
     .filter(Boolean)
     .join('\n\n');

@@ -30,11 +30,11 @@ Replay playback is not a save-only operation: without an MCP Apps view, players 
 
 ## Native file staging (disabled by default)
 
-The full HTTP surface advertises `browserless_stage_file` with the native
-`openai/fileParams` file descriptor. It is absent from stdio and the compliant
-surface. **Native downloads are currently disabled:** the production hostname
-allowlist is empty, so every staging request fails before DNS or network access.
-Tool inputs and environment variables cannot enable it.
+The full HTTP surface lists `browserless_stage_file` with the native
+`openai/fileParams` file descriptor only when trusted file hosts are configured.
+The default allowlist is empty, so the tool is hidden by default. It is never
+listed over stdio or on the compliant surface. Tool inputs and environment
+variables cannot enable it.
 
 The implementation accepts `file.download_url` and `file.file_id`, with optional
 `file.mime_type` and `file.file_name`. Once trusted hosts are verified and enabled

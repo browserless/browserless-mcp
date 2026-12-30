@@ -1,6 +1,9 @@
 import type { RetryOptions } from '../@types/types.js';
 
-function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+export function sleepWithSignal(
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> {
   if (!signal) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }

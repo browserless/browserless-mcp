@@ -186,7 +186,7 @@ describe('skills/registry', () => {
     expect(paragraph.length).to.be.greaterThan(300);
     expect(paragraph).to.include('mail://<vault>/<item>/otp');
     expect(paragraph).to.include('clearSecrets');
-    const login = skillsRegistry.find((s) => s.id === 'autonomous-login')!.body;
+    const login = renderSkill('autonomous-login', false);
     expect(login).to.include(paragraph);
     for (const heading of [
       '## Gate 0',
@@ -214,6 +214,35 @@ describe('skills/registry', () => {
       'keep the batch as fill → click submit → `waitForNavigation`',
     );
     expect(login).not.to.include('Never attempt SMS/email/WebAuthn');
+  });
+
+  it('renders hosted sign-in instructions without standalone clearance checks', () => {
+    const hosted = renderSkill('autonomous-login', false, true);
+    expect(hosted).to.include('In this session the server checks');
+    expect(hosted).to.include('do not wait for filled fields to disappear');
+    expect(hosted).to.include(
+      'A read-only password display, such as a masked key, is not a reason to hold back.',
+    );
+    expect(hosted).to.include(
+      'If your task gives no steps for `clearSecrets`, do not send it',
+    );
+    expect(hosted).not.to.match(
+      /original-fill-selector|safe-clear|per-tab|gone from all tabs|enumerate|hosted-/,
+    );
+    for (const compliant of [false, true]) {
+      const standalone = renderSkill('autonomous-login', compliant);
+      expect(standalone).to.include('original-fill-selector');
+      expect(standalone).not.to.match(
+        /hosted-|In this session the server checks/,
+      );
+      for (const { id } of skillsRegistry) {
+        if (id !== 'autonomous-login') {
+          expect(renderSkill(id, compliant, true), id).to.equal(
+            renderSkill(id, compliant),
+          );
+        }
+      }
+    }
   });
 
   it('allows markerless redirects to reach safe destination verification', () => {

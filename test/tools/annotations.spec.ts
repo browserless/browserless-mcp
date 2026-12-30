@@ -8,6 +8,7 @@ import type { McpConfig } from '../../src/@types/types.js';
 const mockConfig: McpConfig = {
   browserlessToken: 'test-token',
   browserlessApiUrl: 'https://api.example.com',
+  nativeFileAllowedHosts: ['files.example'],
   transport: 'httpStream',
   port: 8080,
   requestTimeout: 30000,

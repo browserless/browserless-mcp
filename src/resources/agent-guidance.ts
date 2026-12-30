@@ -3,6 +3,7 @@ import type { McpConfig } from '../@types/types.js';
 import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
+  HOSTED_AGENT_SYSTEM_PROMPT,
   SELF_CHECK_DIRECTIVE,
   fileTransferModeNote,
   sessionContinuityNote,
@@ -27,7 +28,11 @@ Load skills only by id: modals, dynamic-content, or tabs. Do not call browserles
 
 Use screenshot to inspect the page, and viewport to resize before a screenshot. Follow the command list in the browserless_agent description.`;
 
-export const agentGuidanceText = (config: McpConfig, basic = false): string => {
+export const agentGuidanceText = (
+  config: McpConfig,
+  basic = false,
+  hosted = false,
+): string => {
   if (isCompliant(config)) {
     return (
       COMPLIANT_AGENT_SYSTEM_PROMPT +
@@ -44,7 +49,7 @@ export const agentGuidanceText = (config: McpConfig, basic = false): string => {
     );
   }
   return (
-    AGENT_SYSTEM_PROMPT +
+    (hosted ? HOSTED_AGENT_SYSTEM_PROMPT : AGENT_SYSTEM_PROMPT) +
     fileTransferModeNote(config.transport, config.mcpBaseUrl) +
     SELF_CHECK_DIRECTIVE +
     sessionContinuityNote(config.transport) +
@@ -62,12 +67,22 @@ export function registerAgentGuidanceResource(
     name: 'Browserless agent guidance',
     mimeType: 'text/markdown',
     async load(auth) {
-      const session = auth as { apiUrl?: string; token?: string } | undefined;
+      const session = auth as
+        | {
+            apiUrl?: string;
+            token?: string;
+            source?: string;
+            attachSessionId?: string;
+          }
+        | undefined;
       const basic = await isBasicAgentTarget(config, {
         apiUrl: session?.apiUrl ?? config.browserlessApiUrl,
         token: session?.token ?? config.browserlessToken ?? '',
       });
-      return { text: agentGuidanceText(config, basic) };
+      const hosted =
+        session?.source === 'autologin' &&
+        session.attachSessionId !== undefined;
+      return { text: agentGuidanceText(config, basic, hosted) };
     },
   });
 }
