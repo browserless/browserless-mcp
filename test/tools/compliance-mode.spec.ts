@@ -45,6 +45,7 @@ import { PERFORMANCE_AUDIT_TTL_MS } from '../../src/lib/performance-audits.js';
 const baseConfig: McpConfig = {
   browserlessToken: 'test-token',
   browserlessApiUrl: 'https://api.example.com',
+  nativeFileAllowedHosts: ['files.example'],
   transport: 'stdio',
   port: 8080,
   requestTimeout: 30000,
@@ -445,7 +446,7 @@ describe('compliance mode — compliant tool surface', () => {
     expect(full.has('browserless_link_checkout')).to.be.true;
   });
 
-  it('full HTTP adds file staging, handoff reader, and direct viewer for exactly 27 tools', () => {
+  it('full HTTP with trusted hosts adds file staging, handoff reader, and direct viewer', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
     expect(http).to.have.length(27);
