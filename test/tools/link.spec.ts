@@ -6,6 +6,7 @@ import { registerStripeLinkConnectTool } from '../../src/tools/link-connect.js';
 import {
   CheckoutInputSchema,
   registerStripeLinkCheckoutTool,
+  StripeLinkCheckoutParamsSchema,
 } from '../../src/tools/link-checkout.js';
 import { registerAgentTools } from '../../src/tools/agent.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
@@ -341,6 +342,27 @@ describe('Stripe Link tools', () => {
       },
     };
     expect(CheckoutInputSchema.safeParse(input).success).to.be.true;
+  });
+
+  it('accepts owner-tagged session handles in the advertised and runtime schemas', () => {
+    const input = {
+      action: 'create',
+      browser_session_handle: 's:d42.7f522399-32e6-4a42-a920-2173c7010d72',
+      merchant: { name: 'Shop', url: 'https://shop.example.com/checkout' },
+      amount_minor: 1000,
+      currency: 'usd',
+      cart: [{ name: 'Item', quantity: 1, unit_amount_minor: 1000 }],
+    };
+    for (const schema of [
+      StripeLinkCheckoutParamsSchema,
+      CheckoutInputSchema,
+    ]) {
+      expect(schema.safeParse(input).success).to.be.true;
+      expect(
+        schema.safeParse({ ...input, browser_session_handle: 'attach:abc123' })
+          .success,
+      ).to.be.true;
+    }
   });
 
   for (const hosted of [false, true]) {

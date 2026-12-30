@@ -23,13 +23,13 @@ export class UnknownApiKeyError extends Error {
 export const assertKnownApiKey = async (
   apiUrl: string,
   key: string,
-): Promise<void> => {
+): Promise<boolean> => {
   const id = fullHash(apiUrl + '\n' + key);
-  const cached = checks.get<boolean>(id);
-  if (cached === false) throw new UnknownApiKeyError();
-  if (cached === true) return;
+  const cached = checks.get<'verified' | 'unknown' | 'ambiguous'>(id);
+  if (cached === 'unknown') throw new UnknownApiKeyError();
+  if (cached !== undefined) return cached === 'verified';
 
-  let known: boolean;
+  let result: 'verified' | 'unknown' | 'ambiguous';
   try {
     const response = await fetch(apiUrl.replace(/\/+$/, '') + '/active', {
       headers: { authorization: 'Bearer ' + key },
@@ -39,21 +39,26 @@ export const assertKnownApiKey = async (
     if (response.status === 401) {
       // The API answers an unknown key with 401 "Invalid API key…"; other 401s
       // (credits, spend cap, plan) mean the key exists, so they pass.
-      known = !(await response.text())
-        .trimStart()
-        .startsWith('Invalid API key');
+      result = (await response.text()).trimStart().startsWith('Invalid API key')
+        ? 'unknown'
+        : 'ambiguous';
     } else {
       await response.body?.cancel();
-      if (response.status < 200 || response.status > 299) return;
-      known = true;
+      if (response.status < 200 || response.status > 299) return false;
+      result = 'verified';
     }
   } catch {
-    return;
+    return false;
   }
 
   if (checks.size < MAX_ENTRIES)
-    checks.set(id, known, known ? KNOWN_TTL_MS : UNKNOWN_TTL_MS);
-  if (!known) throw new UnknownApiKeyError();
+    checks.set(
+      id,
+      result,
+      result === 'unknown' ? UNKNOWN_TTL_MS : KNOWN_TTL_MS,
+    );
+  if (result === 'unknown') throw new UnknownApiKeyError();
+  return result === 'verified';
 };
 
 export const clearApiKeyCheckCache = (): void => {

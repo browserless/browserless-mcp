@@ -31,7 +31,8 @@ export function registerDownloadResource(
         new UserError(
           'Artifact not available (unknown, expired, or already consumed).',
         );
-      if (!token || !/^[0-9a-f]{32}$/.test(id)) throw unavailable();
+      if (!token || !/^(?:d\d{1,19}\.)?[0-9a-f]{32}$/.test(id))
+        throw unavailable();
       const owner = downloadOwner(token);
       const existing = getDownload(id, owner);
       // The template supplies decoded segments. The name identifies this exact
