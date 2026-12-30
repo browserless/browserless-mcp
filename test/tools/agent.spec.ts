@@ -657,6 +657,64 @@ describe('browserless_skill tool', () => {
     expect(text).to.include('deep selector');
   });
 
+  for (const [source, attachSessionId, hosted] of [
+    ['autologin', 'browser', true],
+    ['autologin', undefined, false],
+    ['agent_run', 'browser', false],
+    [undefined, 'browser', false],
+  ] as const) {
+    it(`selects the sign-in guide for source=${source}, attached=${!!attachSessionId}`, async () => {
+      const tool = addToolSpy
+        .getCalls()
+        .find((c) => c.args[0].name === 'browserless_skill')!.args[0];
+      const result = await tool.execute(
+        { id: 'autonomous-login' },
+        { ...mockContext, session: { source, attachSessionId } },
+      );
+      const text = (result.content[0] as Extract<Content, { type: 'text' }>)
+        .text;
+      expect(text.includes('In this session the server checks')).to.equal(
+        hosted,
+      );
+      expect(text.includes('original-fill-selector')).to.equal(!hosted);
+    });
+  }
+
+  for (const manifest of [true, false]) {
+    it(`aligns the hosted tool description and guide with manifest=${manifest}`, async () => {
+      sinon
+        .stub(globalThis, 'fetch')
+        .callsFake(async () =>
+          manifest
+            ? fullAgentDescriptionResponse()
+            : new Response(null, { status: 404 }),
+        );
+      const tools = addToolSpy.getCalls().map(({ args }) => args[0]);
+      const session = {
+        token: mockConfig.browserlessToken!,
+        apiUrl: mockConfig.browserlessApiUrl,
+        source: 'autologin',
+        attachSessionId: 'browser',
+      };
+      const agent = tools.find((tool) => tool.name === 'browserless_agent');
+      const skill = tools.find((tool) => tool.name === 'browserless_skill');
+      const description = await agent.describeForSession(session);
+      const result = await skill.execute(
+        { id: 'autonomous-login' },
+        { ...mockContext, session },
+      );
+
+      for (const text of [description, result.content[0].text]) {
+        expect(text).to.include('the server checks');
+        expect(text).to.include('do not go through the tabs first');
+        expect(text).to.include(
+          'If your task gives no steps for `clearSecrets`, do not send it',
+        );
+      }
+      expect(description).not.to.include('gone from all tabs');
+    });
+  }
+
   it('advertises and loads profile import on the full surface', async () => {
     const tool = addToolSpy
       .getCalls()
@@ -5157,6 +5215,50 @@ describe('browserless_agent checkout guidance authentication', () => {
       .join('\n');
 
   afterEach(() => sinon.restore());
+
+  for (const path of ['success', 'error'] as const) {
+    it(`includes the hosted sign-in guide on the ${path} reply`, async () => {
+      const snapshot = {
+        url: 'https://example.com/login',
+        title: 'Sign in',
+        elements: [],
+        time: 1,
+      };
+      const error = {
+        code: 'SELECTOR_NOT_FOUND',
+        message: 'Control changed',
+        snapshot,
+      };
+      const srv = await makeRespondingServer(() =>
+        path === 'success' ? snapshot : new AgentErrorFrame(error),
+      );
+      try {
+        let text: string;
+        try {
+          text = textOf(
+            await getAgentExecute(srv.url)(
+              { method: 'snapshot' },
+              {
+                ...mockContext,
+                sessionId: `login-${path}`,
+                session: {
+                  source: 'autologin',
+                  attachSessionId: `browser-${path}`,
+                },
+              },
+            ),
+          );
+        } catch (error) {
+          if (path !== 'error') throw error;
+          text = String(error);
+        }
+        expect(text).to.include('In this session the server checks');
+        expect(text).not.to.include('original-fill-selector');
+      } finally {
+        await srv.close();
+      }
+    });
+  }
 
   it('does not enable checkout guidance from either snapshot path when Stripe Link is disconnected', async () => {
     stubStripeLinkStatus('not_connected');

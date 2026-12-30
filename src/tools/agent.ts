@@ -105,6 +105,7 @@ import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
   CONTENT_TRUST_RULE,
+  HOSTED_AGENT_SYSTEM_PROMPT,
   SELF_CHECK_DIRECTIVE,
   SKILL_TOOL_DESCRIPTION,
   fileTransferModeNote,
@@ -256,13 +257,17 @@ export const secretVisibleAfter = (
   return visible;
 };
 
+const isHostedAutologin = (source?: string, attachSessionId?: string) =>
+  source === 'autologin' && attachSessionId !== undefined;
+
 const appendSkills = (
   base: string,
   ids: ReadonlyArray<SkillId>,
   compliant: boolean,
+  hosted: boolean,
 ): string => {
   if (ids.length === 0) return base;
-  return `${base}\n\n${renderSkills(ids, compliant)}`;
+  return `${base}\n\n${renderSkills(ids, compliant, hosted)}`;
 };
 
 // Reply extras: auto-injected skill bodies (de-fanged when compliant) + the
@@ -273,8 +278,9 @@ export const buildSurfaceExtras = (
   triggered: ReadonlyArray<SkillId>,
   currentUrl: string | undefined,
   sitesSurfaced: Set<string>,
+  hosted = false,
 ): { skills: string; siteNotice: string } => ({
-  skills: triggered.length > 0 ? renderSkills(triggered, compliant) : '',
+  skills: renderSkills(triggered, compliant, hosted),
   siteNotice: compliant ? '' : siteRecipeNotice(currentUrl, sitesSurfaced),
 });
 
@@ -1212,8 +1218,17 @@ export function registerAgentTools(
       destructiveHint: false,
       openWorldHint: false,
     },
-    run: async ({ params, analytics, mcpSource, token, apiUrl, sessionId }) => {
+    run: async ({
+      params,
+      analytics,
+      mcpSource,
+      token,
+      apiUrl,
+      sessionId,
+      attachSessionId,
+    }) => {
       const id = params.id ?? '';
+      const hosted = isHostedAutologin(mcpSource.source, attachSessionId);
       if (
         !compliant &&
         (params.site !== undefined || !basicSkills.has(id)) &&
@@ -1259,10 +1274,10 @@ export function registerAgentTools(
           ? (loadSiteSkill(id, { token, mcpSessionId: sessionId }) ?? undefined)
           : undefined;
       const body = compliant
-        ? renderSkill(id as SkillId, true)
+        ? renderSkill(id as SkillId, true, hosted)
         : params.site !== undefined
           ? renderSiteSkillList(siteHost || params.site)
-          : renderSkill(id as SkillId, false) || loaded?.body || '';
+          : renderSkill(id as SkillId, false, hosted) || loaded?.body || '';
       analytics?.fireSkill(token, {
         ...buildSkillEventProps(params, body, loaded),
         api_url: apiUrl,
@@ -1284,8 +1299,7 @@ export function registerAgentTools(
     },
   });
 
-  const fullDescription =
-    AGENT_SYSTEM_PROMPT +
+  const fullDescriptionSuffix =
     fileTransferModeNote(config.transport, config.mcpBaseUrl) +
     SELF_CHECK_DIRECTIVE +
     sessionContinuityNote(config.transport) +
@@ -1322,6 +1336,10 @@ export function registerAgentTools(
         const token = session?.token ?? config.browserlessToken;
         const apiUrl = session?.apiUrl ?? config.browserlessApiUrl;
         const { manifest, basic, liveURL } = await discover(apiUrl, token);
+        const fullDescription =
+          (isHostedAutologin(session?.source, session?.attachSessionId)
+            ? HOSTED_AGENT_SYSTEM_PROMPT
+            : AGENT_SYSTEM_PROMPT) + fullDescriptionSuffix;
         if (!manifest) return fullDescription;
         const available = (name: string) =>
           manifest.capabilities[name]?.available === true;
@@ -1506,6 +1524,7 @@ export const runAgentCommands = async (
   basicTarget = false,
 ): Promise<AgentRunResult> => {
   const compliant = isCompliant(config);
+  const hosted = isHostedAutologin(mcpSource.source, attachSessionId);
   const { oneShotClosedNotice } = options.replies;
   const sessionLine: AgentRunReplies['sessionLine'] = (session, compliant) =>
     options.replies.sessionLine(session, compliant, basicTarget);
@@ -2552,7 +2571,9 @@ export const runAgentCommands = async (
         if (options.extras) markFired(agentSession.skillState, triggered);
 
         const errorText = [
-          options.extras ? appendSkills(body, triggered, compliant) : body,
+          options.extras
+            ? appendSkills(body, triggered, compliant, hosted)
+            : body,
           fatal ? '' : sessionLine(agentSession, compliant),
           ...downloadRecovery
             .filter((content) => content.type === 'text')
@@ -2971,13 +2992,14 @@ export const runAgentCommands = async (
     }
     const { skills: renderedSkills, siteNotice } =
       options.extras && basicTarget
-        ? { skills: renderSkills(triggered, compliant), siteNotice: '' }
+        ? { skills: renderSkills(triggered, compliant, hosted), siteNotice: '' }
         : options.extras
           ? buildSurfaceExtras(
               compliant,
               triggered,
               currentUrl,
               agentSession.skillState.sitesSurfaced,
+              hosted,
             )
           : { skills: '', siteNotice: '' };
     if (siteNotice && currentUrl) {
