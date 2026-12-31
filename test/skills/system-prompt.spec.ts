@@ -45,10 +45,20 @@ describe('profile import discovery', () => {
     );
     expect(text).to.match(/If the task needs sign-in[^\n]+profile-import/);
     expect(text.split('\n').filter(Boolean).length).to.be.at.most(10);
-    expect(text.length).to.be.at.most(1200);
+    expect(text.length).to.be.at.most(1500);
     expect(serverInstructions(true)).to.equal(undefined);
     expect(SKILL_TOOL_DESCRIPTION).to.include('**profile-import**');
   });
+});
+
+it('guides the full surface to bound and ground product recommendations', () => {
+  const instructions = serverInstructions(false);
+  expect(instructions).to.include('about five tool calls');
+  expect(instructions).to.include('state your criteria');
+  const terminalCheck = AGENT_SYSTEM_PROMPT.split(
+    '## Terminal-Goal Check',
+  )[1].split('\n## ')[0];
+  expect(terminalCheck).to.include('successful tool result from this task');
 });
 
 describe('registration and credential guidance', () => {
