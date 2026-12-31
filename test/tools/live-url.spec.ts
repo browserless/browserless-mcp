@@ -92,6 +92,19 @@ describe('browserless_live_url', () => {
   const params = { browserId: 'browser/123', liveURLId: 'live?123' };
   const path = 'https://api.example.com/browser/browser%2F123/live';
 
+  it('explains where to get a missing browser ID before calling the tool', () => {
+    expect(tool().description).to.match(
+      /call `browserless_sessions` with `action: "active"` first.*as `browserId`.*different from an agent `sessionId`/,
+    );
+  });
+
+  it('tells callers how to recover when listing pages without a browser ID', async () => {
+    await assert.rejects(
+      tool().execute({ action: 'pages' }, mockContext),
+      /Call browserless_sessions with action "active" and retry with the running browser ID/,
+    );
+  });
+
   it('checks capabilities before direct calls and refreshes an expired result', async () => {
     const clock = sinon.useFakeTimers({ toFake: ['Date'] });
     discover.callsFake(async () =>
