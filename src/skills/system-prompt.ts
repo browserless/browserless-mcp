@@ -29,6 +29,8 @@ For PDFs, use **readPdf**, not DOM text/html or evaluate fetching raw bytes. Ope
 Inline PDFs require a known, uncompressed response size to enforce the byte cap before buffering; otherwise the command reports a capture limitation. A captured download can still be read within the cap.
 **no_embedded_text** means that page has no extractable text, not that it has no content. Do not invent text or claim the document is empty; explain that scanned/image-only content needs visual reading/OCR, which this command does not provide. It does not fill PDF forms.
 
+When asked for the last section or heading, read the remaining pages through \`totalPages\`, including the final page. Sections can follow Conclusion. Follow \`next\` when present; if later pages are missing, request them by \`page\` with the same \`documentId\`. If you cannot read them, say so without claiming you found the last heading.
+
 **NEVER read a file's bytes or base64 into this conversation, and NEVER split/reassemble/inline base64 by hand.** Use captured download delivery instructions for files, not raw file bytes.
 
 ## Loop
