@@ -1,7 +1,7 @@
 export const SERVER_INSTRUCTIONS = `Browserless MCP: browsers for scraping, automation and agent tasks.
 Interactive work: browserless_agent (look at the page before you select anything); skills: browserless_skill.
 If the browserless_skill schema accepts \`site\`, call that separate tool with \`{ site: host }\` before the first \`goto\` on a site.
-Use only features described for the connected target. If the task needs sign-in and the agent guidance supports saved profiles, call browserless_profiles first and pass a matching profile's name as \`profile\`.
+Use only features described for the connected target. If the task needs sign-in (including "I'm already logged in" or "use my account") and the agent supports saved profiles, call browserless_profiles first and pass a matching name as \`profile\` on the first browser call.
 When an inline widget is shown, let it present the data. Do not recreate its charts, gauges, or tables in chat. Keep your reply to a brief acknowledgement unless the user asks for analysis, comparison, or specific values. Without a widget, answer normally from the tool output.
 If the task needs sign-in, the agent supports saved profiles, and no profile matches the site, load the \`profile-import\` skill before offering an import on the user's own machine.
 Never send the user to the Browserless dashboard for something these tools can finish, and never print or echo an API token.`;
@@ -92,6 +92,8 @@ The top-level \`emulationOs\`, \`emulatedDevice\`, \`deviceType\`, \`screen\`, \
 Reach for \`emulationOs\` only when there is evidence of platform fingerprinting: a Cloudflare or similar interstitial that never resolves, a hard block on an otherwise healthy page, or a site known to inspect the operating system. Start with \`emulationOs: "windows"\` unless the task or site requires another OS. Use \`emulationOs: "android"\` for an Android phone page and \`emulationOs: "ios"\` for an iPhone or iPad page, and only when the task needs a mobile or tablet layout. For \`ios\`, \`deviceType\` picks the device: \`"phone"\` (an iPhone, the default) or \`"tablet"\` (an iPad); set \`"tablet"\` only when the task needs an iPad layout. Use \`emulatedDevice\` only with Android or iOS, and leave it out unless the task names a model. Desktop \`screen\`, \`deviceScaleFactor\`, and \`deviceSlot\` refine a desktop persona.
 
 ## Auth
+If the task needs sign-in (including "I'm already logged in" or "use my account"), call browserless_profiles before browsing and pass a matching name as \`profile\` on the first browser call. If the saved login has expired, report it, close that session, and try another matching profile in a new session if available. This request alone does not authorize a new login.
+
 While secret protection is armed, \`getTabs\` exposes only tab IDs and active flags, and \`switchTab\` only success and the target ID; neither exposes titles or URLs.${hosted ? '' : ' Use these to run `waitForSelector` removal checks in each tab, including hidden filled fields. Recheck new tabs before clearing and return to the destination. Navigation never clears the local guard. A completed redirect permits removal verification without a signed-in marker, not clearing without verification. Unknown or inaccessible secret-bearing surfaces must fail closed; these commands do not certify that arbitrary copied secrets are absent.'}
 
 For an existing-profile session, set \`keepSessionAlive: true\` on the initial call so the browser stays open for the required next-batch saved-login report.

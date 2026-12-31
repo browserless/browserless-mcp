@@ -4,6 +4,7 @@ import { renderSkill } from '../../src/skills/index.js';
 import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
+  HOSTED_AGENT_SYSTEM_PROMPT,
   SKILL_TOOL_DESCRIPTION,
   SERVER_INSTRUCTIONS,
   serverInstructions,
@@ -35,6 +36,23 @@ it('documents liveURL tab selection and handoff in both prompt variants', () => 
 });
 
 describe('profile import discovery', () => {
+  it('treats a user saying they are already logged in as a saved-profile task', () => {
+    const authSections = [AGENT_SYSTEM_PROMPT, HOSTED_AGENT_SYSTEM_PROMPT].map(
+      (prompt) => prompt.split('\n## Auth\n')[1].split('\n## ')[0],
+    );
+    for (const guidance of [
+      SERVER_INSTRUCTIONS,
+      ...authSections,
+      renderSkill('auth-profile', false),
+    ]) {
+      expect(guidance).to.match(/already logged in[^.]*browserless_profiles/i);
+      expect(guidance).to.match(/`profile`[^.]*first browser call/i);
+    }
+    expect(COMPLIANT_AGENT_SYSTEM_PROMPT).not.to.include(
+      'browserless_profiles',
+    );
+  });
+
   it('provides bounded full-only initialization instructions', () => {
     const text = serverInstructions(false)!;
     expect(text).to.equal(SERVER_INSTRUCTIONS);
