@@ -58,6 +58,18 @@
 }
 ```
 
+<!-- compliant-omit -->
+
+**Lazy-loaded lists that append items on scroll:**
+
+Open with `goto` and `snapshot` in a `keepSessionAlive: true` call. Ground a repeated item selector in the snapshot, or read `html` once if the snapshot doesn't show one. Reuse the `sessionId`.
+
+When there's no reliable load signal, send four scroll-and-wait pairs (`scroll { direction: "down" }` then `waitForTimeout { time: 1000 }`) in one call. End the batch with a read-only `evaluate { content }` that counts matches, e.g. `(() => document.querySelectorAll('GROUNDED_ITEM_SELECTOR').length)()`. Repeat as the count grows. Skip per-scroll snapshots and position checks, and don't navigate again.
+
+If the count stops growing, run one confirmation call with two more scroll-and-wait pairs and count with the same selector. Resume loading if the count grows. Report the count as the total only if it stays unchanged and you've reached the end; an unchanged count mid-page isn't evidence of completion.
+
+<!-- /compliant-omit -->
+
 ## When timeout occurs
 
 1. **Re-snapshot** — content may already be there (wrong wait condition)
@@ -73,5 +85,5 @@
 
 <!-- /compliant-omit -->
 
-- Multiple `waitForTimeout` stacked (use specific wait methods)
+- Back-to-back `waitForTimeout` commands with no action between them (use specific wait methods)
 - Tight snapshot loop without wait (burns tokens, races page)
