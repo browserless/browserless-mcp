@@ -146,7 +146,10 @@ export function registerLogsTool(
       'what it cost. This is the tool for diagnosing a run that failed on the ' +
       'Browserless side rather than in your own code. The window available ' +
       'depends on the account plan; the server reports the limit if a range is ' +
-      'refused. Read-only. When an inline view can be prepared, MCP Apps clients receive a viewRef; use browserless_show to display the request-log explorer. Its rows and pagination cursors stay in widget-only metadata. Otherwise returns the standard Markdown result.',
+      'refused. Read-only. When an inline view can be prepared, MCP Apps clients receive a viewRef; use browserless_show to display the request-log explorer. Its rows and pagination cursors stay in widget-only metadata. Otherwise returns the standard Markdown result. ' +
+      'To find refused requests, set `eventNames: ["request.failed"]`, `category: "browserless_refused"`, and `startTime` to the start of the period. ' +
+      'Omit `endTime` for a period that ends now. Leave `reason` unset to include all refusal reasons. ' +
+      'In the Markdown result, group entries by the returned reason and use their messages to explain the refusals. Follow the cursor only if another page is available.',
     collectPrompt: false,
     parameters: LogsParamsSchema,
     annotations: {

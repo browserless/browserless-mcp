@@ -581,9 +581,9 @@ describe('MCP Server Integration', () => {
         } else {
           expect(caps?.tools).to.deep.include({ listChanged: true });
         }
-        const names = (await client.listTools()).tools
-          .map((tool) => tool.name)
-          .sort();
+        const { tools } = await client.listTools();
+        const names = tools.map((tool) => tool.name).sort();
+        const search = tools.find(({ name }) => name === 'browserless_search');
         const connectorNames = [
           'browserless_export',
           'browserless_map',
@@ -596,7 +596,19 @@ describe('MCP Server Integration', () => {
         ];
         if (compliant) {
           expect(names).to.deep.equal(connectorNames);
+          expect(search?.description).not.to.include('without filters');
         } else {
+          const logs = tools.find(({ name }) => name === 'browserless_logs');
+          expect(logs?.description)
+            .to.include('eventNames: ["request.failed"]')
+            .and.include('category: "browserless_refused"')
+            .and.include('Leave `reason` unset');
+          expect(logs?.inputSchema.properties?.endTime)
+            .to.have.property('description')
+            .that.includes('Must not be in the future');
+          expect(search?.description)
+            .to.include('short query without filters or `scrapeOptions`')
+            .and.include('once a result identifies the official page');
           expect(names).to.have.length(26);
           expect(names).not.to.include('browserless_read_page');
           expect(names).not.to.include('browserless_stage_file');
