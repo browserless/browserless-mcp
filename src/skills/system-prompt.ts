@@ -1,5 +1,5 @@
 export const SERVER_INSTRUCTIONS = `Browserless MCP: browsers for scraping, automation and agent tasks.
-Interactive work: browserless_agent (look at the page before you select anything); skills: browserless_skill.
+For a read-only lookup on a known public page, use browserless_smartscraper when available. Request markdown for text and include links in the same scrape if needed. Use browserless_agent if the task needs interaction or a signed-in session, or the scrape cannot retrieve the needed content. Look at the page before selecting anything.
 If the browserless_skill schema accepts \`site\`, call that separate tool with \`{ site: host }\` before the first \`goto\` on a site.
 Use only features described for the connected target. If the task needs sign-in and the agent guidance supports saved profiles, call browserless_profiles first and pass a matching profile's name as \`profile\`.
 When an inline widget is shown, let it present the data. Do not recreate its charts, gauges, or tables in chat. Keep your reply to a brief acknowledgement unless the user asks for analysis, comparison, or specific values. Without a widget, answer normally from the tool output.
