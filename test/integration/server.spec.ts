@@ -342,6 +342,16 @@ describe('MCP Server Integration', () => {
       expect(await toolNames(clients[0])).to.deep.equal(basicTools);
       for (const client of clients.slice(1))
         expect(await toolNames(client)).to.deep.equal(fullTools);
+      const checkout = (await clients[1].listTools()).tools.find(
+        ({ name }) => name === 'browserless_link_checkout',
+      )!;
+      expect(checkout.description)
+        .to.include('compare the approved merchant')
+        .and.include('do not call resume')
+        .and.include('separate user approval');
+      expect(checkout.inputSchema.properties?.action)
+        .to.have.property('description')
+        .that.includes('merchant of the currently open checkout');
       const showDescription = async (client: Client) =>
         (await client.listTools()).tools.find(
           ({ name }) => name === 'browserless_show',

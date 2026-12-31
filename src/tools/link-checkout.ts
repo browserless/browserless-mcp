@@ -333,7 +333,9 @@ export const StripeLinkCheckoutParamsSchema = z
   .object({
     action: z
       .enum(['create', 'resume', 'cancel', 'report'])
-      .describe('Checkout step to run.'),
+      .describe(
+        'Checkout step to run. Resume only an approval for the merchant of the currently open checkout.',
+      ),
     browser_session_handle: SessionHandleSchema,
     merchant: MerchantSchema.optional().describe('Required for create.'),
     amount_minor: AmountMinorSchema.optional().describe('Required for create.'),
@@ -508,7 +510,8 @@ export function registerStripeLinkCheckoutTool(
       description:
         'Create, resume, cancel, or report a Stripe Link checkout in the exact active browser session. ' +
         'Create requires the latest browserless_agent sessionId. Pass payment-field deep selectors whenever a card form is shown, including Stripe-hosted checkout; omit them only for a pure Link Pay Token handoff. ' +
-        'Resume retrieves and fills only after Link approval; payment credentials never reach this tool.',
+        'Resume retrieves and fills only after Link approval; payment credentials never reach this tool. ' +
+        'Only resume for the same merchant, cart, and browser session that the user approved. Before calling resume, compare the approved merchant with the merchant of the open checkout. If they differ, do not call resume. Tell the user the approval cannot pay this cart and offer to create a new spend request that needs separate user approval.',
       parameters: StripeLinkCheckoutParamsSchema,
       annotations: {
         title: 'Browserless Stripe Link Checkout',
