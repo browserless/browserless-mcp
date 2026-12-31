@@ -60,7 +60,7 @@
 
 <!-- compliant-omit -->
 
-**Lazy-loaded lists that append items on scroll:**
+**Lazy-loaded lists that append items on page scroll:**
 
 Open with `goto` and `snapshot` in a `keepSessionAlive: true` call. Ground a repeated item selector in the snapshot, or read `html` once if the snapshot doesn't show one. Reuse the `sessionId`.
 
