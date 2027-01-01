@@ -172,30 +172,31 @@ Task skills for web scraping, browser automation and site audits are also on
 
 ## Tools
 
-| Tool                       | What it does                                                                                             |
-| -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Scrape and search**      |                                                                                                          |
-| `browserless_smartscraper` | Scrape a page as markdown, HTML, or AI-extracted JSON and summaries                                      |
-| `browserless_search`       | Search the web, news or images, and optionally scrape each result                                        |
-| `browserless_map`          | List a site's URLs from its sitemap and start page                                                       |
-| `browserless_crawl`        | Crawl a site and scrape every page it finds                                                              |
-| `browserless_export`       | Fetch a page in its native format (HTML, PDF, image and so on)                                           |
-| `browserless_pdf`          | Save a page as a PDF (letter or A4, portrait or landscape)                                               |
-| `browserless_screenshot`   | Take a screenshot of a page (desktop or mobile, visible area or full page)                               |
-| `browserless_performance`  | Run a Lighthouse audit                                                                                   |
-| `browserless_function`     | Run your own Puppeteer code in the Browserless cloud                                                     |
-| **Browser agent**          |                                                                                                          |
-| `browserless_agent`        | Drive a browser step by step: click, type, scroll, screenshot, solve CAPTCHAs, upload and download files |
-| `browserless_skill`        | Load a recipe for tricky pages (shadow DOM, cookie banners, modals, CAPTCHAs and more)                   |
-| `browserless_profiles`     | List saved sign-in profiles to reuse logged-in state                                                     |
-| **Account and debugging**  |                                                                                                          |
-| `browserless_account`      | Plan, unit balance, billing period and API key names                                                     |
-| `browserless_usage`        | Requests, errors, timeouts, concurrency and units used                                                   |
-| `browserless_sessions`     | Active and persistent sessions, recordings and replays                                                   |
-| `browserless_agent_runs`   | Recent hosted agent runs                                                                                 |
-| `browserless_logs`         | Browserless's record of recent requests, for diagnosing failures                                         |
-| `browserless_show`         | Display a prepared replay, media gallery or run timeline                                                 |
-| `browserless_feedback`     | Send a bug report or feature request to the Browserless team                                             |
+| Tool                        | What it does                                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Scrape and search**       |                                                                                                          |
+| `browserless_smartscraper`  | Scrape a page as markdown, HTML, or AI-extracted JSON and summaries                                      |
+| `browserless_search`        | Search the web, news or images, and optionally scrape each result                                        |
+| `browserless_map`           | List a site's URLs from its sitemap and start page                                                       |
+| `browserless_crawl`         | Crawl a site and scrape every page it finds                                                              |
+| `browserless_export`        | Fetch a page in its native format (HTML, PDF, image and so on)                                           |
+| `browserless_pdf`           | Save a page as a PDF (letter or A4, portrait or landscape)                                               |
+| `browserless_screenshot`    | Take a screenshot of a page (desktop or mobile, visible area or full page)                               |
+| `browserless_performance`   | Run a Lighthouse audit                                                                                   |
+| `browserless_function`      | Run your own Puppeteer code in the Browserless cloud                                                     |
+| **Browser agent**           |                                                                                                          |
+| `browserless_agent`         | Drive a browser step by step: click, type, scroll, screenshot, solve CAPTCHAs, upload and download files |
+| `browserless_skill`         | Load a recipe for tricky pages (shadow DOM, cookie banners, modals, CAPTCHAs and more)                   |
+| `browserless_profiles`      | List saved sign-in profiles to reuse logged-in state                                                     |
+| **Account and debugging**   |                                                                                                          |
+| `browserless_account`       | Plan, unit balance, billing period and API key names                                                     |
+| `browserless_usage`         | Requests, errors, timeouts, concurrency and units used                                                   |
+| `browserless_estimate_cost` | Estimate the units a planned crawl or smart scrape will use, free and before running it                  |
+| `browserless_sessions`      | Active and persistent sessions, recordings and replays                                                   |
+| `browserless_agent_runs`    | Recent hosted agent runs                                                                                 |
+| `browserless_logs`          | Browserless's record of recent requests, for diagnosing failures                                         |
+| `browserless_show`          | Display a prepared replay, media gallery or run timeline                                                 |
+| `browserless_feedback`      | Send a bug report or feature request to the Browserless team                                             |
 
 Full descriptions are in [docs/tools.md](docs/tools.md).
 
