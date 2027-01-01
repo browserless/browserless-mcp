@@ -53,6 +53,7 @@ import { isBasicAgentTarget } from './agent-capabilities.js';
 const basicTools = new Set([
   'browserless_agent',
   'browserless_function',
+  'browserless_live_url',
   'browserless_pdf',
   'browserless_performance',
   'browserless_performance_result',

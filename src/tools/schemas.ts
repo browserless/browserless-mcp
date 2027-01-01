@@ -1392,7 +1392,7 @@ export const AgentToolParamsSchema = withAgentInvariants(
 );
 
 // Flat, like the full projection, to stay within hosted MCP import limits.
-const basicAgentMethod = z.enum([
+const basicAgentMethods = [
   'goto',
   'back',
   'forward',
@@ -1425,25 +1425,25 @@ const basicAgentMethod = z.enum([
   'getDownloads',
   'reportOutcome',
   'close',
-]);
+];
 
-// These commands go through the generic BQL path instead of a typed MCP schema.
-const basicBqlParameters: Partial<
-  Record<z.infer<typeof basicAgentMethod>, string>
-> = {
+// These commands go through the generic BQL path instead of a typed MCP schema,
+// except liveURL, whose typed schema also has options that open source refuses.
+const basicBqlParameters: Record<string, string | undefined> = {
   viewport: 'width, height, deviceScaleFactor?, mobile?, hasTouch?, landscape?',
   waitForNetworkIdle: 'idleTime?, concurrency?, timeout?',
   markdown: 'selector?, timeout?, visible?',
   title: '',
   url: '',
+  liveURL: 'targetId?, timeout?, instructions?, interactable?, quality?, type?',
 };
 
-const basicParameterLines = basicAgentMethod.options.map((method) => {
+const basicParameterLine = (method: string) => {
+  let keys = basicBqlParameters[method];
   const typed = specificCommandSchemas.find(
     (schema) => schema.shape.method.value === method,
   );
-  let keys = basicBqlParameters[method];
-  if (typed) {
+  if (keys === undefined && typed) {
     const params = z.toJSONSchema(typed.shape.params, { io: 'input' });
     keys = Object.keys(params.properties ?? {})
       .map((key) => `${key}${params.required?.includes(key) ? '' : '?'}`)
@@ -1451,32 +1451,45 @@ const basicParameterLines = basicAgentMethod.options.map((method) => {
   }
   if (keys === undefined) throw new Error(`Missing parameters for ${method}`);
   return `- ${method} ${keys ? `{ ${keys} }` : '{}'}`;
-});
+};
 
-export const basicAgentParameterReference = [
-  '## Command parameters',
-  'Put these keys in params; ? means optional. Times are in milliseconds. For a background tab, set activate: false on createTab.',
-  ...basicParameterLines,
-].join('\n');
+const createBasicAgentSurface = (methods: readonly string[]) => {
+  const method = z.enum(methods);
+  return {
+    parameterReference: [
+      '## Command parameters',
+      'Put these keys in params; ? means optional. Times are in milliseconds. For a background tab, set activate: false on createTab.',
+      ...methods.map(basicParameterLine),
+    ].join('\n'),
+    inputSchema: z.toJSONSchema(
+      agentParamsObject
+        .pick({
+          params: true,
+          rationale: true,
+          sessionId: true,
+          keepSessionAlive: true,
+        })
+        .extend({
+          method: method.optional(),
+          commands: z
+            .array(AgentToolCommandSchema.extend({ method }))
+            .optional()
+            .describe(COMMANDS_DESCRIPTION),
+        })
+        .strict(),
+      { target: 'draft-7', io: 'input', unrepresentable: 'any' },
+    ),
+  };
+};
 
-export const basicAgentInputSchema = z.toJSONSchema(
-  agentParamsObject
-    .pick({
-      params: true,
-      rationale: true,
-      sessionId: true,
-      keepSessionAlive: true,
-    })
-    .extend({
-      method: basicAgentMethod.optional(),
-      commands: z
-        .array(AgentToolCommandSchema.extend({ method: basicAgentMethod }))
-        .optional()
-        .describe(COMMANDS_DESCRIPTION),
-    })
-    .strict(),
-  { target: 'draft-7', io: 'input', unrepresentable: 'any' },
-);
+const basicAgentSurfaces = {
+  base: createBasicAgentSurface(basicAgentMethods),
+  live: createBasicAgentSurface([...basicAgentMethods, 'liveURL']),
+};
+
+/** What an open source endpoint offers, with `liveURL` when it is turned on. */
+export const basicAgentSurface = (liveURL: boolean) =>
+  liveURL ? basicAgentSurfaces.live : basicAgentSurfaces.base;
 
 // ── Compliant surface variant (see ./compliance.ts) ──────────────────────────
 // De-fanged agent surface: drops prohibited commands/config (CAPTCHA, JS, proxy,

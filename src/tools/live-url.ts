@@ -7,7 +7,10 @@ import {
   getActiveSessionByHandle,
   markCallerSessionsSignedIn,
 } from '../lib/agent-client.js';
-import { agentCapabilities } from '../lib/agent-capabilities.js';
+import {
+  agentCapabilities,
+  isBasicAgentTarget,
+} from '../lib/agent-capabilities.js';
 import { prepareHandoff, findHandoff, readHandoff } from '../lib/handoff.js';
 import { VIEW_UNAVAILABLE } from '../lib/view-store.js';
 import { isCompliant } from './compliance.js';
@@ -111,6 +114,56 @@ export const LiveURLParamsSchema = z.object({
   instructionsFormat: instructionsFormatSchema.optional(),
 });
 
+/** What the tool offers for open source Browserless. */
+export const basicLiveURLInputSchema = z.toJSONSchema(
+  LiveURLParamsSchema.pick({
+    liveURLId: true,
+    interactable: true,
+    quality: true,
+    type: true,
+  })
+    .extend({
+      action: z.enum(['create', 'status', 'close', 'pages']),
+      browserId: z
+        .string()
+        .min(1)
+        .describe(
+          'Browser ID returned by the browserless_agent liveURL command.',
+        ),
+      targetId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'For create: the tab to show, a targetId from action pages. The link stays on that tab.',
+        ),
+      timeout: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          'Link lifetime in ms. 900000 is the default and the maximum.',
+        ),
+      instructions: z
+        .string()
+        .optional()
+        .describe(
+          'Plain text that tells the person what to do, for example: Sign in, then click Done.',
+        ),
+    })
+    .strict(),
+  { target: 'draft-7', io: 'input' },
+);
+
+const BASIC_DESCRIPTION =
+  'Create, check or close a live URL: a link that shows a running browser to a person and, with interactable: true, lets them click and type in it. ' +
+  'Use the browserId and liveURLId that the browserless_agent liveURL command returned. ' +
+  'Status returns status, reason, interactable, viewerCount and expiresAt (epoch ms). Reason is userDone only after the person clicked Done. ' +
+  'Create makes a view-only link by default, and closes the open link of the same browser. The Done button needs interactable: true and instructions. ' +
+  'Pages lists the open tabs with targetId, url, title, active and browserContextId; pass a targetId to create to show that tab. ' +
+  'A link does not keep the browser alive. Anyone who has the link can use it.';
+
 const CreateLiveURLParamsSchema = LiveURLParamsSchema.omit({
   action: true,
   sessionId: true,
@@ -167,17 +220,24 @@ export function registerLiveURLTool(
   analytics?: AnalyticsHelper,
 ): void {
   const inline = !isCompliant(config) && config.transport === 'httpStream';
-  const unavailable = async (apiUrl: string, token?: string) =>
-    (await agentCapabilities(config, apiUrl, token))?.capabilities[
-      'rest-live-viewer'
-    ]?.available === false;
-  const surfaceForSession = async (session?: BrowserlessSession) =>
-    (await unavailable(
+  const unavailable = async (apiUrl: string, token?: string) => {
+    const available = (await agentCapabilities(config, apiUrl, token))
+      ?.capabilities['rest-live-viewer']?.available;
+    // Open source reports the viewer as available only when it is turned on.
+    return (await isBasicAgentTarget(config, { apiUrl, token }))
+      ? available !== true
+      : available === false;
+  };
+  const surfaceForSession = async (session?: BrowserlessSession) => {
+    const hidden = await unavailable(
       session?.apiUrl ?? config.browserlessApiUrl,
       session?.token ?? config.browserlessToken,
-    ))
-      ? (false as const)
+    );
+    if (hidden) return false as const;
+    return (await isBasicAgentTarget(config, session))
+      ? { inputSchema: basicLiveURLInputSchema }
       : undefined;
+  };
   const checkAvailability = async ({
     apiUrl,
     token,
@@ -185,6 +245,26 @@ export function registerLiveURLTool(
     if (await unavailable(apiUrl, token))
       throw new UserError('Live viewer is not available on this endpoint.');
   };
+  const description =
+    'Create, inspect, or close a live viewer link for an existing browser through REST, without an agent connection. ' +
+    'Returns JSON without opening a widget. Direct create does not pause automation. ' +
+    (inline
+      ? 'To create a direct inline viewer in MCP Apps clients, use browserless_create_live_url instead. '
+      : '') +
+    'Use pages to list browser tabs; mint=true adds per-tab live links. Reused links may be interactive, while new bulk links are view-only and pinned to their tabs. ' +
+    'Pages returns targetId, url, title, active, and browserContextId. Create accepts targetId to stream a specific tab; mode follow jumps to new tabs, while tab stays on one tab. ' +
+    'Create options default on the server: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
+    "Link lifetime defaults to 15 minutes, capped by your plan's maximum session time and remaining browser time; creating a link does not keep the browser alive. " +
+    'For a human handoff, pass instructions explaining what to do and when to click Done. ' +
+    'Interactive creates and handoffs supply a generic instruction when omitted. For create, an empty string disables the card and Done button; view-only creates have no default instructions. ' +
+    'Instructions accept a string or an object with layout, format, title, summary, steps, and currentStep. ' +
+    'For string instructions use instructionsTitle, steps, currentStep, and instructionsFormat beside instructions. ' +
+    'doneLabel, failLabel, and requesterName are always top-level options. ' +
+    'Status returns status, reason, interactable, viewerCount, and expiresAt (epoch ms). ' +
+    'Ended links remain inspectable until their browser closes; closing an ended link returns not found. ' +
+    (!isCompliant(config) && config.transport === 'httpStream'
+      ? 'Action handoff is the inline human handoff and works only when your client renders MCP Apps widgets (inline viewers in the conversation); in any other client it returns an error. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff: run the browserless_agent liveURL command with interactable: true and instructions as the last command of its call, keep that session open, give the person the returned link, and wait for them. In MCP Apps clients, call handoff with the existing agent sessionId and plain-text instructions. Keep the browser open first. This pauses automation and returns a viewRef: display it with browserless_show. Wait for the person, then use handoff_status with that viewRef; continue with a fresh snapshot in the same session only when reason is userDone. Never open a replacement browser.'
+      : '');
   defineTool<
     z.infer<typeof LiveURLParamsSchema>,
     | LiveURLCreated
@@ -196,26 +276,11 @@ export function registerLiveURLTool(
   >(server, config, analytics, {
     name: 'browserless_live_url',
     surfaceForSession,
-    description:
-      'Create, inspect, or close a live viewer link for an existing browser through REST, without an agent connection. ' +
-      'Returns JSON without opening a widget. Direct create does not pause automation. ' +
-      (inline
-        ? 'To create a direct inline viewer in MCP Apps clients, use browserless_create_live_url instead. '
-        : '') +
-      'Use pages to list browser tabs; mint=true adds per-tab live links. Reused links may be interactive, while new bulk links are view-only and pinned to their tabs. ' +
-      'Pages returns targetId, url, title, active, and browserContextId. Create accepts targetId to stream a specific tab; mode follow jumps to new tabs, while tab stays on one tab. ' +
-      'Create options default on the server: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
-      "Link lifetime defaults to 15 minutes, capped by your plan's maximum session time and remaining browser time; creating a link does not keep the browser alive. " +
-      'For a human handoff, pass instructions explaining what to do and when to click Done. ' +
-      'Interactive creates and handoffs supply a generic instruction when omitted. For create, an empty string disables the card and Done button; view-only creates have no default instructions. ' +
-      'Instructions accept a string or an object with layout, format, title, summary, steps, and currentStep. ' +
-      'For string instructions use instructionsTitle, steps, currentStep, and instructionsFormat beside instructions. ' +
-      'doneLabel, failLabel, and requesterName are always top-level options. ' +
-      'Status returns status, reason, interactable, viewerCount, and expiresAt (epoch ms). ' +
-      'Ended links remain inspectable until their browser closes; closing an ended link returns not found. ' +
-      (!isCompliant(config) && config.transport === 'httpStream'
-        ? 'Action handoff is the inline human handoff and works only when your client renders MCP Apps widgets (inline viewers in the conversation); in any other client it returns an error. If your client does not render MCP Apps widgets, or you cannot tell, do not call handoff: run the browserless_agent liveURL command with interactable: true and instructions as the last command of its call, keep that session open, give the person the returned link, and wait for them. In MCP Apps clients, call handoff with the existing agent sessionId and plain-text instructions. Keep the browser open first. This pauses automation and returns a viewRef: display it with browserless_show. Wait for the person, then use handoff_status with that viewRef; continue with a fresh snapshot in the same session only when reason is userDone. Never open a replacement browser.'
-        : ''),
+    description,
+    describeForSession: async (session) =>
+      (await isBasicAgentTarget(config, session))
+        ? BASIC_DESCRIPTION
+        : description,
     parameters: LiveURLParamsSchema,
     annotations: {
       title: 'Browserless Live URL',
@@ -228,6 +293,13 @@ export function registerLiveURLTool(
       await checkAvailability(ctx);
       const { client, params, token, apiUrl, userId, viewOwner, uiEnabled } =
         ctx;
+      if (
+        (params.action === 'handoff' || params.action === 'handoff_status') &&
+        (await isBasicAgentTarget(config, { apiUrl, token }))
+      )
+        throw new UserError(
+          `Action "${params.action}" is not available on this endpoint. Run the browserless_agent liveURL command and give the person its link.`,
+        );
       if (params.action === 'handoff') {
         const instructions =
           params.instructions ?? DEFAULT_LIVE_URL_INSTRUCTIONS;

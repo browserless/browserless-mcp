@@ -67,3 +67,41 @@ button labels allow 40 characters; requester names allow 60 characters.
 trimmed and capped at 2048 characters by the server. Steps-only cards are
 supported. Markdown links must use HTTP or HTTPS. The server validates
 cross-field constraints; deployments must support rich REST instructions.
+
+## Open-source Browserless
+
+Open-source Browserless has live URLs when it runs with `ENABLE_LIVE_URL=true`.
+The server then lists `browserless_live_url` with a smaller set of options and
+adds the `liveURL` method to `browserless_agent`. Without the setting, both are
+absent. Older Browserless versions ignore the setting. If the tool is missing,
+check that `GET /chromium/agent/capabilities` reports `rest-live-viewer` as
+available, and update Browserless if it does not.
+
+| Option         | `browserless_live_url` default      | `liveURL` default                   |
+| -------------- | ----------------------------------- | ----------------------------------- |
+| `interactable` | `false`                             | `true`                              |
+| `timeout`      | `900000`, which is the maximum      | `300000`                            |
+| `quality`      | `70`                                | `70`                                |
+| `type`         | `jpeg`                              | `jpeg`                              |
+| `targetId`     | the most recently used tab          | the current tab                     |
+| `instructions` | a generic text on interactive links | a generic text on interactive links |
+
+`instructions` is plain text. `browserless_live_url` refuses every other option
+by name, for example `steps` or `doneLabel`. `browserless_create_live_url` and
+the `handoff` and `handoff_status` actions are not available.
+
+To hand a step to a person:
+
+1. The agent runs `liveURL` with `interactable: true` and `instructions` as the
+   last command of its call, with `keepSessionAlive: true`.
+2. The agent gives the person the link. The person does the step, clicks Done and
+   replies in the chat.
+3. The agent calls `browserless_live_url` with `action: "status"` and the
+   `browserId` and `liveURLId` that `liveURL` returned.
+4. When `reason` is `userDone`, the agent takes a fresh snapshot in the same
+   session and goes on.
+
+Links start with the `EXTERNAL` address of the Browserless server, so set it to an
+address that the person can open. Anyone who has a link can use it until it ends,
+and one person can use it at a time. A link also ends when its browser session
+does, so start Browserless with a `TIMEOUT` of several minutes.

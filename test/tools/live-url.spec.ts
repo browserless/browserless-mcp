@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import { FastMCP } from 'fastmcp';
 import { z } from 'zod';
-import { LiveURLParamsSchema } from '../../src/tools/live-url.js';
+import {
+  basicLiveURLInputSchema,
+  LiveURLParamsSchema,
+} from '../../src/tools/live-url.js';
 import { registerLiveURLTool } from '../../src/tools/live-url.js';
 import { AnalyticsHelper } from '../../src/lib/analytics.js';
 import type { McpConfig } from '../../src/@types/types.js';
@@ -111,6 +114,94 @@ describe('browserless_live_url', () => {
     }
     sinon.assert.calledTwice(discover);
     sinon.assert.notCalled(fetchStub);
+  });
+
+  describe('on an open source endpoint', () => {
+    const report = (capabilities: Record<string, unknown>) =>
+      discover.callsFake(async () =>
+        jsonResponse({ version: 1, route: '/chromium/agent', capabilities }),
+      );
+    const basic = { 'enterprise-session-options': { available: false } };
+    const live = { 'rest-live-viewer': { available: true } };
+    type Listed = {
+      surfaceForSession: () => Promise<unknown>;
+      describeForSession: () => Promise<string>;
+    };
+    const listed = () => tool() as unknown as Listed;
+
+    for (const [name, capabilities, surface] of [
+      ['basic with it', { ...basic, ...live }, basicLiveURLInputSchema],
+      [
+        'basic with it off',
+        { ...basic, 'rest-live-viewer': { available: false } },
+        false,
+      ],
+      ['basic without the entry', basic, false],
+      ['full with it', live, undefined],
+      ['full without the entry', { vision: { available: true } }, undefined],
+      ['full with it off', { 'rest-live-viewer': { available: false } }, false],
+    ] as const) {
+      it(`lists the tool only where live URLs work: ${name}`, async () => {
+        report(capabilities);
+        expect(await listed().surfaceForSession()).to.deep.equal(
+          surface && { inputSchema: surface },
+        );
+      });
+    }
+
+    it('changes the description for open source only', async () => {
+      const { description } = tool();
+      report(live);
+      expect(await listed().describeForSession()).to.equal(description);
+      report({ ...basic, ...live });
+      expect(await listed().describeForSession()).to.not.equal(description);
+      discover.callsFake(async () => new Response(null, { status: 404 }));
+      expect(await listed().describeForSession()).to.equal(description);
+    });
+
+    it('offers only what open source supports', () => {
+      expect(basicLiveURLInputSchema).to.have.property(
+        'additionalProperties',
+        false,
+      );
+      expect(basicLiveURLInputSchema.properties).to.have.all.keys(
+        ...['action', 'browserId', 'liveURLId', 'targetId', 'interactable'],
+        ...['timeout', 'quality', 'type', 'instructions'],
+      );
+      expect(basicLiveURLInputSchema.properties).to.deep.include({
+        action: {
+          type: 'string',
+          enum: ['create', 'status', 'close', 'pages'],
+        },
+      });
+      expect(basicLiveURLInputSchema.properties!.instructions).to.have.property(
+        'type',
+        'string',
+      );
+    });
+
+    it('refuses the inline handoff and lets the server refuse options', async () => {
+      report({ ...basic, ...live });
+      for (const action of ['handoff', 'handoff_status'] as const) {
+        await assert.rejects(tool().execute({ action }, mockContext), {
+          message: `Action "${action}" is not available on this endpoint. Run the browserless_agent liveURL command and give the person its link.`,
+        });
+      }
+      sinon.assert.notCalled(fetchStub);
+
+      const refusal = '"steps" is not available in open source Browserless.';
+      fetchStub.callsFake(async () => new Response(refusal, { status: 400 }));
+      await assert.rejects(
+        tool().execute(
+          { action: 'create', browserId: 'x', steps: ['a'] },
+          mockContext,
+        ),
+        (error: Error) => error.message.includes(refusal),
+      );
+      expect(JSON.parse(fetchStub.lastCall.args[1].body)).to.deep.equal({
+        steps: ['a'],
+      });
+    });
   });
 
   for (const [transport, complianceMode, fullHttp] of [
