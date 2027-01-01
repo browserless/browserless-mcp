@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.60.1](https://github.com/browserless/browserless-mcp/compare/v1.60.0...v1.60.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* hide file staging without trusted hosts ([#750](https://github.com/browserless/browserless-mcp/issues/750)) ([a64ab59](https://github.com/browserless/browserless-mcp/commit/a64ab592d0c82e948f1b6d691a28aad1b87c3bc6))
+* recover from MCP worker rate limits ([#751](https://github.com/browserless/browserless-mcp/issues/751)) ([31c2d9c](https://github.com/browserless/browserless-mcp/commit/31c2d9cf5bd25c94c082629740260202c25a683e))
+* report stable screenshot and scrape failure codes ([#737](https://github.com/browserless/browserless-mcp/issues/737)) ([8269fca](https://github.com/browserless/browserless-mcp/commit/8269fca36c2e21309506eefc06ccaf9e2456aa64))
+* select the hosted sign-in guide for attached sessions ([#734](https://github.com/browserless/browserless-mcp/issues/734)) ([e98a222](https://github.com/browserless/browserless-mcp/commit/e98a22237382bac432904f13da6d4502892a403c))
+* stop agent batches on a refused secret fill ([#736](https://github.com/browserless/browserless-mcp/issues/736)) ([861f64e](https://github.com/browserless/browserless-mcp/commit/861f64e7e4528d29d451422c2e764983f5a7e662))
+
 ## [1.60.0](https://github.com/browserless/browserless-mcp/compare/v1.59.0...v1.60.0) (2026-12-24)
 
 
