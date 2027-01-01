@@ -2,7 +2,7 @@
 
 [![MCP Badge](https://lobehub.com/badge/mcp/browserless-browserless-mcp?style=for-the-badge)](https://lobehub.com/mcp/browserless-browserless-mcp)
 
-Give any AI agent a real browser: search, scrape, crawl and drive web pages from Claude, Cursor, VS Code or any other MCP client.
+Official Browserless MCP server. Cloud browsers for AI agents: scrape, search, crawl and map sites, export pages as PDF, HTML or screenshots, run Puppeteer code, and drive a multi-step browser agent. Hosted at https://mcp.browserless.io/mcp with OAuth or an API token.
 
 Part of **[Browserless](https://www.browserless.io/?utm_source=github&utm_medium=referral&utm_campaign=browserless-mcp&utm_content=top-banner)**: real browsers for AI agents and automation, in our cloud or yours.
 
@@ -172,30 +172,37 @@ Task skills for web scraping, browser automation and site audits are also on
 
 ## Tools
 
-| Tool                       | What it does                                                                                             |
-| -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Scrape and search**      |                                                                                                          |
-| `browserless_smartscraper` | Scrape a page as markdown, HTML, or AI-extracted JSON and summaries                                      |
-| `browserless_search`       | Search the web, news or images, and optionally scrape each result                                        |
-| `browserless_map`          | List a site's URLs from its sitemap and start page                                                       |
-| `browserless_crawl`        | Crawl a site and scrape every page it finds                                                              |
-| `browserless_export`       | Fetch a page in its native format (HTML, PDF, image and so on)                                           |
-| `browserless_pdf`          | Save a page as a PDF (letter or A4, portrait or landscape)                                               |
-| `browserless_screenshot`   | Take a screenshot of a page (desktop or mobile, visible area or full page)                               |
-| `browserless_performance`  | Run a Lighthouse audit                                                                                   |
-| `browserless_function`     | Run your own Puppeteer code in the Browserless cloud                                                     |
-| **Browser agent**          |                                                                                                          |
-| `browserless_agent`        | Drive a browser step by step: click, type, scroll, screenshot, solve CAPTCHAs, upload and download files |
-| `browserless_skill`        | Load a recipe for tricky pages (shadow DOM, cookie banners, modals, CAPTCHAs and more)                   |
-| `browserless_profiles`     | List saved sign-in profiles to reuse logged-in state                                                     |
-| **Account and debugging**  |                                                                                                          |
-| `browserless_account`      | Plan, unit balance, billing period and API key names                                                     |
-| `browserless_usage`        | Requests, errors, timeouts, concurrency and units used                                                   |
-| `browserless_sessions`     | Active and persistent sessions, recordings and replays                                                   |
-| `browserless_agent_runs`   | Recent hosted agent runs                                                                                 |
-| `browserless_logs`         | Browserless's record of recent requests, for diagnosing failures                                         |
-| `browserless_show`         | Display a prepared replay, media gallery or run timeline                                                 |
-| `browserless_feedback`     | Send a bug report or feature request to the Browserless team                                             |
+| Tool                             | What it does                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Scrape and search**            |                                                                                                                                          |
+| `browserless_smartscraper`       | Scrape a page as markdown, HTML, or AI-extracted JSON and summaries                                                                      |
+| `browserless_read_page`          | Read one page as text, HTML, links or elements (compliant connector only)                                                                |
+| `browserless_search`             | Search the web, news or images, and optionally scrape each result                                                                        |
+| `browserless_map`                | List a site's URLs from its sitemap and start page                                                                                       |
+| `browserless_crawl`              | Crawl a site and scrape every page it finds                                                                                              |
+| `browserless_export`             | Fetch a page in its native format (HTML, PDF, image and so on)                                                                           |
+| `browserless_pdf`                | Save a page as a PDF (letter or A4, portrait or landscape)                                                                               |
+| `browserless_screenshot`         | Take a screenshot of a page (desktop or mobile, visible area or full page)                                                               |
+| `browserless_performance`        | Run a Lighthouse audit                                                                                                                   |
+| `browserless_performance_result` | Read an existing Lighthouse audit again without rerunning it                                                                             |
+| `browserless_function`           | Run your own Puppeteer code in the Browserless cloud                                                                                     |
+| **Browser agent**                |                                                                                                                                          |
+| `browserless_agent`              | Drive a browser step by step: click, type, scroll, screenshot, solve CAPTCHAs, upload and download files                                 |
+| `browserless_skill`              | Load a recipe for tricky pages (shadow DOM, cookie banners, modals, CAPTCHAs and more)                                                   |
+| `browserless_profiles`           | List saved sign-in profiles to reuse logged-in state                                                                                     |
+| `browserless_live_url`           | Create, inspect or close a live viewer link for a running browser                                                                        |
+| `browserless_create_live_url`    | Create a live viewer and show it inline in MCP Apps clients (HTTP only)                                                                  |
+| `browserless_stage_file`         | Stage a file for the agent to upload (HTTP only, needs [trusted file hosts](docs/connection.md#native-file-staging-disabled-by-default)) |
+| `browserless_link_connect`       | Check, connect or disconnect your Stripe Link wallet                                                                                     |
+| `browserless_link_checkout`      | Pay with Stripe Link in the agent's open browser session, after you approve in Link                                                      |
+| **Account and debugging**        |                                                                                                                                          |
+| `browserless_account`            | Plan, unit balance, billing period and API key names                                                                                     |
+| `browserless_usage`              | Requests, errors, timeouts, concurrency and units used                                                                                   |
+| `browserless_sessions`           | Active and persistent sessions, recordings and replays                                                                                   |
+| `browserless_agent_runs`         | Recent hosted agent runs                                                                                                                 |
+| `browserless_logs`               | Browserless's record of recent requests, for diagnosing failures                                                                         |
+| `browserless_show`               | Display a prepared replay, media gallery or run timeline                                                                                 |
+| `browserless_feedback`           | Send a bug report or feature request to the Browserless team                                                                             |
 
 Full descriptions are in [docs/tools.md](docs/tools.md).
 
