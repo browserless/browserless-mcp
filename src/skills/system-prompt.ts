@@ -178,9 +178,9 @@ Errors tagged \`Category: <NAME>\`:
 \`! NOTICE: URL changed cross-origin\` = prior plan/refs invalid, re-plan.
 
 ## Commands
-Commands with defined parameters (validated server-side). A loaded skill or site recipe may name further commands; use those only as it shows.
+Use other commands only as shown by a loaded skill or site recipe.
 - Navigation and tabs: \`goto\`, \`back\`, \`forward\`, \`reload\`, \`getTabs\`, \`switchTab\`, \`createTab\`, \`closeTab\`.
-- Observe and interact: \`snapshot\`, \`text\`, \`html\`, \`evaluate\`, \`screenshot\`, \`click\`, \`type\`, \`select\`, \`checkbox\`, \`hover\`, \`scroll\`, \`solve\`.
+- Observe and interact: \`snapshot\`, \`text\`, \`html\`, \`evaluate\`, \`screenshot\`, \`click\`, \`type\`, \`select\`, \`checkbox\`, \`hover\`, \`scroll { selector?, direction? }\`, \`solve\`.
 - Wait: \`waitForSelector\`, \`waitForNavigation\`, \`waitForTimeout\`, \`waitForRequest\`, \`waitForResponse\`. For a click that navigates, pass \`waitUntil: "load"\` on the \`click\` itself instead of following it with \`waitForNavigation\`, which can miss a fast navigation.
 - Files, capture and secrets: \`readPdf\`, \`uploadFile\`, \`getDownloads\`, \`startRecording\`, \`stopRecording\`, \`liveURL\`, \`loadSecret\`, \`signInStatus\`, \`saveSecret\`, \`findSecrets\`, \`updateSecret\`, \`clearSecrets\`.
 - Reports and cleanup: \`reportSkillOutcome\`, \`reportOutcome\`, \`reportProfileAuthentication\`, \`close\`.

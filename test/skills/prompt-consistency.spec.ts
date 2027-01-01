@@ -35,6 +35,16 @@ describe('full agent prompt consistency', () => {
     expect(FULL.length).to.be.at.most(28098);
   });
 
+  it('documents scroll parameters and teaches a read-only lazy-list count in full mode', () => {
+    expect(section('Commands')).to.include('scroll { selector?, direction? }');
+    const skill = renderSkill('dynamic-content', false);
+    expect(skill).to.include('four scroll-and-wait pairs');
+    expect(skill).to.include('two more scroll-and-wait pairs');
+    expect(renderSkill('dynamic-content', true)).not.to.include(
+      'querySelectorAll',
+    );
+  });
+
   it('contains no untrue or circular statements', () => {
     for (const phrase of [
       'own call',
