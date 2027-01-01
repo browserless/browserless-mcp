@@ -12,7 +12,9 @@ export const LogsParamsSchema = z.object({
   endTime: z
     .string()
     .optional()
-    .describe('Exclusive RFC 3339 end time. Defaults to now when omitted.'),
+    .describe(
+      'Exclusive RFC 3339 end time. Must not be in the future. Omit it to read up to now, including for a period that ends today.',
+    ),
   limit: z
     .number()
     .int()
