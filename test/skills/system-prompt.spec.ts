@@ -4,10 +4,29 @@ import { renderSkill } from '../../src/skills/index.js';
 import {
   AGENT_SYSTEM_PROMPT,
   COMPLIANT_AGENT_SYSTEM_PROMPT,
+  HOSTED_AGENT_SYSTEM_PROMPT,
   SKILL_TOOL_DESCRIPTION,
   SERVER_INSTRUCTIONS,
   serverInstructions,
 } from '../../src/skills/system-prompt.js';
+
+it('asks for missing task details before tool use and still allows explicit searches', () => {
+  const server = serverInstructions(false)!.split('\n')[2];
+  expect(server).to.match(/ask the user before calling any tool/i);
+  expect(server).to.match(
+    /do not guess websites.*localhost.*existing browser sessions/i,
+  );
+  expect(server).to.match(
+    /if the user asks you to search or recommend options/i,
+  );
+
+  for (const prompt of [AGENT_SYSTEM_PROMPT, HOSTED_AGENT_SYSTEM_PROMPT]) {
+    const opening = prompt.split('\n## ')[0];
+    expect(opening).to.match(/ask the user before opening a browser/i);
+    expect(opening).to.match(/do not open guessed urls/i);
+    expect(opening).to.match(/unless the user asks you to search/i);
+  }
+});
 
 it('documents liveURL tab selection and handoff in both prompt variants', () => {
   for (const prompt of [AGENT_SYSTEM_PROMPT, COMPLIANT_AGENT_SYSTEM_PROMPT]) {
@@ -45,7 +64,7 @@ describe('profile import discovery', () => {
     );
     expect(text).to.match(/If the task needs sign-in[^\n]+profile-import/);
     expect(text.split('\n').filter(Boolean).length).to.be.at.most(10);
-    expect(text.length).to.be.at.most(1200);
+    expect(text.length).to.be.at.most(1500);
     expect(serverInstructions(true)).to.equal(undefined);
     expect(SKILL_TOOL_DESCRIPTION).to.include('**profile-import**');
   });
