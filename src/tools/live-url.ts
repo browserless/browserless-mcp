@@ -202,9 +202,9 @@ export function registerLiveURLTool(
       (inline
         ? 'To create a direct inline viewer in MCP Apps clients, use browserless_create_live_url instead. '
         : '') +
-      'Use pages to list browser tabs; mint=true adds per-tab live links. Reused links may be interactive, while new bulk links are view-only and pinned to their tabs. ' +
+      'Use pages to list browser tabs; mint=true adds per-tab live links. Reused links may be interactive, while new bulk links are view-only, pinned to their tabs, and keep the page size. ' +
       'Pages returns targetId, url, title, active, and browserContextId. Create accepts targetId to stream a specific tab; mode follow jumps to new tabs, while tab stays on one tab. ' +
-      'Create options default on the server: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
+      'Create options default on the server: view-only, jpeg, quality 70, resizable (view-only links too), browser interface shown (hidden with targetId). ' +
       "Link lifetime defaults to 15 minutes, capped by your plan's maximum session time and remaining browser time; creating a link does not keep the browser alive. " +
       'For a human handoff, pass instructions explaining what to do and when to click Done. ' +
       'Interactive creates and handoffs supply a generic instruction when omitted. For create, an empty string disables the card and Done button; view-only creates have no default instructions. ' +
@@ -315,7 +315,7 @@ export function registerLiveURLTool(
       surfaceForSession,
       description:
         'Create a live viewer for an existing browser and display it inline in MCP Apps clients. Other clients receive the viewer URL as JSON. ' +
-        'Use a running browserId, not an agent sessionId. Defaults: view-only, jpeg, quality 70, not resizable, browser interface shown (hidden with targetId). ' +
+        'Use a running browserId, not an agent sessionId. Defaults: view-only, jpeg, quality 70, resizable (view-only links too), browser interface shown (hidden with targetId). ' +
         'Use browserless_live_url action pages to find targetId; mode tab stays on that tab and follow jumps to new tabs. ' +
         'Creating a viewer does not keep the browser alive or pause automation. For a human handoff, use browserless_live_url action handoff, then browserless_show with its viewRef instead. ' +
         'Use browserless_live_url for status and close. Do not also call its create action or browserless_show for this direct viewer.',
