@@ -45,10 +45,16 @@ describe('profile import discovery', () => {
     );
     expect(text).to.match(/If the task needs sign-in[^\n]+profile-import/);
     expect(text.split('\n').filter(Boolean).length).to.be.at.most(10);
-    expect(text.length).to.be.at.most(1200);
+    expect(text.length).to.be.at.most(1500);
     expect(serverInstructions(true)).to.equal(undefined);
     expect(SKILL_TOOL_DESCRIPTION).to.include('**profile-import**');
   });
+});
+
+it('advertises a single scrape for public page text and links at initialization', () => {
+  expect(serverInstructions(false)).to.match(
+    /read-only[^\n]+browserless_smartscraper[^\n]+markdown[^\n]+links[^\n]+same scrape/,
+  );
 });
 
 describe('registration and credential guidance', () => {

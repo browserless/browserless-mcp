@@ -342,6 +342,10 @@ describe('MCP Server Integration', () => {
       expect(await toolNames(clients[0])).to.deep.equal(basicTools);
       for (const client of clients.slice(1))
         expect(await toolNames(client)).to.deep.equal(fullTools);
+      const scraper = (await clients[1].listTools()).tools.find(
+        ({ name }) => name === 'browserless_smartscraper',
+      );
+      expect(scraper?.description).to.match(/first for read-only lookups/);
       const showDescription = async (client: Client) =>
         (await client.listTools()).tools.find(
           ({ name }) => name === 'browserless_show',
