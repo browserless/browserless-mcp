@@ -7,11 +7,7 @@ already signed in.
 
 ## Recipe — reusing an existing profile
 
-Before creating a new profile, call `browserless_profiles` to list the profiles
-already saved for this token. If one matches the site you need, reuse it by
-passing its `name` as `profile` to the tool you're running — no new login
-needed. Only fall through to the creation recipe below when no suitable profile
-exists.
+If the task needs sign-in, including when the user says they're already logged in or asks to use their account, call `browserless_profiles` before browsing. Pass a matching profile's name as `profile` on the first browser call, without signing in again.
 
 Set `keepSessionAlive: true` on the initial existing-profile call so the browser
 stays open for the required next-batch saved-login report.
@@ -28,12 +24,16 @@ to peek at another tab, repeat that `targetId` in the report.
 `authenticated` only if a signed-in element is visible; `login_required` if you
 see a sign-in form or wall, or a Log in or Sign in link with no signed-in
 element; `challenge` for a captcha or verification wall;
-otherwise `unknown`. If the saved login turns out to be dead and you log in
-again, load `autonomous-login` and let it report with `newLoginActivity: true`.
+otherwise `unknown`.
+
+If the saved login has expired, report it before closing the session and try another matching profile in a new session if available. If none works, tell the user. Reusing a saved login does not authorize a new one. If the user authorizes a new login, load `autonomous-login` and let it report with `newLoginActivity: true`.
+
 Pass `sessionId` on every follow-up call, including reports and `close`;
 the session handle retains the profile, so repeating `profile` is optional.
 
 ## Recipe — creating a profile
+
+Only create a profile when no suitable profile exists and the user authorizes it.
 
 1. **Open a creation session.** Call `browserless_agent` with a top-level
    `createProfile` object — do NOT pass `profile` (the two are mutually

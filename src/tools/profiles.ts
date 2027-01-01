@@ -35,8 +35,8 @@ export function registerProfilesTool(
       'List the authentication profiles saved for the current token. ' +
       'A profile is a saved logged-in browser state (cookies + storage) that ' +
       'can be replayed by passing its name as `profile` to other tools. ' +
-      'Call this before a task that needs the browser to start signed in, to ' +
-      'discover which profiles already exist and pick one by name. ' +
+      'Call this before opening a site that needs sign-in, including when the user says they are already logged in or asks to use their account. ' +
+      'Pass the matching name as `profile` on the first browser call. ' +
       'Returns each profile name plus cookie/origin counts and last-used time.',
     parameters: ListProfilesParamsSchema,
     annotations: {
