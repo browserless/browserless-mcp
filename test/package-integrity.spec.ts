@@ -20,7 +20,7 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const conditionalCapability =
   'this.#capabilities.tools = globalThis.__browserlessMcpStaticTools ? {} : { listChanged: true };';
 const fastmcpFixture =
-  '  updateAuth(auth) {\n          streamEndpoint\n        });\n' +
+  '\tupdateAuth(auth) {\n\t\t\t\t\tsseEndpoint: httpConfig.sseEndpoint,\n' +
   'elicit: this.#createElicit(extra.requestId),';
 
 const distDir = () =>
@@ -617,6 +617,20 @@ describe('package integrity — installable by --omit=dev consumers', () => {
     );
     expect(sources.length).to.be.greaterThan(0);
     for (const source of sources) expect(source).to.include('get auth() {');
+  });
+
+  it('patches both fresh and cached tool lists and raw arguments in both Node formats', () => {
+    const sources = distSources().filter((s) => s.includes('cachedToolsList'));
+    expect(sources).to.have.length(2);
+    for (const source of sources) {
+      expect(source).to.include('surfaceForSession?.(auth)');
+      expect(source).to.include('describeForSession?.(auth)');
+      expect(
+        source.match(/tools: await describe\(cachedToolsList\)/g),
+      ).to.have.length(2);
+      expect(source).not.to.include('tools: cachedToolsList');
+      expect(source).to.include('tool.checkRawArguments?.(');
+    }
   });
 
   it('re-runs idempotently without error', () => {

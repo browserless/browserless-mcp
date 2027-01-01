@@ -109,8 +109,8 @@ patch({
   name: 'session auth accessor',
   dist: dirname(fastmcpEntry),
   files: /\.(cjs|js)$/,
-  from: '  updateAuth(auth) {',
-  to: '  get auth() {\n    return this.#auth;\n  }\n  updateAuth(auth) {',
+  from: 'updateAuth(auth) {',
+  to: 'get auth() {\n    return this.#auth;\n  }\n  updateAuth(auth) {',
 });
 
 // Keep the static cache; apply target-specific visibility, schemas and
@@ -121,10 +121,10 @@ patch({
   dist: dirname(fastmcpEntry),
   files: toolListFiles,
   required: false,
-  from: '      if (cachedToolsList) {',
+  from: 'if (cachedToolsList)',
   previous:
-    '      const auth = this.#auth;\n      const describe = (listed) => Promise.all(listed.map(async (tool) => {\n        const describeForSession = toolsMap.get(tool.name)?.describeForSession;\n        return describeForSession ? { ...tool, description: await describeForSession(auth) } : tool;\n      }));\n      if (cachedToolsList) {',
-  to: '      const auth = this.#auth;\n      const describe = async (listed) => (await Promise.all(listed.map(async (tool) => {\n        const definition = toolsMap.get(tool.name);\n        const surface = await definition?.surfaceForSession?.(auth);\n        if (surface === false) return undefined;\n        const description = await definition?.describeForSession?.(auth);\n        return { ...tool, ...(description === undefined ? {} : { description }), ...surface };\n      }))).filter((tool) => tool !== undefined);\n      if (cachedToolsList) {',
+    'const auth = this.#auth;\n      const describe = (listed) => Promise.all(listed.map(async (tool) => {\n        const describeForSession = toolsMap.get(tool.name)?.describeForSession;\n        return describeForSession ? { ...tool, description: await describeForSession(auth) } : tool;\n      }));\n      if (cachedToolsList)',
+  to: 'const auth = this.#auth;\n      const describe = async (listed) => (await Promise.all(listed.map(async (tool) => {\n        const definition = toolsMap.get(tool.name);\n        const surface = await definition?.surfaceForSession?.(auth);\n        if (surface === false) return undefined;\n        const description = await definition?.describeForSession?.(auth);\n        return { ...tool, ...(description === undefined ? {} : { description }), ...surface };\n      }))).filter((tool) => tool !== undefined);\n      if (cachedToolsList)',
 });
 patch({
   name: 'authenticated tool description responses',
@@ -140,18 +140,17 @@ patch({
   dist: dirname(fastmcpEntry),
   files: toolListFiles,
   required: false,
-  from: '        let args = request.params.arguments ?? {};',
-  to: '        const argumentError = await tool.checkRawArguments?.(request.params.arguments ?? {}, this.#auth);\n        if (argumentError) return { content: [{ type: "text", text: argumentError }], isError: true };\n        let args = request.params.arguments ?? {};',
+  from: 'let args = request.params.arguments ?? {};',
+  to: 'const argumentError = await tool.checkRawArguments?.(request.params.arguments ?? {}, this.#auth);\n        if (argumentError) return { content: [{ type: "text", text: argumentError }], isError: true };\n        let args = request.params.arguments ?? {};',
 });
 
-// FastMCP does not expose mcp-proxy's option to disable the legacy transport.
-// Set it explicitly for both stateful and stateless HTTP servers.
+// Disable the legacy transport for both stateful and stateless HTTP servers.
 patch({
   name: 'Streamable HTTP only',
   dist: dirname(fastmcpEntry),
   files: /\.(cjs|js)$/,
-  from: '          streamEndpoint\n        });',
-  to: '          sseEndpoint: null,\n          streamEndpoint\n        });',
+  from: 'sseEndpoint: httpConfig.sseEndpoint,',
+  to: 'sseEndpoint: null,',
 });
 
 // mcp-proxy is pinned only for our own installs (package.json overrides); npm
@@ -621,36 +620,34 @@ try {
   // without buffering history or deadlocking a valid replay's first write.
   patchReplay(edgeDist, 'activeSessionId', () => [
     [
-      'this._replaysInFlight.add(stream);\n    void (async () => {',
+      'this._replaysInFlight.add(stream);\n\t\t(async () => {',
       `let resolveReplayResponse;
     const replayResponse = new Promise(resolve => { resolveReplayResponse = resolve; });
     this._replaysInFlight.add(stream);
-    void (async () => {`,
+    (async () => {`,
     ],
     [
-      'send: async (eventId, message) => {\n            await this.writeSSEEventWithId(writer, eventId, message);',
+      'send: async (eventId, message) => {\n\t\t\t\t\tawait this.writeSSEEventWithId(writer, eventId, message);',
       'send: async (eventId, message) => {\n            resolveReplayResponse();\n            await this.writeSSEEventWithId(writer, eventId, message);',
     ],
     [
-      '        });\n        if (this._streamGeneration !== generation) {\n          return;',
-      `        });
+      '} });\n\t\t\t\tif (this._streamGeneration !== generation) return;',
+      `} });
         if (!streamId) {
           resolveReplayResponse(this.createErrorResponse(400, -32000, "Invalid replay cursor"));
           await this.closeQuietly(writer);
           return;
         }
         resolveReplayResponse();
-        if (this._streamGeneration !== generation) {
-          return;`,
+        if (this._streamGeneration !== generation) return;`,
     ],
     [
       'this._replaysInFlight.delete(stream);',
       'this._replaysInFlight.delete(stream);\n        resolveReplayResponse();',
     ],
     [
-      '})().catch(() => {\n    });\n    return new Response(readable, {',
-      `})().catch(() => {
-    });
+      '})().catch(() => {});\n\t\treturn new Response(readable, {',
+      `})().catch(() => {});
     const refusal = await replayResponse;
     if (refusal) return refusal;
     return new Response(readable, {`,
