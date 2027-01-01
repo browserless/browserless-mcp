@@ -17,6 +17,19 @@ import {
   registerMediaPreviewRoute,
 } from './resources/media-preview.js';
 import { registerCloseRoute } from './resources/close-route.js';
+import {
+  isBrowserSetupRequest,
+  registerDiscoverabilityRoutes,
+  setupPage,
+} from './resources/discoverability.js';
+import {
+  SERVER_DESCRIPTION,
+  SERVER_NAME,
+  SERVER_TITLE,
+  SERVER_VERSION,
+  SERVER_WEBSITE_URL,
+  serverIcons,
+} from './lib/server-metadata.js';
 import { clearSession, closeDownloads } from './lib/download-store.js';
 import { dropMcpSession, startSweepTimer } from './lib/agent-client.js';
 import {
@@ -63,6 +76,10 @@ const pkg = JSON.parse(
     'utf-8',
   ),
 ) as { version: `${number}.${number}.${number}` };
+
+(
+  globalThis as { __browserlessMcpServerDescription?: string }
+).__browserlessMcpServerDescription = SERVER_DESCRIPTION;
 
 const config = getConfig();
 
@@ -194,6 +211,24 @@ const hybridAuthenticate =
         let owner: BrowserlessSession | undefined;
         let session: BrowserlessSession | undefined;
         try {
+          const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+          if (
+            isBrowserSetupRequest({
+              method: request.method ?? '',
+              path,
+              accept: Array.isArray(request.headers.accept)
+                ? request.headers.accept.join(',')
+                : request.headers.accept,
+              sessionId: sid,
+            })
+          )
+            throw new Response(setupPage(config), {
+              status: 200,
+              headers: {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+              },
+            });
           // Refuse before SDK dispatch: an unpatched replay implementation can
           // turn an empty store result into an indefinitely open 200 stream.
           if (
@@ -260,11 +295,12 @@ const hybridAuthenticate =
 ).__browserlessMcpStaticTools = isCompliant(config);
 
 const server = new FastMCP<BrowserlessSession>({
-  name: 'browserless-mcp',
-  version: pkg.version,
-  ...(serverInstructions(config.complianceMode)
-    ? { instructions: serverInstructions(config.complianceMode) }
-    : {}),
+  name: SERVER_NAME,
+  title: SERVER_TITLE,
+  version: SERVER_VERSION,
+  websiteUrl: SERVER_WEBSITE_URL,
+  icons: serverIcons(config.mcpBaseUrl),
+  instructions: serverInstructions(config.complianceMode),
   ...(oauthProvider ? { auth: oauthProvider } : {}),
   authenticate: hybridAuthenticate,
 });
@@ -401,6 +437,7 @@ startSweepTimer();
 startSessionReaper(() => server.sessions);
 
 if (config.transport === 'httpStream') {
+  registerDiscoverabilityRoutes(server, config);
   server.start({
     transportType: 'httpStream',
     httpStream: {

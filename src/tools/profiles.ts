@@ -7,6 +7,7 @@ import type {
   McpConfig,
   ProfileSummary,
 } from '../@types/types.js';
+import { structuredResult } from '../lib/tool-output.js';
 
 export const ListProfilesParamsSchema = z.object({
   limit: z
@@ -39,6 +40,17 @@ export function registerProfilesTool(
       'discover which profiles already exist and pick one by name. ' +
       'Returns each profile name plus cookie/origin counts and last-used time.',
     parameters: ListProfilesParamsSchema,
+    outputSchema: z.object({
+      profiles: z
+        .array(
+          z
+            .object({
+              name: z.string().describe('Profile name to pass as profile.'),
+            })
+            .passthrough(),
+        )
+        .describe('Saved authentication profiles for this token.'),
+    }),
     annotations: {
       title: 'Browserless Profiles',
       readOnlyHint: true,
@@ -56,12 +68,15 @@ export function registerProfilesTool(
     }),
     format: (profiles) => {
       if (profiles.length === 0) {
-        return [
-          {
-            type: 'text' as const,
-            text: "No saved profiles for this token. Create one by running an authenticated session with `createProfile` (see the auth-profile skill), or, when you are running on the user's own machine, import their local Chrome/Brave/Edge sign-ins with the Browserless CLI (load the `profile-import` skill).",
-          },
-        ];
+        return structuredResult(
+          [
+            {
+              type: 'text' as const,
+              text: "No saved profiles for this token. Create one by running an authenticated session with `createProfile` (see the auth-profile skill), or, when you are running on the user's own machine, import their local Chrome/Brave/Edge sign-ins with the Browserless CLI (load the `profile-import` skill).",
+            },
+          ],
+          { profiles },
+        );
       }
       const list = profiles
         .map(
@@ -69,12 +84,15 @@ export function registerProfilesTool(
             `- ${p.name} — ${p.cookieCount} cookies, ${p.originCount} origins (last used: ${p.lastUsedAt ?? 'never used'})`,
         )
         .join('\n');
-      return [
-        {
-          type: 'text' as const,
-          text: `## Saved Profiles (${profiles.length})\n\n${list}\n\nPass a profile's name as \`profile\` to reuse its logged-in state.`,
-        },
-      ];
+      return structuredResult(
+        [
+          {
+            type: 'text' as const,
+            text: `## Saved Profiles (${profiles.length})\n\n${list}\n\nPass a profile's name as \`profile\` to reuse its logged-in state.`,
+          },
+        ],
+        { profiles },
+      );
     },
   });
 }

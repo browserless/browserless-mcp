@@ -14,6 +14,7 @@ import {
   send,
 } from '../lib/agent-client.js';
 import { defineTool, assertHttpScheme } from '../lib/define-tool.js';
+import { structuredResult } from '../lib/tool-output.js';
 
 const MAX_CHECKOUT_AMOUNT_MINOR = 5_000;
 const OUTCOME_REPORT_TTL_MS = 15 * 60 * 1_000;
@@ -510,6 +511,15 @@ export function registerStripeLinkCheckoutTool(
         'Create requires the latest browserless_agent sessionId. Pass payment-field deep selectors whenever a card form is shown, including Stripe-hosted checkout; omit them only for a pure Link Pay Token handoff. ' +
         'Resume retrieves and fills only after Link approval; payment credentials never reach this tool.',
       parameters: StripeLinkCheckoutParamsSchema,
+      outputSchema: z
+        .object({
+          status: z.string().describe('Checkout status.'),
+          checkout_id: z
+            .string()
+            .optional()
+            .describe('Checkout id for later actions.'),
+        })
+        .passthrough(),
       annotations: {
         title: 'Browserless Stripe Link Checkout',
         readOnlyHint: false,
@@ -722,12 +732,16 @@ export function registerStripeLinkCheckoutTool(
         ['create', 'resume', 'cancel', 'report'].includes(params.action)
           ? { action: params.action }
           : {},
-      format: (result) => [
-        {
-          type: 'text' as const,
-          text: JSON.stringify(result, null, 2),
-        },
-      ],
+      format: (result) =>
+        structuredResult(
+          [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+          result,
+        ),
     },
   );
 }

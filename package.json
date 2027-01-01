@@ -50,6 +50,8 @@
     "build/src/**/*.d.ts",
     "build/src/**/*.md",
     "build/src/**/*.html",
+    "build/src/**/*.svg",
+    "build/src/**/*.png",
     "bin/*",
     "scripts/*.mjs",
     "README.md"
@@ -71,7 +73,7 @@
     "postinstall": "node scripts/patch-fastmcp.mjs",
     "prepare": "husky && node scripts/ci/picomatch-security.mjs apply",
     "prettier": "prettier '{src,test,bin,.github}/**/*.{js,ts,json,yml,yaml,md}' --log-level error --write",
-    "build:templates": "mkdir -p build/src/lib && cp src/lib/*.html build/src/lib/",
+    "build:templates": "mkdir -p build/src/lib build/src/assets && cp src/lib/*.html build/src/lib/ && cp src/assets/* build/src/assets/",
     "build:widgets": "node scripts/build-widgets.mjs",
     "start:local": "node scripts/local-mcp.mjs"
   },

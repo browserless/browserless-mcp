@@ -451,7 +451,7 @@ describe('browserless_smartscraper tool', () => {
     const addTool = sinon.spy(server, 'addTool');
     registerSmartScraperTool(server, mockConfig);
     expect(addTool.firstCall.args[0].description).to.include(
-      'link that works for one hour',
+      'one-hour link unless a saved profile or custom headers were used',
     );
     for (const description of [
       addTool.firstCall.args[0].description,

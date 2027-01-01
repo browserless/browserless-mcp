@@ -5,6 +5,7 @@ import { accountQuery } from '../lib/account-api.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { defineTool } from '../lib/define-tool.js';
 import type { McpConfig } from '../@types/types.js';
+import { structuredResult } from '../lib/tool-output.js';
 
 export const AccountParamsSchema = z.object({
   action: z
@@ -166,6 +167,19 @@ export function registerAccountTool(
       'to answer "what plan am I on", "how many units are left", or "which ' +
       'keys exist". Read-only, and never returns API token values.',
     parameters: AccountParamsSchema,
+    outputSchema: z
+      .object({
+        action: z
+          .enum(['billing', 'keys'])
+          .describe('Account read that was requested.'),
+        plan: z.string().nullable().optional().describe('Plan name.'),
+        apiKeys: z
+          .array(z.unknown())
+          .nullable()
+          .optional()
+          .describe('API key summaries without token values.'),
+      })
+      .passthrough(),
     annotations: {
       title: 'Browserless Account',
       readOnlyHint: true,
@@ -191,22 +205,28 @@ export function registerAccountTool(
     }),
     format: (summary, params) => {
       if (!summary) {
-        return [
+        return structuredResult(
+          [
+            {
+              type: 'text' as const,
+              text: 'No account was found for this API token.',
+            },
+          ],
+          { action: params.action, found: false },
+        );
+      }
+      return structuredResult(
+        [
           {
             type: 'text' as const,
-            text: 'No account was found for this API token.',
+            text:
+              params.action === 'keys'
+                ? formatKeys(summary)
+                : formatBilling(summary),
           },
-        ];
-      }
-      return [
-        {
-          type: 'text' as const,
-          text:
-            params.action === 'keys'
-              ? formatKeys(summary)
-              : formatBilling(summary),
-        },
-      ];
+        ],
+        { action: params.action, found: true, ...summary },
+      );
     },
   });
 }

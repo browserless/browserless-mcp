@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { accountQuery } from '../lib/account-api.js';
 import { AnalyticsHelper } from '../lib/analytics.js';
 import { defineTool } from '../lib/define-tool.js';
+import { structuredResult } from '../lib/tool-output.js';
 import { FEEDBACK_TOOL_NAME } from '../lib/feedback-hint.js';
 import { redactSecrets } from '../lib/redact.js';
 import type { McpConfig } from '../@types/types.js';
@@ -139,6 +140,9 @@ export function registerFeedbackTool(
       'content the user has not approved. For a tool error, include the sessionId ' +
       'or request id if you have one.',
     parameters: FeedbackParamsSchema,
+    outputSchema: z.object({
+      issueNumber: z.number().describe('Support ticket number.'),
+    }),
     annotations: {
       title: 'Send feedback to Browserless',
       readOnlyHint: false,
@@ -222,12 +226,15 @@ export function registerFeedbackTool(
           "Feedback couldn't be sent right now. Try again later.",
         );
       }
-      return [
-        {
-          type: 'text' as const,
-          text: `Feedback sent to Browserless (ticket #${issueNumber}). The team may follow up by email.`,
-        },
-      ];
+      return structuredResult(
+        [
+          {
+            type: 'text' as const,
+            text: `Feedback sent to Browserless (ticket #${issueNumber}). The team may follow up by email.`,
+          },
+        ],
+        { issueNumber },
+      );
     },
   });
 }

@@ -302,9 +302,27 @@ describe('MCP Server Integration', () => {
         .and.include('activate: false');
       expect(enterprise.description).not.to.include('## Command parameters');
       expect(legacy.inputSchema).to.deep.equal(paid.inputSchema);
-      expect(enterprise.description)
+      expect(enterprise.description).to.include(
+        'browserless://docs/browser-agent',
+      );
+      const guidance = await clients[3].readResource({
+        uri: 'browserless://docs/browser-agent',
+      });
+      const guidanceText = guidance.contents
+        .map((item) => ('text' in item ? item.text : ''))
+        .join('\n');
+      expect(guidanceText)
         .to.include('## Site recipes')
         .and.include('handoff_status');
+      const basicGuidance = await clients[0].readResource({
+        uri: 'browserless://docs/browser-agent',
+      });
+      const basicGuidanceText = basicGuidance.contents
+        .map((item) => ('text' in item ? item.text : ''))
+        .join('\n');
+      expect(basicGuidanceText)
+        .to.include('Do not call browserless_skill with site')
+        .and.not.include('{ site:');
       expect(enterprise.inputSchema).to.deep.equal(paid.inputSchema);
       const toolNames = async (client: Client) =>
         (await client.listTools()).tools.map(({ name }) => name).sort();

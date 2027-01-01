@@ -10,6 +10,7 @@ import {
   storeDownload,
 } from '../lib/download-store.js';
 import { downloadNativeFile } from '../lib/native-file-download.js';
+import { structuredResult } from '../lib/tool-output.js';
 
 export function registerStageFileTool(
   server: FastMCP,
@@ -22,13 +23,32 @@ export function registerStageFileTool(
     name: 'browserless_stage_file',
     description:
       'Stage a native client file from a trusted file host for browserless_agent uploadFile. Pass the returned handle as files: [{ handle }]; it is reusable by the same token until expiry.',
+    outputSchema: z.object({
+      handle: z
+        .string()
+        .describe('Reusable upload handle for browserless_agent uploadFile.'),
+      filename: z.string().describe('Stored file name.'),
+      mimeType: z.string().describe('Stored MIME type.'),
+      size: z.number().describe('Decoded file size in bytes.'),
+    }),
     parameters: z.object({
-      file: z.object({
-        download_url: z.string().min(1),
-        file_id: z.string().min(1),
-        mime_type: z.string().optional(),
-        file_name: z.string().optional(),
-      }),
+      file: z
+        .object({
+          download_url: z
+            .string()
+            .min(1)
+            .describe('Native client download URL for the file to stage.'),
+          file_id: z.string().min(1).describe('Native client file identifier.'),
+          mime_type: z
+            .string()
+            .optional()
+            .describe('Optional MIME type of the staged file.'),
+          file_name: z
+            .string()
+            .optional()
+            .describe('Optional file name to store with the staged file.'),
+        })
+        .describe('Native client file descriptor supplied by the host.'),
     }),
     _meta: { 'openai/fileParams': ['file'] },
     annotations: {
@@ -57,6 +77,10 @@ export function registerStageFileTool(
         size: stored.size,
       };
     },
-    format: (result) => [{ type: 'text', text: JSON.stringify(result) }],
+    format: (result) =>
+      structuredResult(
+        [{ type: 'text', text: JSON.stringify(result) }],
+        result,
+      ),
   });
 }

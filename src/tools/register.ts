@@ -31,6 +31,7 @@ import { registerStageFileTool } from './stage-file.js';
 import { registerPdfTool } from './pdf.js';
 import { registerScreenshotTool } from './screenshot.js';
 import { registerDownloadResource } from '../resources/download-resource.js';
+import { registerAgentGuidanceResource } from '../resources/agent-guidance.js';
 
 // Registers the whole surface (tools/resources/prompts) so the compliance gate
 // covers all a reviewer lists. Each item declares 'both'|'full'|'compliant' — no positional
@@ -86,7 +87,10 @@ export function registerSurface(
     // agent + skill tools
     {
       surface: 'full',
-      register: () => registerAgentTools(server, config, analytics, true),
+      register: () => {
+        registerAgentGuidanceResource(server, config);
+        registerAgentTools(server, config, analytics, true);
+      },
     },
     {
       surface: 'both',

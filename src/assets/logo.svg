@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="-16.556 -8.163 51.269 51.269" role="img" aria-label="Browserless logo">
+  <style>
+    .logo { fill: #111111; }
+    @media (prefers-color-scheme: dark) { .logo { fill: #ffffff; } }
+  </style>
+  <path class="logo" d="M11.6737 15.6821V6.95583L7.76842 4.65057V24.04L14.2421 21.0085L14.2526 25.2506L3.92632 30.3874V2.32425L0.0421053 0.0400391L0 32.3874L3.74737 34.9032L18.1579 27.7453L18.1368 19.4927L11.6737 15.6821Z"/>
+</svg>

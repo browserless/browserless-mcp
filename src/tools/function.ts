@@ -130,32 +130,7 @@ export function registerFunctionTool(
     name: 'browserless_function',
     failureStatus: { origin: 'api', badRequest: 'SCRIPT_ERROR' },
     description:
-      'Execute custom Puppeteer JavaScript code on the Browserless cloud. ' +
-      'Your function receives a Puppeteer `page` object and optional `context` data. ' +
-      '\n\n' +
-      'Set toDisk=true to save any result, including JSON/text, outside the conversation. ' +
-      'Native MCP sessions save binary results by default; toDisk=false explicitly requests inline analysis. ' +
-      'Saving follows the returned delivery instructions and requires a verified client path. ' +
-      '\n\nFor inline analysis:\n' +
-      'What the function returns decides the response:\n' +
-      '  - Bytes (a Uint8Array), e.g. `return await page.screenshot({ type: "jpeg" })` or ' +
-      '`return await page.pdf()`: the file type is detected from the bytes. PNG/JPEG/WebP → ' +
-      'vision content block (~1.5K tokens); MP3/WAV → audio content block; PDFs are attached ' +
-      'with an HTTP link that works for one hour or a stdio file path that lasts up to 15 minutes, ' +
-      'unless you use a saved `profile`. Other files are attached without a link. ' +
-      'To turn a public page into a PDF, use browserless_pdf.\n' +
-      '  - A string → text\n' +
-      '  - Any other object or array → JSON text. A `{ data, type }` wrapper is NOT unwrapped, ' +
-      'so wrapped bytes come back as a huge JSON text that fails the limit below\n' +
-      '\n' +
-      'Return the Uint8Array as-is: `Buffer` is not available inside the function, and a ' +
-      'base64 string comes back as text, not an image.\n' +
-      '\n' +
-      'Text responses are capped at 200,000 characters (~50K tokens). Larger text payloads ' +
-      'will be rejected — filter or summarize inside your function, or return the raw bytes ' +
-      'if you actually meant to return a file.\n' +
-      '\n' +
-      'Useful for complex scraping, form filling, or any browser automation that requires custom code.',
+      'Run custom Puppeteer JavaScript on Browserless. The default export receives { page, context }. Return a string for text, an object for JSON, or bytes with `return await page.screenshot()` or `return await page.pdf()`. A `{ data, type }` wrapper is NOT unwrapped. Return the Uint8Array as-is: Buffer is unavailable and base64 comes back as text. Use toDisk to save the result outside the conversation. Text is capped at 200,000 characters. Eligible PDFs include a link that works for one hour. Otherwise follow the delivery instructions in the reply. For a public page PDF, prefer browserless_pdf.',
     parameters: FunctionParamsSchema,
     annotations: {
       title: 'Browserless Function',

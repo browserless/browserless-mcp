@@ -13,7 +13,12 @@ import { mediaOrigin } from '../lib/agent-media.js';
 import { AgentRunSummarySchema } from '../lib/agent-run-view.js';
 import { isBasicAgentTarget } from '../lib/agent-capabilities.js';
 
-const ViewParams = z.object({ viewRef: z.string().max(128) });
+const ViewParams = z.object({
+  viewRef: z
+    .string()
+    .max(128)
+    .describe('Exact viewRef returned by the producer tool.'),
+});
 const showDescription =
   'Display a prepared Browserless replay, screenshot gallery, video, human handoff, account usage, active sessions, request-log explorer, or hosted agent run timeline inline. Pass the exact viewRef returned by its producer tool. Never repeats browser actions, downloads, or creates another handoff.';
 
@@ -102,6 +107,7 @@ export function registerShowTools(
     parameters: ViewParams,
     outputSchema: ShowOutputSchema,
     annotations: {
+      title: 'Show Browserless View',
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
@@ -142,6 +148,7 @@ export function registerShowTools(
       parameters: ViewParams,
       outputSchema: HandoffStateSchema.extend({ sessionId: z.string() }),
       annotations: {
+        title: 'Read Handoff State',
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
@@ -163,14 +170,22 @@ export function registerShowTools(
     description:
       'Widget-only reader for a prepared replay. Not a rendering tool. Use the original viewRef and opaque cursor; never fetch replay data into the conversation.',
     parameters: ViewParams.extend({
-      cursor: z.string().max(128).optional(),
-      encoding: z.enum(['identity', 'gzip']).default('identity'),
+      cursor: z
+        .string()
+        .max(128)
+        .optional()
+        .describe('Opaque cursor from the previous view-data page.'),
+      encoding: z
+        .enum(['identity', 'gzip'])
+        .default('identity')
+        .describe('Payload encoding requested by the widget.'),
     }),
     outputSchema: z.object({
       complete: z.boolean(),
       nextCursor: z.string().optional(),
     }),
     annotations: {
+      title: 'Read View Data',
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,

@@ -395,19 +395,10 @@ export function registerSessionsTool(
   defineTool<SessionsParams, SessionsResult>(server, config, analytics, {
     name: 'browserless_sessions',
     description:
-      'Inspect the sessions on the Browserless account behind the current API ' +
-      'token: browsers running right now, persistent sessions saved on ' +
-      'dedicated workers, recorded session replays, and 1Password credential ' +
-      'integrations. Use it to answer "what is running", "did my session ' +
-      'survive", or "what got recorded". Read-only — it never stops a session. ' +
-      'Action `replay` downloads one recording and returns a fully self-contained ' +
-      'playable rrweb page, needing no network to render: display it inline if ' +
-      'you can render HTML, otherwise ' +
-      'build an artifact from the returned instructions so the user can watch it. ' +
-      'Always show the replay — never just summarise it in words.' +
+      'Read account sessions: running browsers, persistent sessions, replays, and credential integrations. Read-only. Action replay returns a playable recording; show it rather than only summarizing it.' +
       (isCompliant(config)
         ? ''
-        : ' For MCP Apps clients, actions active and replay return a viewRef without rendering. Call browserless_show with that exact reference to display the result; do not read or repeat recording data.'),
+        : ' MCP Apps clients receive a viewRef for active and replay; call browserless_show with that reference.'),
     parameters: SessionsParamsSchema,
     annotations: {
       title: 'Browserless Sessions',
