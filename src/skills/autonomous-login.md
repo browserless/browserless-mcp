@@ -96,6 +96,8 @@ so it may follow `clearSecrets` — after a `loadSecret` fill the verifying
 Pass `sessionId` on every follow-up call, including reports and `close`;
 the session handle retains the profile, so repeating `profile` is optional.
 
+When the result says "Saved login works", send the `saveProfile` command it gives before `close`; otherwise the new login is lost when the browser closes. Follow the exceptions in the notice.
+
 None holds:
 
 - Error matching `/invalid|incorrect|wrong|doesn'?t match|not recognized|please try again/i` → `INVALID_CREDENTIALS`.

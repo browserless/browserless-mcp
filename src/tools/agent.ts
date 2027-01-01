@@ -922,7 +922,12 @@ export const SAVED_LOGIN_REMINDER =
 type SavedLoginOutcome = 'login_required' | 'challenge' | 'unknown';
 
 const SAVED_LOGIN_RESAVE =
-  'offer to sign them in again and update the saved profile. Follow auth-profile and ask before replacing a saved profile. For a profile imported from their own browser, follow the Dead login step in profile-import instead.';
+  'offer to sign them in again, following auth-profile, and report the new sign-in. If that result says "Saved login works", send the save command it gives without a second question. Otherwise ask before replacing a saved profile. For a profile imported from their own browser, follow the Dead login step in profile-import instead.';
+
+export const savedLoginSaveNotice = (profile: string): string =>
+  'Saved login works. Keep it fresh: before `close`, send ' +
+  `\`{ "method": "saveProfile", "params": { "name": ${JSON.stringify(profile)}, "overwrite": true } }\` ` +
+  'and check for `ok: true`. The profile keeps its other sites. No need to ask first, and do not create a copy. Skip it only if the user asked you not to change the profile, or this browser is now signed in to a different account than the profile was made for.';
 
 export const savedLoginNotice = (
   outcome: SavedLoginOutcome,
@@ -934,11 +939,11 @@ export const savedLoginNotice = (
   const expectedAccess = `If the user expects this profile to be signed in to ${site}, or if ${site} is a sign-in redirect for a site the user expected the profile to restore access to,`;
   switch (outcome) {
     case 'login_required':
-      return `Saved login expired: the ${saved} opened ${site}, but the first page was signed out. ${expectedAccess} tell them first that their saved login did not restore the expected access. Then ${SAVED_LOGIN_RESAVE}`;
+      return `Saved login did not work: the ${saved} opened ${site}, but the first page was signed out. If you picked this profile yourself, call browserless_profiles with \`site\` once and try one other profile that fits the same account. ${expectedAccess} tell them first that their saved login did not restore the expected access. Then ${SAVED_LOGIN_RESAVE}`;
     case 'challenge':
       return `Saved login blocked: ${site} showed a captcha or verification check when the ${saved} opened it, so the saved login could not be confirmed. ${expectedAccess} tell them this before any other answer. If the check does not clear, ${SAVED_LOGIN_RESAVE}`;
     case 'unknown':
-      return `Saved login not confirmed: the ${saved} opened ${site} without any visible signed-in evidence. If the user expected signed-in access for this task and either the requested content is missing or you notice a Log in or Sign in link, tell them first that their saved login may have expired, and ${SAVED_LOGIN_RESAVE} Otherwise continue the task.`;
+      return `Saved login not confirmed: the ${saved} opened ${site} without any visible signed-in evidence. If the user expected signed-in access for this task and either the requested content is missing or you notice a Log in or Sign in link, tell them first that their saved login may not work any more, and ${SAVED_LOGIN_RESAVE} Otherwise continue the task.`;
   }
 };
 
@@ -985,14 +990,18 @@ export const nextProfileAuthState = (
     targetHosts: new Map(state?.targetHosts),
     activeTargetId: state?.activeTargetId ?? activeTargetId,
     activeHost: state?.activeHost,
+    saveDue: state?.saveDue,
   };
   const arm = (host: string | undefined): void => {
     if (host && !next.reportedHosts.has(host)) next.pendingHosts.add(host);
   };
   for (const { method, params, result } of commands) {
     if (method === 'reportProfileAuthentication') {
-      if ((result as { recorded?: boolean } | undefined)?.recorded !== true)
-        continue;
+      const report = result as
+        { recorded?: boolean; saveRecommended?: true } | undefined;
+      if (report?.recorded !== true) continue;
+      if (params?.outcome !== 'unknown')
+        next.saveDue = report.saveRecommended === true;
       const target = params?.targetId as string | undefined;
       // checkpointId is an opaque label, not evidence of the reported page.
       const host = reportedProfileHost(next, target);
@@ -1001,6 +1010,12 @@ export const nextProfileAuthState = (
         next.pendingHosts.delete(host);
       }
       continue;
+    }
+    if (
+      method === 'saveProfile' &&
+      (result as { ok?: boolean } | undefined)?.ok === true
+    ) {
+      next.saveDue = false;
     }
     // Network waits return a request URL, which may be on another host.
     if (method === 'waitForRequest' || method === 'waitForResponse') continue;
@@ -2033,6 +2048,14 @@ export const runAgentCommands = async (
   }
 
   let lastSession: ActiveSession | undefined;
+  const saveNotice = (session: ActiveSession): string =>
+    options.extras &&
+    keepAlive &&
+    !session.creationSessionId &&
+    session.profile &&
+    session.profileAuth?.saveDue
+      ? savedLoginSaveNotice(session.profile)
+      : '';
   // A retry keeps downloads from the browser it replaced, so every one counts.
   const runSessions: ActiveSession[] = [];
   const link = () =>
@@ -2897,6 +2920,12 @@ export const runAgentCommands = async (
     // Nothing user-facing ran (only close and/or outcome reports), so
     // there is no page result to format.
     if (reportable.length === 0) {
+      const reminder =
+        !closedDuringBatch &&
+        agentSession.ws.readyState === agentSession.ws.OPEN &&
+        commands.some((cmd) => cmd.method === 'reportOutcome')
+          ? saveNotice(agentSession)
+          : '';
       return [
         {
           type: 'text' as const,
@@ -2904,7 +2933,7 @@ export const runAgentCommands = async (
             ? 'Browser session closed.'
             : !keepAlive && !createProfile && !attachSessionId
               ? oneShotClosedNotice(agentSession.handle, verdict !== undefined)
-              : 'Done.',
+              : ['Done.', reminder].filter(Boolean).join('\n\n'),
         },
       ];
     }
@@ -3061,6 +3090,7 @@ export const runAgentCommands = async (
       !closedDuringBatch
         ? SAVED_LOGIN_REMINDER
         : '',
+      !closedDuringBatch ? saveNotice(agentSession) : '',
       siteNotice,
       repeatWarning,
       deferredCommands.length
@@ -3385,13 +3415,17 @@ export const runAgentCommands = async (
     if (err instanceof Error && savedLoginNotices.size) {
       err.message += `\n\n${[...savedLoginNotices.values()].join('\n\n')}`;
     }
-    if (
-      options.extras &&
-      err instanceof Error &&
-      lastSession?.profileAuth?.pendingHosts.size &&
-      keepAlive
-    ) {
-      // Only the exact browser that survived can accept a follow-up report.
+    const followUpNotices =
+      lastSession && options.extras && keepAlive
+        ? [
+            lastSession.profileAuth?.pendingHosts.size
+              ? SAVED_LOGIN_REMINDER
+              : '',
+            saveNotice(lastSession),
+          ].filter(Boolean)
+        : [];
+    if (err instanceof Error && lastSession && followUpNotices.length) {
+      // Only the exact browser that survived can accept a follow-up command.
       try {
         if (
           getActiveSessionByHandle(
@@ -3401,13 +3435,13 @@ export const runAgentCommands = async (
             userId,
           ) === lastSession
         ) {
-          err.message += `\n\n${SAVED_LOGIN_REMINDER}`;
+          err.message += `\n\n${followUpNotices.join('\n\n')}`;
           if (!err.message.includes(`sessionId: ${lastSession.handle}`)) {
             err.message += `\n\n${sessionLine(lastSession, compliant)}`;
           }
         }
       } catch {
-        // No surviving browser to report against.
+        // No surviving browser for the follow-up commands.
       }
     }
     if (

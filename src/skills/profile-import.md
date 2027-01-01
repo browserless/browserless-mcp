@@ -8,8 +8,8 @@ containers without access to that browser must use the creation recipe in
 
 ## Recipe
 
-1. **Check existing profiles.** Call `browserless_profiles`. The listing gives
-   saved names and counts, not host or origin metadata. Have the user
+1. **Check existing profiles.** Call `browserless_profiles` with `site`. The
+   listing shows the sites a profile holds, not the account. Have the user
    confirm the exact saved profile name for the target host before reusing it
    and stopping this import recipe; do not infer a match from the name alone.
    Otherwise continue the import recipe.
