@@ -198,7 +198,9 @@ export function registerLiveURLTool(
     surfaceForSession,
     description:
       'Create, inspect, or close a live viewer link for an existing browser through REST, without an agent connection. ' +
-      'Returns JSON without opening a widget. Direct create does not pause automation. ' +
+      'Returns JSON without opening a widget. ' +
+      'Unless you already know the running browser ID, call `browserless_sessions` with `action: "active"` first and use the returned browser ID as `browserId`; this ID is different from an agent `sessionId`. ' +
+      'Direct create does not pause automation. ' +
       (inline
         ? 'To create a direct inline viewer in MCP Apps clients, use browserless_create_live_url instead. '
         : '') +
@@ -275,7 +277,7 @@ export function registerLiveURLTool(
         LiveURLParamsSchema.parse(params);
       if (!browserId)
         throw new UserError(
-          'browserId is required for create, status, close, and pages.',
+          'browserId is required for create, status, close, and pages. Call browserless_sessions with action "active" and retry with the running browser ID.',
         );
       if (action === 'pages') return client.listPages(browserId, mint);
       if (action === 'create') {
