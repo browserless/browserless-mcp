@@ -137,7 +137,7 @@ export function registerSearchTool(
       : 'Search the web using Browserless and optionally scrape each result. ' +
         'Performs web searches via SearXNG and can return results from web, news, or images. ' +
         'Optionally scrape each result URL to get markdown, HTML, links, or screenshots. ' +
-        'Useful for research, gathering information, and finding relevant web pages.',
+        'For an open-ended recommendation, start with one broad search and stop repeating similar searches once the results support a recommendation.',
     // Cast: Zod's generic is invariant, so the ternary needs it. The compliant .pick
     // schema is a structural subtype; FastMCP's runtime schema + compliance spec are the real guards.
     parameters: (compliant

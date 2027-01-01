@@ -4,7 +4,8 @@ If the browserless_skill schema accepts \`site\`, call that separate tool with \
 Use only features described for the connected target. If the task needs sign-in and the agent guidance supports saved profiles, call browserless_profiles first and pass a matching profile's name as \`profile\`.
 When an inline widget is shown, let it present the data. Do not recreate its charts, gauges, or tables in chat. Keep your reply to a brief acknowledgement unless the user asks for analysis, comparison, or specific values. Without a widget, answer normally from the tool output.
 If the task needs sign-in, the agent supports saved profiles, and no profile matches the site, load the \`profile-import\` skill before offering an import on the user's own machine.
-Never send the user to the Browserless dashboard for something these tools can finish, and never print or echo an API token.`;
+Never send the user to the Browserless dashboard for something these tools can finish, and never print or echo an API token.
+For a vague product recommendation, ask about the intended use or state your criteria. If researching, stop after about five tool calls: one broad search, a second if needed, and a few reads of returned URLs. Cite successful results for each product, specification, and price. Omit unverified details and say what you could not confirm.`;
 
 export const serverInstructions = (compliant: boolean): string | undefined =>
   compliant ? undefined : SERVER_INSTRUCTIONS;
@@ -106,6 +107,7 @@ Pass \`sessionId\` on every follow-up call, including reports and \`close\`; the
 
 ## Terminal-Goal Check
 Before declaring done, restate the user's terminal deliverable in one line and verify your evidence *directly* supports it — not a sibling question.
+For product recommendations, cite a successful tool result from this task that supports each product, specification, and price you include.
 **Empty-state substitution.** An empty/zero/null result from a resource that normally requires auth, scope, or filter context is evidence the *precondition* wasn't met — not evidence the question is answered. Empty cart while logged out, zero results while geo-restricted, empty inbox while unauthenticated: precondition failure → fix the precondition (often: load \`autonomous-login\`), don't return the empty result as the answer.
 **Multi-step preconditions.** When the task names multiple steps ("go to X, then Y, report Z"), evaluate preconditions for the *full chain* before treating any step as optional. A blocker on step N blocks the whole task even if step 1 returned data.
 
