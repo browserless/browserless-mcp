@@ -43,6 +43,8 @@ const BASELINE_PATTERNS = [
   'https://eu.posthog.com/api/mcp_store/oauth_redirect/',
   'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect',
   'https://global.consent.azure-apim.net/redirect/*',
+  'https://muse.ai/api/hatch/oauth/callback',
+  'https://platform.muse.ai/oauth/credential-test/callback',
 ];
 
 describe('config.uploadDirs', () => {

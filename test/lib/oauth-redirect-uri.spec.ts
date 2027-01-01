@@ -24,6 +24,10 @@ const POSTHOG_CALLBACKS = [
   'https://eu.posthog.com/api/mcp_store/oauth_redirect/',
 ];
 
+const MUSE_CALLBACK = 'https://muse.ai/api/hatch/oauth/callback';
+const MUSE_CREDENTIAL_TEST_CALLBACK =
+  'https://platform.muse.ai/oauth/credential-test/callback';
+
 const EXACT_CALLBACKS = [
   'http://127.0.0.1/',
   'https://vscode.dev/redirect',
@@ -44,6 +48,8 @@ const EXACT_CALLBACKS = [
   'https://bolt.new/mcp/oauth/callback',
   ...POSTHOG_CALLBACKS,
   TEAMS_CALLBACK,
+  MUSE_CALLBACK,
+  MUSE_CREDENTIAL_TEST_CALLBACK,
 ];
 
 const WILDCARD_CALLBACKS = [
@@ -112,6 +118,19 @@ const LOOKALIKE_CALLBACKS = [
   'https://global.consent.azure-apim.net/redirect/abc?next=evil',
   'http://global.consent.azure-apim.net/redirect/abc',
   'https://global.consent.azure-apim.net/redirect',
+  'https://musexai/api/hatch/oauth/callback',
+  'https://muse.ai.evil.example/api/hatch/oauth/callback',
+  'https://evil.muse.ai/api/hatch/oauth/callback',
+  'https://muse.ai/api/hatch/oauth/callback/',
+  'https://muse.ai/api/hatch/oauth/callback?next=evil',
+  'http://muse.ai/api/hatch/oauth/callback',
+  'https://muse.ai/api/hatch/oauth/other',
+  'https://platformxmuse.ai/oauth/credential-test/callback',
+  'https://platform.muse.ai.evil.example/oauth/credential-test/callback',
+  'https://platform.muse.ai/oauth/credential-test/callback/',
+  'https://platform.muse.ai/oauth/credential-test/callback?next=evil',
+  'http://platform.muse.ai/oauth/credential-test/callback',
+  'https://platform.muse.ai/api/hatch/oauth/callback',
 ];
 
 const LOOPBACK_CONFUSION_CALLBACKS = [
@@ -840,6 +859,8 @@ describe('Browserless OAuth redirect URI validation', () => {
     ['Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback'],
     ['Teams', TEAMS_CALLBACK],
     ['Power Platform', POWER_PLATFORM_CALLBACK],
+    ['Muse', MUSE_CALLBACK],
+    ['Muse credential test', MUSE_CREDENTIAL_TEST_CALLBACK],
   ]) {
     it(`registers and authorizes the ${client} callback with PKCE`, async () => {
       const proxy = new BrowserlessOAuthProxy(buildConfig());
