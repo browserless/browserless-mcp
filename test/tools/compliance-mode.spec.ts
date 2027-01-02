@@ -291,13 +291,14 @@ describe('compliance mode — compliant tool surface', () => {
     }
   });
 
-  it('full stdio mode registers exactly the 24 tools (regression guard)', () => {
+  it('full stdio mode registers exactly the 25 tools (regression guard)', () => {
     const { names } = captureTools(false);
     expect(names).to.deep.equal([
       'browserless_account',
       'browserless_agent',
       'browserless_agent_runs',
       'browserless_crawl',
+      'browserless_estimate_cost',
       'browserless_export',
       'browserless_feedback',
       'browserless_function',
@@ -449,7 +450,7 @@ describe('compliance mode — compliant tool surface', () => {
   it('full HTTP with trusted hosts adds file staging, handoff reader, and direct viewer', () => {
     const stdio = captureTools(false).names;
     const http = captureTools(false, 'httpStream').names;
-    expect(http).to.have.length(27);
+    expect(http).to.have.length(28);
     expect(http).to.deep.equal(
       [
         ...stdio,

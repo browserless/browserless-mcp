@@ -10,6 +10,7 @@ import { registerPerformanceTool } from './performance.js';
 import { registerFunctionTool } from './function.js';
 import { registerMapTool } from './map.js';
 import { registerCrawlTool } from './crawl.js';
+import { registerEstimateCostTool } from './estimate-cost.js';
 import { registerProfilesTool } from './profiles.js';
 import { registerLiveURLTool } from './live-url.js';
 import { registerAccountTool } from './account.js';
@@ -134,6 +135,11 @@ export function registerSurface(
     {
       surface: 'full',
       register: () => registerCrawlTool(server, config, analytics),
+    },
+    // Full only, like the two tools it prices.
+    {
+      surface: 'full',
+      register: () => registerEstimateCostTool(server, config, analytics),
     },
     // Live URL lifecycle is available on the full surface only.
     {
