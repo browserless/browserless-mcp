@@ -41,6 +41,8 @@ const DEFAULT_ALLOWED_REDIRECT_URI_PATTERNS = [
   'https://eu.posthog.com/api/mcp_store/oauth_redirect/', // PostHog MCP Store (EU)
   'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect', // Microsoft 365 Copilot and Teams
   'https://global.consent.azure-apim.net/redirect/*', // Copilot Studio / Power Platform per-connector callback
+  'https://muse.ai/api/hatch/oauth/callback', // Meta Muse connectors (https://muse.ai/oauth/client.json)
+  'https://platform.muse.ai/oauth/credential-test/callback', // Meta Muse connector portal credential test (https://platform.muse.ai/oauth/client-metadata.json)
 ];
 
 // Fail closed: any SET value except an explicit opt-out (false/0/no/off) enables
